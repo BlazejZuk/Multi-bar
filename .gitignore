@@ -1,0 +1,6 @@
+build/
+*.exe
+*.zip
+*.obj
+*.res
+__pycache__/

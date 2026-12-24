@@ -1,0 +1,84 @@
+# Multi-bar
+
+**A full taskbar on every monitor, for Windows 11.** Each one has its own apps, its own windows and, if you like,
+its own look. An app opens on the monitor where you clicked it.
+
+![Two monitors, each with its own taskbar: a plain one on the left, one with moving northern lights on the right](docs/pictures/two-monitors.jpg)
+
+- **Apps open where you click.** Rules can also tie an app to one monitor, in the middle, full size or in one half of it.
+- **Every bar can do everything:** Start, tray icons, window previews, jump lists, badges, clock, calendar and volume.
+- **Move a window** to the other monitor by dragging its button there.
+- **A designer** with ready-made looks, live preview, moving backgrounds and your own pictures.
+- **Small and private:** one program of about 2 MB, nothing to install, no ads, no account, and it never goes online.
+- In English and Polish.
+
+## How it works
+
+Click an app on a bar and it opens on that monitor. Drag its button to the other bar and the window follows.
+
+![The browser opens on the right monitor, then on the left one; the chat window moves over when its button is dragged](docs/pictures/open-and-move.gif)
+
+Multi-bar hides the Windows taskbar while it runs and brings it back when you close it. It changes no Windows settings.
+If it ever crashes, a second copy of it that waits in the background brings the Windows taskbar back.
+
+## Make it yours
+
+Start from a ready-made design and change anything: place, size, colours, clock, buttons, animations.
+
+![The designer with a preview of the bar on top and ready-made designs below](docs/pictures/designer.png)
+
+Some of the ready-made designs, as they move:
+
+![Eleven designs: Christmas Eve, Northern lights, Magnifying dock, Neon grid, Lava lamp, Aquarium, Winter, Rainbow edge, Campfire, Deep space and Falling code](docs/pictures/designs.webp)
+
+<details>
+<summary><b>Effects that follow the mouse</b>, a cat included</summary>
+
+![Twelve effects on the bar: light, comet, water, sparks, grass, dots, columns, lightning, fire, bubbles, colours and a cat](docs/pictures/follows-the-mouse.webp)
+
+</details>
+
+<details>
+<summary><b>More of the settings</b>: a design for each monitor, and where apps open</summary>
+
+![The Monitors page: every monitor can have a design of its own](docs/pictures/monitors.png)
+![The Apps page: rules for the monitor and the size that apps open with](docs/pictures/apps.png)
+
+</details>
+
+The pictures were made on simulated monitors with stand-in apps, so letters look slightly different on a real PC.
+
+## Try it
+
+1. Download the zip file from [Releases](../../releases) and unpack it to a folder where it can stay.
+2. Start `MultiBar.exe`. Windows may warn about an unknown publisher, because the program is not signed:
+   choose **More info**, then **Run anyway**.
+3. Right-click an empty spot on a bar for the settings, the designer, starting with Windows, and Exit.
+
+**To get the Windows taskbar back,** choose Exit there or press Ctrl+Alt+Shift+Q.
+
+[The guide](docs/guide.md) explains everything it can do, and [its last part](docs/guide.md#known-limits) the known limits.
+
+## Good to know
+
+- It is a young project. It was tested on one real PC with two monitors; three and four only on simulated ones.
+- Windows has no official way to replace its taskbar, so a Windows update can break parts of Multi-bar.
+- To do its work it notices the Windows key, clicks outside its own small windows, and which windows are open. All of that stays on your PC.
+- Settings and a log are in `%APPDATA%\MultiBar`. The log has names of programs, but no window titles.
+- To remove it, switch off "Start with Windows" if you used it, choose Exit, and delete its folder and `%APPDATA%\MultiBar`.
+
+Something doesn't work? [Open an issue](../../issues) and say which version you have and how your monitors are arranged.
+
+## For programmers
+
+Plain C++17 and the Windows API, without frameworks. [How to build and test it](docs/building.md), and [what is planned](ROADMAP.md).
+The code is written with [Claude](https://claude.com/claude-code); `CLAUDE.md` has its working notes, which also explain how the code is laid out.
+
+## Thanks
+
+[RetroBar](https://github.com/dremin/RetroBar) and [ManagedShell](https://github.com/cairoshell/ManagedShell)
+(both Apache License 2.0) worked out how Explorer places the Start menu and hands out tray icons. Multi-bar follows what they found.
+
+## Licence
+
+[MIT](LICENSE): use it, change it and share it freely, without any guarantee.

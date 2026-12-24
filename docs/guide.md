@@ -1,0 +1,115 @@
+# Guide to Multi-bar
+
+A separate taskbar for every monitor, for Windows 11 only. Each bar has its own pinned apps and lists only
+the windows on its monitor. Apps open on the monitor whose bar you used.
+
+It hides the Windows taskbar while it runs and shows it again when it exits. It changes no Windows
+settings. A second, idle copy of Multi-bar (you will see two in Task Manager) brings the Windows
+taskbar back if the first one crashes.
+
+## Using it
+- Click a pin: open the app on this monitor. Middle-click: open another window here.
+- Drag a button to another bar, or right-click > Move to other monitor: move the window. With three or more monitors
+  the menu names each of them ("the middle monitor", "the lower left monitor").
+- Hover over a button: preview of the window. Click it to switch, or click its X to close the window.
+- Drag along the same bar: reorder. Right-click a window: pin or unpin.
+- Tray icons are on both bars. The ones you keep visible in Windows sit on the bar, the rest are under
+  the ^ arrow. Right-click an empty spot > Choose which tray icons stay visible to change that.
+- Right-click a button: recent files and tasks of the app, and window commands.
+- Right-click a button > Choose another icon: any picture or program icon instead of the app's own.
+- Network, sound and battery icons: click for quick settings, scroll the mouse wheel to change the volume.
+  On a monitor with other scaling than the main one, where Windows cannot show its quick settings, Multi-bar opens
+  a panel of its own: the volume of the PC and of every app, a choice of speakers, and links to the settings.
+  The designer (Tray and extras > Status icons open) can make it the standard on every bar.
+- Clock: a click opens Windows' notifications and calendar. Windows shows them on the main monitor only, so the other
+  bars open a calendar of their own there, with week numbers; point at a day to see how far away it is.
+- Windows key: Start opens on the monitor of the window you are using, with its bar, also over full-screen apps.
+- Windows key + 1 to 9: the first nine apps on the bar of the monitor you are using. Press again for the
+  app's next window; add Shift for a new window.
+- Drag a file onto a button: open it with that app, on this monitor. Rest on the button of an open window
+  first to bring it forward and drop the file inside. Drag a program or shortcut to a bar: pin it there.
+- Previews of apps that play music or video have previous, play and next buttons.
+- The bell counts notifications that arrived since you last opened the notification centre.
+- Apps opened from the desktop open on the monitor where you clicked. A file that opens in a window you already have,
+  such as a PDF in the browser, brings that window along (Multi-bar settings > Behaviour can switch that off).
+- Right-click a button > Always open on this monitor: new windows of that app go there however you start it. Only a
+  click on the other bar still opens it on that bar's monitor.
+- Right-click a button > How it opens: on one monitor, on the one with the mouse or where it was last; in the middle,
+  filling the monitor or in one half of it; and whether that also counts when you open it from another bar.
+- Multi-bar settings > Apps has all of these rules in one list, and what counts for apps without a rule: for those opened
+  from a bar, from Start, from the desktop, and for windows that come by themselves, such as links.
+- When a monitor was off or asleep and returns, windows that Windows moved to another monitor go back to it. Behaviour >
+  Windows return with this monitor can switch that off.
+- Right-click an empty spot > Use another design: any ready-made design or one of your own.
+- Right-click an empty spot > Buttons and layout: the most common choices, such as centred buttons or
+  hiding the bar until the mouse is at the edge. Everything else is in the designer.
+- Right-click an empty spot: also start with Windows, and Exit.
+
+## Multi-bar settings
+Right-click an empty spot > Multi-bar settings: one window for everything, with a Home page, each monitor, where apps
+open, clicks and previews, the designer, and copies of your settings. Changes there count at once; only the designer
+waits for "Use on my bars".
+- A bar can hide only while a window is in its way, turn opaque beside a maximized window, or stay faint until the
+  mouse comes.
+- Each monitor can have a design of its own: click it on the Monitors page and pick one.
+- A bar can change its design while a certain app is in use on its monitor.
+- The look can change by itself: another design at night, or a new one every day.
+- Three keys of your own, for example to move the window in use to the other monitor.
+- Buttons can show the name of the app instead of the window title, and apps you name can stay off the bars.
+- Everything is in English and Polish. It follows the language of Windows; General > Language changes it.
+- General > Keep a copy saves the designs, the behaviour and the rules for all apps in one file, with your pictures in it.
+
+## The designer
+It is the section Designer of that window. Right-click an empty spot > Design this bar, or start `Design the bar.bat`. It works without the bars running.
+- The top half is a pretend desktop with your bar on it. It works: click the buttons, open Start, drag windows.
+  The clock and the status icons open Multi-bar's own calendar and sound panel.
+- Drag any part of the bar to another place. The Layout page has the parts that are not on the bar yet, such
+  as music buttons and a display for processor and memory.
+- Right-click a part of the bar to get to its settings. A blue dot marks what you changed; click it to undo that.
+- Start from a ready-made design, "Surprise me" or the colours of your wallpaper. Save your own by name,
+  or as a `.multibar` file to share. A design from somebody else never brings a button that opens something.
+- "Find a setting" above the list of pages searches all settings; Ctrl+F goes there.
+- Own parts: up to three parts with any text, live values such as `{week}`, `{time Tokyo}` or `{free C}`, a
+  picture, and a program, folder or web address that a click opens. The page has examples.
+- Mouse and clicks: what a middle click, a double click on empty space and the mouse wheel do, and when
+  previews appear.
+- App boxes: frames, pills, glass, neon, tabs and more around the buttons of apps, also in the colour of each app's icon.
+- Animation: 13 moving backgrounds (northern lights, neon grid, snow, an equalizer that follows the sound and more) that react to the mouse, a
+  light that runs along the edge, and how buttons arrive, start, ask for attention and react to a click. The ready-made
+  designs show what is possible. Point at one and it reacts like the real bar.
+- Animation > Follows the mouse on the bar: a light, a comet, water with waves, sparks, grass with flowers, dots, columns, lightning, fire,
+  bubbles, colours for the whole bar, or a cat that runs after the mouse and falls asleep. Their colours can change along the bar.
+  Size, strength and how long the trail stays can be set. They cost nothing while the mouse is not on the bar.
+- Click an empty spot of the bar and something happens there: a ripple, sparks, confetti, a wave to both ends, lightning, water,
+  bouncing balls, pixels, hearts, ink or a whirl, or another one every time. Quick clicks add up. Choose it, its colours, size
+  and speed under Animation > A click on empty space. The double click and both other mouse buttons do what they did before.
+- Own pictures: use a photo, a pattern, a GIF or a video (its first 20 seconds, without sound) as the bar's background,
+  or draw and write on the bar yourself and let the drawing move with one click, or frame by frame. Your drawings stay until
+  you delete them there. A picture or GIF can also be on the buttons of apps, the Start button and own parts.
+  Multi-bar keeps its own copy, read by a separate process with few rights and limits on size, memory and time. A saved
+  design file includes its pictures.
+- Moving backgrounds stop while a full-screen app covers the bar, while the screen is off, and on battery (that one
+  can be switched). "Buttons move > As Windows" makes the bar follow Windows'
+  own setting for animation effects, "Not at all" switches all movement of the buttons off.
+- "Design for" gives one monitor a design of its own, or no bar at all (Size and place > No bar on this monitor). The
+  windows of a monitor without a bar are on the main one.
+- The bar can be at the bottom, the top, the left or the right (Size and place > Screen edge). Window titles need the
+  bottom or the top.
+- Nothing changes on your real bars until you press "Use on my bars", or switch on "Change them while I design".
+
+## Getting the Windows taskbar back
+Any one of: right-click an empty spot > Exit; Ctrl+Alt+Shift+Q; end both Multi-bar entries in Task
+Manager and run `MultiBar.exe --restore`; restart the PC.
+
+## Known limits
+- A bar at the left, right or top can cover desktop icons there. Drag them away from it once.
+- Blur needs Windows' own "Transparency effects" (Settings > Personalization > Colors). Without them the bar is
+  see-through without blur.
+- The bell and the badges of Microsoft Store apps read the database in which Windows keeps notifications.
+  Multi-bar opens it read-only and counts; it never looks at what a notification says. Windows does not
+  document this file, so an update could end it. The bell then stays, without a number.
+- Buttons that an app adds to its own preview for anything but media do not show.
+- Windows does not let a normal program move windows that run as administrator, and while such a window
+  is in front the Windows key opens Start on the main monitor.
+
+Settings and a log (program names and positions, no window titles) are in %APPDATA%\MultiBar.
