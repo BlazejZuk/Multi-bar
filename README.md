@@ -1,5 +1,8 @@
 # Multi-bar
 
+*This branch is Multi-bar 0.14 in Rust. It is meant to look and work exactly like the C++ version on the
+[main branch](https://github.com/BlazejZuk/Multi-bar).*
+
 **A full taskbar on every monitor, for Windows 11.** Each one has its own apps, its own windows and, if you like,
 its own look. An app opens on the monitor where you clicked it.
 
@@ -50,9 +53,8 @@ The pictures were made on simulated monitors with stand-in apps, so letters look
 
 ## Try it
 
-1. Download the zip file from [Releases](../../releases) and unpack it to a folder where it can stay.
-2. Start `MultiBar.exe`. Windows may warn about an unknown publisher, because the program is not signed:
-   choose **More info**, then **Run anyway**.
+1. [Build it](docs/building.md) with `cargo build --release` and copy `target\release\MultiBar.exe` to a folder where it can stay.
+2. Start `MultiBar.exe`.
 3. Right-click an empty spot on a bar for the settings, the designer, starting with Windows, and Exit.
 
 **To get the Windows taskbar back,** choose Exit there or press Ctrl+Alt+Shift+Q.
@@ -61,18 +63,19 @@ The pictures were made on simulated monitors with stand-in apps, so letters look
 
 ## Good to know
 
-- It is a young project. It was tested on one real PC with two monitors; three and four only on simulated ones.
+- It is a young project. The original was tested on one real PC with two monitors; three and four only on simulated ones.
+  The Rust version was compared with the original part by part, but its bars have not been used on a real PC yet.
 - Windows has no official way to replace its taskbar, so a Windows update can break parts of Multi-bar.
 - To do its work it notices the Windows key, clicks outside its own small windows, and which windows are open. All of that stays on your PC.
 - Settings and a log are in `%APPDATA%\MultiBar`. The log has names of programs, but no window titles.
 - To remove it, switch off "Start with Windows" if you used it, choose Exit, and delete its folder and `%APPDATA%\MultiBar`.
 
-Something doesn't work? [Open an issue](../../issues) and say which version you have and how your monitors are arranged.
+Something doesn't work? [Open an issue](../../issues), say that it is the Rust version, and say which version you have and how your monitors are arranged.
 
 ## For programmers
 
-Plain C++17 and the Windows API, without frameworks. [How to build and test it](docs/building.md), and [what is planned](ROADMAP.md).
-The code is written with [Claude](https://claude.com/claude-code); `CLAUDE.md` has its working notes, which also explain how the code is laid out.
+Plain Rust and the Windows API, without frameworks. [How to build and test it](docs/building.md), and [what is planned](ROADMAP.md).
+Both versions are written with [Claude](https://claude.com/claude-code); `CLAUDE.md` has its working notes, which also explain how the code is laid out.
 
 ## Thanks
 
@@ -81,4 +84,4 @@ The code is written with [Claude](https://claude.com/claude-code); `CLAUDE.md` h
 
 ## Licence
 
-[MIT](LICENSE): use it, change it and share it freely, without any guarantee.
+[MIT](LICENSE): use it, change it and share it freely, without any guarantee. The original is © 2026 BlazejZuk.

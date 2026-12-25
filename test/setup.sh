@@ -1,13 +1,10 @@
 #!/bin/bash
 # Builds the helpers and starts the fake displays that the tests use.
 cd "$(dirname "$0")"
-G="x86_64-w64-mingw32-g++-posix -std=c++17 -municode -static -s"
-$G -mwindows testapp.cpp -o testapp.exe -lgdi32 -lole32 -lshell32 -luuid && $G probe.cpp -o probe.exe
-make -s -C .. MultiBar.exe build/MultiBar-test.exe
-L="-lshell32 -lgdiplus -ldwmapi -lcomctl32 -lshcore -lshlwapi -lole32 -loleaut32 -luuid -lgdi32 -lcomdlg32 -lmfuuid"
-$G jumplists.cpp ../build/{jumplist,apps,util,config,lang}.o -o jumplists.exe $L &
-$G extras.cpp ../build/{notify,media,jumplist,apps,util,config,lang}.o -o extras.exe $L &
-$G own.cpp -o own.exe $L &
-for t in looks pictures clicks; do $G $t.cpp $(ls ../build/*.o | grep -v 'build/main.o\|build/app.o') -o $t.exe $L & done; wait
+# Needs mingw-w64 and: rustup target add x86_64-pc-windows-gnu
+T=x86_64-pc-windows-gnu; H="testapp probe jumplists extras own looks pictures clicks"
+cargo build --release --target $T --bin MultiBar $(printf -- '--example %s ' $H) && cp ../target/$T/release/MultiBar.exe .. && for t in $H; do cp ../target/$T/release/examples/$t.exe .; done
+# The same program with a pretend music player and speakers, for features.sh; RUSTFLAGS replaces the flags in .cargo/config.toml
+mkdir -p ../build; RUSTFLAGS="-C target-feature=+crt-static --cfg MULTIBAR_TEST" cargo build --release --target $T --target-dir ../target/test --bin MultiBar && cp ../target/test/$T/release/MultiBar.exe ../build/MultiBar-test.exe
 mkdir -p /tmp/shim; gcc -shared -fPIC -o /tmp/shim/libXinerama.so.1 xinerama_shim.c -lX11
 ./displays.sh
