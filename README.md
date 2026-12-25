@@ -1,7 +1,7 @@
 # Multi-bar
 
-*This branch is Multi-bar 0.14 in Rust. It is meant to look and work exactly like the C++ version on the
-[main branch](https://github.com/BlazejZuk/Multi-bar).*
+*Multi-bar 0.14 is now written in Rust. It is meant to look and work exactly like the C++ version, which stays under the
+[tag v0.14](https://github.com/BlazejZuk/Multi-bar/tree/v0.14).*
 
 **A full taskbar on every monitor, for Windows 11.** Each one has its own apps, its own windows and, if you like,
 its own look. An app opens on the monitor where you clicked it.
