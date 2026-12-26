@@ -21,7 +21,9 @@ Click an app on a bar and it opens on that monitor. Drag its button to the other
 
 ![The browser opens on the right monitor, then on the left one; the chat window moves over when its button is dragged](docs/pictures/open-and-move.gif)
 
-RustyBar hides the Windows taskbar while it runs and brings it back when you close it. It changes no Windows settings.
+RustyBar hides the Windows taskbar while it runs and brings it back when you close it. It does not change how Windows is set up.
+A few small things it does write outside its own folder: "Start with Windows", if you switch that on; the sound output, if you pick another one on a bar;
+and, when you open Task Manager from a bar, the place where Task Manager remembers its window, so that it opens on that monitor.
 If it ever crashes, a second copy of it that waits in the background brings the Windows taskbar back.
 
 ## Make it yours
@@ -53,6 +55,9 @@ The pictures were made on simulated monitors with stand-in apps, so letters look
 
 ## Try it
 
+There is no ready download of RustyBar yet, so for now it has to be built first. The [download of version 0.14](https://github.com/BlazejZuk/RustyBar/releases/tag/v0.14)
+is the earlier Multi-bar.
+
 1. [Build it](docs/building.md) with `cargo build --release` and copy `target\release\RustyBar.exe` to a folder where it can stay.
 2. Start `RustyBar.exe`.
 3. Right-click an empty spot on a bar for the settings, the designer, starting with Windows, and Exit.
@@ -78,6 +83,7 @@ Something doesn't work? [Open an issue](../../issues) and say which version you 
 ## For programmers
 
 Plain Rust and the Windows API, without frameworks. [How to build and test it](docs/building.md), and [what is planned](ROADMAP.md).
+GitHub builds every pull request on Windows and runs the quick tests.
 Both versions are written with [Claude](https://claude.com/claude-code); `CLAUDE.md` has its working notes, which also explain how the code is laid out.
 
 ## Thanks

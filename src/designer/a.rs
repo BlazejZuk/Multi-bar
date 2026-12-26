@@ -54,6 +54,7 @@ fn mayDraw(r: &RECT) -> Option<RECT> {
     intersect(&q, &rc(0, 0, g_clientW.v(), g_clientH.v()))
 }
 // Puts pixels into the picture, as they are or over what is there
+#[allow(clippy::not_unsafe_ptr_arg_deref)] // from has to have the size of r
 pub fn putPixels(r: &RECT, from: *const u32, stride: i32, over: bool) {
     let Some(q) = mayDraw(r) else { return };
     if let Some(g) = gg() { g.Flush(FlushIntentionSync); }
@@ -963,7 +964,7 @@ pub(super) fn preview(area: &RECT) -> bool { // true when the mouse is over it
     // --- the mouse on the pretend desktop
     let here = inside(&k);
     let mouseAt = g_in.get().p;
-    let (pressed, released, down, right) = (g_in.get().pressed, g_in.get().released, g_in.get().down, g_in.get().right);
+    let (pressed, down) = (g_in.get().pressed, g_in.get().down);
     let at = pt(mouseAt.x - barRc.left, mouseAt.y - barRc.top);
     let mut reach = strip;
     if d.edge == 0 { reach.bottom = k.bottom; }
