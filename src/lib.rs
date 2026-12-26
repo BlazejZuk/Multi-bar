@@ -1,5 +1,6 @@
 //! RustyBar, ported from MultiBar 0.14 in C++ (https://github.com/BlazejZuk/RustyBar/tree/v0.14) one file for one file, with the names of the original.
 #![allow(non_snake_case, non_upper_case_globals, non_camel_case_types)] // names as in the original; which of Clippy's remarks count is in Cargo.toml
+#![cfg_attr(RUSTYBAR_TEST, allow(dead_code, unused_imports))] // the pretend speakers and music player leave the real ones unused
 #[macro_use] pub mod base;
 pub mod gdip;
 #[macro_use] pub mod common;
