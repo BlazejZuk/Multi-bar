@@ -126,7 +126,7 @@ unsafe extern "system" fn mainProc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                 static front: G<HWND> = G::new(HWND(std::ptr::null_mut())); // not every change of the window in front comes with an event
                 let fg = GetForegroundWindow();
                 if fg != front.v() { front.set(fg); refreshSoon(); }
-                launchDesktopTick(); launchTick(); activateTick(); panelTick(); trayKeepFront(); previewTick(); barsTipTick();
+                launchDesktopTick(); barsCovered(false); launchTick(); activateTick(); panelTick(); trayKeepFront(); previewTick(); barsTipTick();
                 static watch: G<bool> = G::new(false); // the edge of the screen should answer at once, but only bars that hide need that
                 if watch.v() != barsHide() { watch.set(!watch.v()); if watch.v() { SetTimer(Some(h), T_EDGE, 15, None); } else { let _ = KillTimer(Some(h), T_EDGE); } }
                 pace(h);

@@ -11,7 +11,7 @@ use windows::Win32::System::Environment::ExpandEnvironmentStringsW;
 use windows::Win32::System::SystemInformation::{GetTickCount, GetTickCount64, GetWindowsDirectoryW};
 use windows::Win32::System::Threading::{GetCurrentProcessId, OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_FORMAT, PROCESS_QUERY_LIMITED_INFORMATION};
 use windows::Win32::System::Variant::VT_LPWSTR;
-use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
+use windows::Win32::UI::HiDpi::{GetAwarenessFromDpiAwarenessContext, GetDpiForMonitor, GetWindowDpiAwarenessContext, DPI_AWARENESS_PER_MONITOR_AWARE, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, GetLastInputInfo, LASTINPUTINFO, VK_LBUTTON};
 use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow};
 use windows::Win32::UI::Shell::{
@@ -650,6 +650,17 @@ pub fn monitorLabel(m: HMONITOR, forLog: bool) -> WString {
     }
     in_("monitor") + " " + (if d.size() > 11 { d.substr(11) } else { d }) + main // \\.\DISPLAY2
 }
+/// Windows stretches it on a monitor with another scaling than the one it was made for
+fn isStretched(h: HWND) -> bool { unsafe { GetAwarenessFromDpiAwarenessContext(GetWindowDpiAwarenessContext(h)) != DPI_AWARENESS_PER_MONITOR_AWARE } }
+/// Place and size of a window. Windows gets both wrong for one that it stretches when they come at once: it could get smaller each time.
+pub fn putWindow(h: HWND, r: &RECT, more: SET_WINDOW_POS_FLAGS) -> bool {
+    let f = SWP_NOZORDER | SWP_NOACTIVATE | more;
+    let (w, high) = (r.right - r.left, r.bottom - r.top);
+    unsafe {
+        if !isStretched(h) { return SetWindowPos(h, None, r.left, r.top, w, high, f).is_ok(); }
+        SetWindowPos(h, None, r.left, r.top, 0, 0, f | SWP_NOSIZE).is_ok() && SetWindowPos(h, None, 0, 0, w, high, f | SWP_NOMOVE).is_ok()
+    }
+}
 pub fn moveToMonitor(h: HWND, to: HMONITOR) -> bool {
     let from = monitorOf(h);
     if from == to { return true; }
@@ -669,11 +680,17 @@ pub fn moveToMonitor(h: HWND, to: HMONITOR) -> bool {
         let n = placeOn(&r, &a.rcWork, &b.rcWork, dpiOf(from), dpiOf(to), GetWindowLongPtrW(h, GWL_STYLE) as u32 & WS_THICKFRAME.0 != 0);
         let mut ok = true;
         // Twice: crossing to a screen with other scaling makes the app resize itself.
-        for _ in 0..2 { ok = SetWindowPos(h, None, n.left, n.top, n.right - n.left, n.bottom - n.top, SWP_NOZORDER | SWP_NOACTIVATE).is_ok(); }
+        // One that Windows stretches keeps its size by itself, unless there is no room for it.
+        let fits = (n.right - n.left) < b.rcWork.right - b.rcWork.left && (n.bottom - n.top) < b.rcWork.bottom - b.rcWork.top;
+        if dpiOf(from) != dpiOf(to) && fits && isStretched(h) { ok = SetWindowPos(h, None, n.left, n.top, 0, 0, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOSIZE).is_ok(); }
+        else { for _ in 0..2 { ok = putWindow(h, &n, SET_WINDOW_POS_FLAGS(0)); } }
+        let mut got = RECT::default();
+        let _ = GetWindowRect(h, &mut got);
+        let sizes = ws!("{}x{} at {} to {}x{} at {}, wanted {}x{}{}", r.right - r.left, r.bottom - r.top, dpiOf(from), got.right - got.left, got.bottom - got.top, dpiOf(to), n.right - n.left, n.bottom - n.top, if isStretched(h) { ", stretched" } else { "" });
         if maxed { let _ = ShowWindow(h, SW_MAXIMIZE); }
         let done = ok && MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) == to;
         let error = if ok { 0 } else { GetLastError().0 };
-        logf!("move {} to other monitor: {} (error {})", baseName(&appOf(h).target), if done { "ok" } else { "FAILED" }, error);
+        logf!("move {} to other monitor: {} (error {}), {}", baseName(&appOf(h).target), if done { "ok" } else { "FAILED" }, error, sizes);
         done
     }
 }

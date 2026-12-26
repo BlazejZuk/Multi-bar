@@ -1,4 +1,5 @@
-// A stand-in app for tests. testapp <title> <x> <y> [delay=ms] [jump=ms] [single] [max] [cls=Name] [w=..] [h=..] [blankicon] [goneicon]
+// A stand-in app for tests. testapp <title> <x> <y> [delay=ms] [jump=ms] [single] [max] [cls=Name] [w=..] [h=..] [blankicon] [goneicon] [cover] [lazy=ms] [late=ms]
+//   lazy: answers nothing for that long after it is minimized; late: makes itself small that long after it was taken out of the maximized state
 //   jump: moves itself back to x,y after that long, like apps that restore their old position
 //   single: a second copy only brings the first one's window forward
 #![windows_subsystem = "windows"]
@@ -13,6 +14,8 @@ use windows::Win32::System::{Com::*, DataExchange::COPYDATASTRUCT, LibraryLoader
 use windows::Win32::UI::{HiDpi::*, Input::KeyboardAndMouse::VK_LWIN, Shell::*, WindowsAndMessaging::*};
 static X: G<i32> = G::new(0);
 static Y: G<i32> = G::new(0);
+static lazy: G<i32> = G::new(0);
+static late: G<i32> = G::new(0);
 #[repr(C, packed(4))]
 struct IconMsg { magic: u32, message: u32, cbSize: u32, hWnd: u32, uID: u32, uFlags: u32, cb: u32, hIcon: u32, tip: [u16; 128], st: u32, stm: u32, info: [u16; 256], ver: u32, title: [u16; 64], inf: u32, g: GUID, bal: u32 }
 fn icon(n: PCWSTR) -> HICON { unsafe { LoadIconW(None, n).unwrap_or_default() } }
@@ -56,6 +59,10 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, l: LPARAM) -> LRESUL
     if m == WM_LBUTTONDOWN && !dragged.get().empty() { dragFile(); return LRESULT(0); }
     if m == WM_KEYUP && wp.0 == VK_LWIN.0 as usize && has(h, "start") { ShowWindow(h, SW_HIDE); }   // like the Start menu
     if m == WM_DESTROY { let n = NOTIFYICONDATAW { cbSize: size_of::<NOTIFYICONDATAW>() as u32, hWnd: h, uID: 5, ..Default::default() }; Shell_NotifyIconW(NIM_DELETE, &n); PostQuitMessage(0); }
+    if m == WM_SIZE && wp.0 == SIZE_MINIMIZED as usize && lazy.v() > 0 { Sleep(lazy.v() as u32); }
+    if m == WM_SIZE && wp.0 == SIZE_RESTORED as usize && late.v() > 0 && has(h, "was") { SetTimer(Some(h), 2, late.v() as u32, None); late.set(0); }
+    if m == WM_SIZE && wp.0 == SIZE_MAXIMIZED as usize { SetPropW(h, &w("was").h(), Some(HANDLE(1 as _))); }
+    if m == WM_TIMER && wp.0 == 2 { KillTimer(Some(h), 2); ShowWindow(h, SW_RESTORE); return LRESULT(0); }
     if m == WM_TIMER { KillTimer(Some(h), wp.0); SetWindowPos(h, None, X.v(), Y.v(), 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE); }
     DefWindowProcW(h, m, wp, l)
 }
@@ -67,10 +74,13 @@ unsafe fn wWinMain() -> i32 {
     for i in 4..argc { if argv[i] == "aware" { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2); } }
     let title = if argc > 1 { argv[1].clone() } else { w("None") }; let mut cls = w("TestApp");
     X.set(if argc > 3 { argv[2].toi() } else { 100 }); Y.set(if argc > 3 { argv[3].toi() } else { 100 });
-    let (mut delay, mut jump, mut wide, mut ht) = (0, 0, 400, 300); let (mut single, mut mx) = (false, false);
+    let (mut delay, mut jump, mut wide, mut ht) = (0, 0, 400, 300); let (mut single, mut mx) = (false, false); let mut cover = false;
     for i in 4..argc {
         let a = &argv[i];
+        if *a == "cover" { cover = true; }   // a strip that lies over everything and is no app
         if a.isAt(0, 6, "delay=") { delay = wtoi(&a[6..]); }
+        if a.isAt(0, 5, "lazy=") { lazy.set(wtoi(&a[5..])); }
+        if a.isAt(0, 5, "late=") { late.set(wtoi(&a[5..])); }
         if a.isAt(0, 5, "jump=") { jump = wtoi(&a[5..]); }
         if a.isAt(0, 2, "w=") { wide = wtoi(&a[2..]); }
         if a.isAt(0, 2, "h=") { ht = wtoi(&a[2..]); }
@@ -86,7 +96,7 @@ unsafe fn wWinMain() -> i32 {
         hbrBackground: CreateSolidBrush(COLORREF(70 | 110 << 8 | 160 << 16)), hIcon: icon(IDI_INFORMATION), hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(), ..Default::default() };
     RegisterClassW(&wc);
     let bar = cls.isAt(0, 6, "Shell_");
-    let h = CreateWindowExW(if bar { WS_EX_TOOLWINDOW } else { WINDOW_EX_STYLE(0) }, &cls.h(), &title.h(), if bar || wide >= 1000 { WS_POPUP } else { WS_OVERLAPPEDWINDOW }, X.v(), Y.v(), wide, ht, None, None, Some(inst), None).unwrap_or_default();
+    let h = CreateWindowExW(if cover { WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE } else if bar { WS_EX_TOOLWINDOW } else { WINDOW_EX_STYLE(0) }, &cls.h(), &title.h(), if bar || cover || wide >= 1000 { WS_POPUP } else { WS_OVERLAPPEDWINDOW }, X.v(), Y.v(), wide, ht, None, None, Some(inst), None).unwrap_or_default();
     let one = Some(HANDLE(1 as _));
     for i in 4..argc { if argv[i] == "blankicon" || argv[i] == "goneicon" {   // an icon with nothing in it, as some web apps of browsers have; one that is destroyed again
         let (hide, show) = ([0xFFu8; 128], [0u8; 128]);

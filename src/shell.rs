@@ -11,9 +11,9 @@ use windows::Win32::Storage::FileSystem::{CreateFileW, DeleteFileW, GetFileAttri
 use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoUninitialize, IServiceProvider, CLSCTX_INPROC_SERVER, CLSCTX_LOCAL_SERVER, COINIT_MULTITHREADED};
 use windows::Win32::System::LibraryLoader::{GetModuleFileNameW, GetModuleHandleW};
 use windows::Win32::System::SystemInformation::GetTickCount64;
-use windows::Win32::System::Threading::{CreateProcessW, GetCurrentProcessId, OpenMutexW, OpenProcess, Sleep, WaitForSingleObject, INFINITE, PROCESS_CREATION_FLAGS, PROCESS_INFORMATION, PROCESS_SYNCHRONIZE, STARTUPINFOW, SYNCHRONIZATION_SYNCHRONIZE};
+use windows::Win32::System::Threading::{CreateProcessW, GetCurrentProcessId, OpenMutexW, OpenProcess, Sleep, WaitForSingleObject, INFINITE, PROCESS_CREATION_FLAGS, PROCESS_INFORMATION, PROCESS_QUERY_INFORMATION, PROCESS_SYNCHRONIZE, STARTUPINFOW, SYNCHRONIZATION_SYNCHRONIZE};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, RegisterHotKey, SendInput, INPUT, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, MOD_NOREPEAT, MOD_SHIFT, MOD_WIN, VIRTUAL_KEY, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT};
-use windows::Win32::UI::Shell::{IAppVisibility, SHAppBarMessage, ABM_GETSTATE, ABS_AUTOHIDE, APPBARDATA};
+use windows::Win32::UI::Shell::{IAppVisibility, IShellDispatch4, SHAppBarMessage, Shell, ABM_GETSTATE, ABS_AUTOHIDE, APPBARDATA};
 
 /// GetLastError() of a call that failed: the windows crate has taken it into its error
 fn lastError(e: &windows::core::Error) -> u32 { e.code().0 as u32 & 0xFFFF }
@@ -156,6 +156,22 @@ pub fn pressWinKey(key: u16) { // Win+key, or just Win when 0
     if key != 0 { in_.push(keyInput(key, DOWN)); in_.push(keyInput(key, KEYEVENTF_KEYUP)); }
     in_.push(keyInput(VK_LWIN.0, KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP));
     unsafe { SendInput(&in_, size_of::<INPUT>() as i32); }
+}
+
+/// Shows the desktop, or brings the windows back, on all monitors
+pub fn showDesktop() {
+    // Windows drops our keys while a program with administrator rights is in front. Explorer can be asked for the same then.
+    let deaf = unsafe {
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut pid));
+        pid != 0 && match OpenProcess(PROCESS_QUERY_INFORMATION, false, pid) { Ok(p) => { let _ = CloseHandle(p); false } Err(_) => true }
+    };
+    if deaf {
+        let done = unsafe { CoCreateInstance::<_, IShellDispatch4>(&Shell, None, CLSCTX_INPROC_SERVER).and_then(|s| s.ToggleDesktop()) };
+        logf!("show desktop: asked Explorer, {}", if done.is_ok() { "ok" } else { "FAILED" });
+        if done.is_ok() { return; }
+    } else { logf!("show desktop: pressed the keys"); }
+    pressWinKey(b'D' as u16);
 }
 
 pub fn isStartHost(h: HWND) -> bool {

@@ -29,6 +29,8 @@ Windows is the only target. Linux is just where Claude compiles and tests it.
 - With one monitor, what needs two is drawn by `resting` (`src/designer/b.rs`): greyed, no input, its value kept. A setting that needs two belongs in `needsTwo`; `test/alone.sh` tries it.
 - `src/rules.rs` has the rules for the monitor and size of windows (`rules.txt`, and `monitors.txt` per app), `launch.rs` acts
   on them. Windows gets place and size of a window without scaling of its own wrong when one `SetWindowPos` sets both.
+- Bring a minimized window back only through `activateWindow` in `launch.rs`: SW_RESTORE asked twice takes a maximized window out of that state.
+  `test/states.sh` tries that with slow apps, and "show desktop" at the outermost pixel. Wine does not tell other programs whether a minimized window was maximized.
 - `src/settings.rs` has the sections of the settings window beside the designer, `src/ui_h.rs` what they draw with.
 - `src/pictures.rs` reads pictures from outside in a helper process with low trust (`--picture`) and keeps them in a format of our
   own; the bars only read that. `custom.rs` is the page for them, `paint.rs` the drawing on it. Never open a file from outside elsewhere.

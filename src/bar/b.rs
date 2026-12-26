@@ -6,6 +6,7 @@ use windows::core::BOOL;
 use windows::Win32::Globalization::{GetDateFormatEx, DATE_LONGDATE};
 use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWINDOWATTRIBUTE};
 use windows::Win32::System::LibraryLoader::{GetModuleFileNameW, GetModuleHandleW, GetProcAddress};
+use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows::Win32::UI::Controls::{TOOLTIPS_CLASSW, TTF_ABSOLUTE, TTF_TRACK, TTM_ADDTOOLW, TTM_DELTOOLW, TTM_SETMAXTIPWIDTH, TTM_TRACKACTIVATE, TTM_TRACKPOSITION, TTS_ALWAYSTIP, TTS_NOPREFIX, TTTOOLINFOW, WM_MOUSELEAVE};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetDoubleClickTime, ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
@@ -907,6 +908,30 @@ fn barsBelow(start: HMONITOR) {
         wake(); // what moves behind the buttons may go on
         logf!("the bar on the {} {}", monitorLabel(b.mon, true), if full { "makes room for a full screen" } else { "is back in front" });
         unsafe { let _ = SetWindowPos(b.wnd, Some(if full { HWND_BOTTOM } else { HWND_TOPMOST }), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); }
+    }
+}
+// Another program's window over the bar takes its clicks. One that is only a thin strip, such as a hidden one along the
+// edge of the screen, belongs to nothing that a person can see, so the bar goes in front of it again. pressed: the mouse
+// button has just gone down there, and "show desktop" does what that click was meant for.
+pub fn barsCovered(pressed: bool) {
+    static told: G<BTreeSet<WString>> = G::new(BTreeSet::new());
+    let mut p = POINT::default();
+    unsafe {
+        let _ = GetCursorPos(&mut p);
+        let Some(b) = g_bars.get().iter_mut().find(|b| ptIn(&b.rc, p) && !b.lowered && !b.away && !b.peeking && b.out >= 1.0 && b.down < 0) else { return };
+        let h = GetAncestor(WindowFromPoint(p), GA_ROOT);
+        let (mut pid, mut r) = (0u32, RECT::default());
+        GetWindowThreadProcessId(h, Some(&mut pid));
+        if h.0.is_null() || pid == GetCurrentProcessId() || GetWindowRect(h, &mut r).is_err() { return; }
+        let n = hitItem(b, onBar(b, p));
+        let thin = min(r.right - r.left, r.bottom - r.top) <= b.px(12);
+        let what = className(h) + " of " + baseName(&appOf(h).target);
+        if told.get().len() < 40 && told.get().insert(what.clone()) {
+            logf!("over the bar on the {} at {},{}: {}, {}x{}", monitorLabel(b.mon, true), p.x - b.monRc.right, p.y - b.monRc.bottom, what, r.right - r.left, r.bottom - r.top);
+        }
+        if !thin { return; }
+        let _ = SetWindowPos(b.wnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        if pressed && n >= 0 && b.items[n as usize].kind == Kind::Desktop { let it = b.items[n as usize].clone(); clickItem(b, &it); }
     }
 }
 pub fn barsFullscreen() { barsBelow(startMenuMonitor()); }

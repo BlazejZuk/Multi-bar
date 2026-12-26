@@ -48,7 +48,8 @@ static g_launches: G<Vec<Launch>> = G::new(Vec::new());
 struct Started { id: u32, error: u32, ok: bool, proc: HANDLE } // what became of it
 
 #[derive(Clone, Copy)]
-struct Hold { mon: HMONITOR, until: u64, how: i32, again: i32, at: u64 } // how: as in place(); its size is checked again a few times
+struct Hold { mon: HMONITOR, until: u64, how: i32, again: i32, at: u64, most: i32 } // how: as in place(); its size is checked again a few times. most: how often it may be maximized again, 0 if it was not
+static g_pressed: G<u64> = G::new(0); // when a mouse button or the Windows key was last seen down
 static g_holds: G<BTreeMap<usize, Hold>> = G::new(BTreeMap::new()); // windows to keep in place while they finish starting
 
 // After the Start menu was used on a monitor, the next new window belongs there.
@@ -355,6 +356,7 @@ fn place(h: HWND, mut mon: HMONITOR, why: &str, mut how: i32) {
     // A window without a title bar that fills its monitor is most likely a game. Leave it.
     let mut mi = MONITORINFO::default();
     let mut r = RECT::default();
+    let most = unsafe { IsZoomed(h) }.as_bool();
     unsafe {
         let _ = GetWindowRect(h, &mut r);
         infoOf(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mut mi);
@@ -365,7 +367,7 @@ fn place(h: HWND, mut mon: HMONITOR, why: &str, mut how: i32) {
     sized(h, mon, how);
     let now = ticks();
     let insist = g_rules.v().insist;
-    if insist != 2 { g_holds.get().insert(key(h), Hold { mon, until: now + if insist != 0 { 10000 } else { 2500 }, how, again: if how != 0 { 4 } else { 0 }, at: now + 150 }); }
+    if insist != 2 { g_holds.get().insert(key(h), Hold { mon, until: now + if insist != 0 { 10000 } else { 2500 }, how, again: if how != 0 { 4 } else { 0 }, at: now + 150, most: if most { 3 } else { 0 } }); }
 }
 
 // The monitor that a rule means, for a window of this app. Null: none, or it is not there now.
@@ -519,6 +521,7 @@ pub fn launchDesktopTick() {
     let down = (left | right) & 0x8000 != 0;
     let press = !was.v() && (down || (left | right) & 1 != 0);
     was.set(down);
+    if press || down || held(VK_LWIN) || held(VK_RWIN) { g_pressed.set(ticks()); }
     if g_startMon.v().0.is_null() { g_fromDesktop.set(false); }
     if g_fromDesktop.v() { // going to another window by keyboard
         for k in [VK_MENU, VK_LWIN, VK_RWIN] { if held(k) { g_fromDesktop.set(false); } }
@@ -538,6 +541,7 @@ pub fn launchDesktopTick() {
     let mut h;
     unsafe {
         let _ = GetCursorPos(&mut p);
+        if left & 1 != 0 || left & 0x8000 != 0 { barsCovered(true); }
         h = WindowFromPoint(p);
         if !h.0.is_null() { h = GetAncestor(h, GA_ROOT); }
     }
@@ -555,6 +559,10 @@ pub fn launchDesktopTick() {
     last.set(now);
 }
 
+fn fills(h: HWND) -> bool { // the whole monitor, as a full screen does
+    let (mut r, mut mi) = (RECT::default(), MONITORINFO::default());
+    unsafe { GetWindowRect(h, &mut r).is_ok() && infoOf(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mut mi) && sameRect(&r, &mi.rcMonitor) }
+}
 pub fn launchWaits(a: &App, mon: HMONITOR) -> bool { // it was started from that monitor and has not shown a window yet
     let now = ticks();
     for l in g_launches.get().iter() {
@@ -613,6 +621,15 @@ pub fn launchTick() {
                     MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) != o.mon {
                     moveToMonitor(h, o.mon);
                 }
+                // Moving a maximized window takes it out of that state for a moment. An app that is still starting can
+                // answer that late and end up small, and would then open small from now on.
+                let since = o.until.saturating_sub(if g_rules.v().insist != 0 { 10000 } else { 2500 });
+                if IsZoomed(h).as_bool() { if let Some(o) = g_holds.get().get_mut(&k) { if o.how == 0 && o.most == 0 { o.most = 3; } } }
+                else if o.how == 0 && o.most > 0 && g_pressed.v() < since && IsWindowVisible(h).as_bool() && !IsIconic(h).as_bool() && !IsHungAppWindow(h).as_bool() && !fills(h) {
+                    let _ = ShowWindowAsync(h, SW_MAXIMIZE);
+                    logf!("maximized {} again", baseName(&appOf(h).target));
+                    if let Some(o) = g_holds.get().get_mut(&k) { o.most = if o.most > 1 { o.most - 1 } else { -1 }; }
+                }
                 // Its size too, worked out anew: on a monitor with other scaling Windows and the app change it once more.
                 let mut again = None;
                 if let Some(o) = g_holds.get().get_mut(&k) {
@@ -649,7 +666,7 @@ static g_front: G<HWND> = G::new(NO_WINDOW);
 static g_wantUntil: G<u64> = G::new(0);
 static g_tries: G<i32> = G::new(0);
 
-pub fn launchBusy() -> bool { !g_launches.get().is_empty() || !g_holds.get().is_empty() || !g_want.v().0.is_null() }
+pub fn launchBusy() -> bool { !g_launches.get().is_empty() || !g_holds.get().is_empty() || !g_want.v().0.is_null() || !g_waking.v().0.0.is_null() }
 
 fn isInFront(h: HWND) -> bool {
     unsafe {
@@ -694,13 +711,29 @@ fn bringForward(h: HWND) {
             pressAlt(false);
             if isInFront(h) { return; }
         }
+        // This one restores a minimized window by itself. Together with the restoring that activateWindow has asked for,
+        // a maximized window was restored twice, and the second time makes it small. So let the app do the first one.
+        if g_waking.v().0 == h && IsIconic(h).as_bool() { return; }
         SwitchToThisWindow(top, true);
     }
 }
 static g_startWait: G<u64> = G::new(0); // Start was open: until when we wait for it to go away
 static g_overStart: G<bool> = G::new(false);
+static g_waking: G<(HWND, u64)> = G::new((NO_WINDOW, 0)); // a minimized window that was asked to come back, and when; until it does
+// Brings a minimized window back as it was. The app may be slow, so this can come twice before it answers, and
+// SW_RESTORE would then take a window that is maximized again out of that state.
+fn wakeWindow(h: HWND) {
+    unsafe {
+        if !IsIconic(h).as_bool() { g_waking.set((NO_WINDOW, 0)); return; }
+        if g_waking.v().0 == h && ticks() < g_waking.v().1 + 2000 { return; }
+        let mut wp = WINDOWPLACEMENT { length: std::mem::size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
+        let most = GetWindowPlacement(h, &mut wp).is_ok() && wp.flags.0 & WPF_RESTORETOMAXIMIZED.0 != 0;
+        let asked = ShowWindowAsync(h, if most { SW_SHOWMAXIMIZED } else { SW_RESTORE }).as_bool(); // not for a window with administrator rights
+        g_waking.set(if asked { (h, ticks()) } else { (NO_WINDOW, 0) });
+    }
+}
 pub fn activateWindow(h: HWND) {
-    unsafe { if IsIconic(h).as_bool() { let _ = ShowWindowAsync(h, SW_RESTORE); } }
+    wakeWindow(h);
     g_want.set(h);
     g_front.set(unsafe { GetForegroundWindow() });
     g_tries.set(0);
@@ -716,6 +749,7 @@ pub fn activateWindow(h: HWND) {
 pub fn activateForget() { g_want.set(NO_WINDOW); }
 pub fn activating(h: HWND) -> bool { !g_want.v().0.is_null() && g_want.v() == h }
 pub fn activateTick() {
+    if !g_waking.v().0.0.is_null() && !unsafe { IsIconic(g_waking.v().0) }.as_bool() { g_waking.set((NO_WINDOW, 0)); }
     if g_want.v().0.is_null() { return; }
     unsafe {
         let fg = GetForegroundWindow();

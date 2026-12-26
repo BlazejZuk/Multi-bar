@@ -71,7 +71,7 @@ fn putBack(places: &BTreeMap<usize, Place>) {
             } else {
                 ok = moveToMonitor(h, to);
                 if ok && !IsZoomed(h).as_bool() && p.wp.showCmd == SW_SHOWNORMAL.0 as u32 {
-                    let _ = SetWindowPos(h, None, p.rc.left, p.rc.top, p.rc.right - p.rc.left, p.rc.bottom - p.rc.top, SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
+                    putWindow(h, &p.rc, SWP_ASYNCWINDOWPOS);
                 }
             }
             if ok { back += 1; } else { stayed += 1; }

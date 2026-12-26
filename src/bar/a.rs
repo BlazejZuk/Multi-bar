@@ -491,17 +491,23 @@ pub(super) fn hoverOf(b: &Bar, it: &Item) -> Hover {
 
 // "Show desktop" for one monitor: minimizes its windows, and brings the same ones back the next time.
 fn clearMonitor(b: &mut Bar) {
-    static gone: G<BTreeMap<WString, Vec<HWND>>> = G::new(BTreeMap::new());
+    static gone: G<BTreeMap<WString, Vec<(HWND, bool)>>> = G::new(BTreeMap::new()); // and whether they were maximized
     unsafe {
-        let mut now: Vec<HWND> = Vec::new();
-        for w in g_windows.get().iter() { if w.mon == b.mon && !IsIconic(w.hwnd).as_bool() { now.push(w.hwnd); } }
+        let mut here: Vec<(u64, HWND)> = g_windows.get().iter().filter(|w| w.mon == b.mon && !IsIconic(w.hwnd).as_bool()).map(|w| (w.used, w.hwnd)).collect();
+        here.sort_by_key(|w| w.0); // the one used last comes back last, on top of the others
+        let now: Vec<(HWND, bool)> = here.iter().map(|w| (w.1, IsZoomed(w.1).as_bool())).collect();
         let was = gone.get().entry(b.id.clone()).or_default();
+        logf!("show desktop on the {}: {}", monitorLabel(b.mon, true), if now.is_empty() { "windows come back" } else { "windows go away" });
         if now.is_empty() {
-            for &h in was.iter() { if IsWindow(Some(h)).as_bool() && IsIconic(h).as_bool() && monitorOf(h) == b.mon { let _ = ShowWindowAsync(h, SW_SHOWNOACTIVATE); } }
+            for &(h, most) in was.iter() {
+                if !IsWindow(Some(h)).as_bool() || !IsIconic(h).as_bool() { continue; }
+                // SW_SHOWNOACTIVATE would forget that a window was maximized, and it came back small.
+                let _ = ShowWindowAsync(h, if most { SW_SHOWMAXIMIZED } else { SW_SHOWNOACTIVATE });
+            }
             was.clear();
             return;
         }
-        for &h in &now { let _ = ShowWindowAsync(h, SW_SHOWMINNOACTIVE); }
+        for &(h, _) in &now { let _ = ShowWindowAsync(h, SW_SHOWMINNOACTIVE); }
         *was = now;
     }
 }
@@ -555,7 +561,7 @@ pub(super) fn clickItem(b: &mut Bar, it: &Item) {
             notifySeen();
             pressWinKey(b'N' as u16);
         }
-        Kind::Desktop => if b.d.desktopOne != 0 { clearMonitor(b); } else { pressWinKey(b'D' as u16); },
+        Kind::Desktop => if b.d.desktopOne != 0 { clearMonitor(b); } else { showDesktop(); },
         Kind::Music => { let m = mediaNow(); if !m.id.empty() { mediaPress(&m.id, it.id as i32 - 1); } }
         Kind::Load => launchTaskManager(b.mon),
         Kind::Own1 | Kind::Own2 | Kind::Own3 => ownOpen(b.d.txt(ownPart(ownIndex(it.kind)).open), b.mon),
