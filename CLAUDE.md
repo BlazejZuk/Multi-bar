@@ -27,6 +27,8 @@ Windows is the only target. Linux is just where Claude compiles and tests it.
 - A preview is `preview.txt`: the bars show it (`loadShown`) while the settings window exists, and it is never saved. `test/preview.sh` tries it, `test/pages.sh`
   that all pages show the same state, `test/random.sh` the random design per session (remembered in a volatile registry key, so it ends with the session).
 - With one monitor, what needs two is drawn by `resting` (`src/designer/b.rs`): greyed, no input, its value kept. A setting that needs two belongs in `needsTwo`; `test/alone.sh` tries it.
+- What is chosen for all monitors goes to every one that is connected, also to those with a design of their own (`toEvery`, `commit` in `src/designer/a.rs`);
+  one that is away keeps its own. `test/every.sh` tries it.
 - `src/rules.rs` has the rules for the monitor and size of windows (`rules.txt`, and `monitors.txt` per app), `launch.rs` acts
   on them. Windows gets place and size of a window without scaling of its own wrong when one `SetWindowPos` sets both.
 - `src/settings.rs` has the sections of the settings window beside the designer, `src/ui_h.rs` what they draw with.

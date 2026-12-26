@@ -410,17 +410,44 @@ fn brought(from: &Designs, to: &Designs, into: &Designs) -> Designs {
     for id in from.own.keys() { if !to.own.contains_key(id) { next.own.remove(id); } }
     next
 }
-pub fn commit() { // one undo step per finished change
+// Chosen for all monitors, so it goes to every one that is here. What is kept for a monitor that is away waits for it.
+fn isHere(id: &WString) -> bool { g_monitors.get().iter().any(|m| m.id == *id) }
+// A whole design: monitors with one of their own go back to the shared one. Only what a design leaves alone stays theirs:
+// what clicks do, own parts, hidden icons, and no bar at all. Says whether that changed the look of one.
+pub(super) fn toEvery(to: &mut Designs, was: &Design) -> bool {
+    let all = to.all.clone();
+    let mut changed = false;
+    to.own.retain(|id, m| {
+        if !isHere(id) { return true; }
+        let mut d = all.clone();
+        for f in designFields() {
+            let own = f.num == Some(num!(none)) || f.str == Some(txt!(hidden));
+            let habit = f.page == "Mouse and clicks" || (f.page == "Own parts" && f.str.is_some());
+            if !own && (!habit || forAll(f)) { continue; }
+            if let Some(n) = f.num { if own || all.num(n) == was.num(n) { *d.numMut(n) = m.num(n); } }
+            if let Some(s) = f.str { if own || all.txt(s) == was.txt(s) { *d.txtMut(s) = m.txt(s).clone(); } }
+        }
+        changed |= !same(&d, m);
+        *m = d;
+        !same(m, &all)
+    });
+    changed
+}
+pub fn commit() { commitChange(true); }
+fn commitChange(follow: bool) { // one undo step per finished change
     putDesign();
     if sameAll(g_edit.get(), g_done.get()) { return; }
     let design = g_section.v() == Section::Designer;
-    if !design && g_target.get().empty() { // monitors with a design of their own follow, unless they had another value
+    if follow && g_target.get().empty() { // a setting for all monitors counts for those with a design of their own too
         let Designs { all, own } = g_edit.get();
         let done = &g_done.get().all;
-        for f in designFields() {
-            for m in own.values_mut() {
-                if let Some(n) = f.num { if m.num(n) == done.num(n) { *m.numMut(n) = all.num(n); } }
-                if let Some(s) = f.str { if m.txt(s) == done.txt(s) { *m.txtMut(s) = all.txt(s).clone(); } }
+        for (id, m) in own.iter_mut() {
+            let here = isHere(id);
+            for f in designFields() {
+                if f.num == Some(num!(none)) || f.str == Some(txt!(hidden)) { continue; }
+                // one that is away follows only where it had the same, and never the designer
+                if let Some(n) = f.num { if all.num(n) != done.num(n) && (here || (!design && m.num(n) == done.num(n))) { *m.numMut(n) = all.num(n); } }
+                if let Some(s) = f.str { if all.txt(s) != done.txt(s) && (here || (!design && m.txt(s) == done.txt(s))) { *m.txtMut(s) = all.txt(s).clone(); } }
             }
         }
     }
@@ -437,7 +464,7 @@ pub fn replaceDesigns(d: &Designs) {
     let d = d.clone(); // it may be g_edit or a part of it
     g_edit.set(d);
     take();
-    commit();
+    commitChange(false); // it says itself what each monitor has
     g_again.set(true);
 }
 // Everything at once, also over a design that is still being tried out

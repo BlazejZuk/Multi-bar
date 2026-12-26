@@ -53,7 +53,8 @@ open, clicks and previews, the designer, and copies of your settings. Changes th
 waits for "Use on my bars".
 - A bar can hide only while a window is in its way, turn opaque beside a maximized window, or stay faint until the
   mouse comes.
-- Each monitor can have a design of its own: click it on the Monitors page and pick one.
+- Each monitor can have a design of its own: click it on the Monitors page and pick one. What you choose for "All monitors"
+  counts for every monitor again, also for those with a design of their own. Ctrl + Z brings theirs back.
 - A bar can change its design while a certain app is in use on its monitor.
 - The look can change by itself: another design at night, or a new one every day.
 - Three keys of your own, for example to move the window in use to the other monitor.
