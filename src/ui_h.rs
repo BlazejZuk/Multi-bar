@@ -4,8 +4,8 @@ pub use crate::common::*;
 pub use crate::settings::*;
 
 #[derive(Clone)]
-pub struct Input { pub p: POINT, pub down: bool, pub pressed: bool, pub released: bool, pub right: bool, pub wheel: i32, pub key: i32, pub chars: WString }
-impl Input { pub const fn new() -> Self { Input { p: pt(-1, -1), down: false, pressed: false, released: false, right: false, wheel: 0, key: 0, chars: WString::new() } } }
+pub struct Input { pub p: POINT, pub down: bool, pub pressed: bool, pub released: bool, pub right: bool, pub wheel: i32, pub key: i32, pub ctrl: bool, pub shift: bool, pub chars: WString } // ctrl, shift: down with that key
+impl Input { pub const fn new() -> Self { Input { p: pt(-1, -1), down: false, pressed: false, released: false, right: false, wheel: 0, key: 0, ctrl: false, shift: false, chars: WString::new() } } }
 impl Default for Input { fn default() -> Self { Self::new() } }
 #[derive(Clone, Copy)]
 pub struct Look { pub bg: Color, pub side: Color, pub card: Color, pub cardHot: Color, pub line: Color, pub text: Color, pub dim: Color, pub accent: Color, pub onAccent: Color, pub field: Color, pub light: bool }

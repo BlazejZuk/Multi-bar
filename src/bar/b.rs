@@ -668,6 +668,7 @@ unsafe extern "system" fn wantedOn(m: HMONITOR, _: HDC, _: *mut RECT, p: LPARAM)
     let device = WString::upTo0(&mi.szDevice);
     let id = stableId(&device);
     let mut d = g_designs.get().now(&id, &exeOn(m));
+    if contrastNow().is_some() { plainDesign(&mut d); }
     if d.solid != 0 && d.opacity < 100 && *g_fullOn.get().entry(id.clone()).or_insert(false) { d.opacity = if blurs(&d) { 99 } else { 100 }; } // without blur Windows would have to make another window
     (*(p.0 as *mut Vec<Spec>)).push(Spec { mon: m, device, id, monRc: mi.monitorInfo.rcMonitor, strip: RECT::default(), dpi: dpiOf(m), primary: mi.monitorInfo.dwFlags & MONITORINFOF_PRIMARY != 0,
         space: Space::AppBar, d });

@@ -8,7 +8,7 @@ use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM
 use windows::Win32::System::Ole::{OleInitialize, CF_UNICODETEXT};
 use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VK_CONTROL, VK_ESCAPE};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VIRTUAL_KEY, VK_CONTROL, VK_DELETE, VK_ESCAPE, VK_LEFT, VK_MENU, VK_RIGHT, VK_SHIFT, VK_TAB};
 use windows::Win32::UI::Shell::{DragAcceptFiles, DragFinish, DragQueryFileW, ShellExecuteW, HDROP};
 
 /// The text on the clipboard; the clipboard must be open. None when there is none.
@@ -21,24 +21,44 @@ unsafe fn clipboardText() -> Option<WString> {
     t
 }
 
+fn putOnClipboard(t: &WString) -> bool {
+    unsafe {
+        if OpenClipboard(Some(g_wnd.v())).is_err() { return false; }
+        let _ = EmptyClipboard();
+        let z = t.z();
+        let mut done = false;
+        if let Ok(m) = GlobalAlloc(GMEM_MOVEABLE, z.len() * 2) {
+            std::ptr::copy_nonoverlapping(z.as_ptr(), GlobalLock(m) as *mut u16, z.len());
+            let _ = GlobalUnlock(m);
+            done = SetClipboardData(CF_UNICODETEXT.0 as u32, Some(HANDLE(m.0))).is_ok();
+        }
+        let _ = CloseClipboard();
+        done
+    }
+}
+
 fn cards(r: &RECT, y: &mut i32, gap: i32, v: &[NamedDesign], own: bool) {   // the lambda in designsPage
     let cols = max(1, (r.right - r.left + gap) / px(320));
     let (w, h, mut n) = ((r.right - r.left - gap * (cols - 1)) / cols, px(118), 0);
+    let _all = together();
     for k in v {
         let q = rect(r.left + n % cols * (w + gap), *y + n / cols * (h + gap), w, h);
         n += 1;
-        if q.bottom < g_clip.v().top || q.top > g_clip.v().bottom { continue; }
+        if away(&q) { continue; }
         let look = g_look.v();
         let on = if own { same(&k.d, g_d.get()) } else { same(&dressed(&k.d, g_d.get()), g_d.get()) };
         box_(&q, 8.0, if inside(&q) { look.cardHot } else { look.card });
         drawCard(&k.d, &rect(q.left + px(4), q.top + px(4), w - px(8), px(72)));
         outline(&q, 8.0, if on { look.accent } else { look.line }, if on { 2.0 } else { 1.0 });
+        label(if own { "Yours".ws() } else { k.about.clone() }, "");
+        stop(&q, Role::Tile, &k.name, "", on);
         say(&k.name, &rc(q.left + px(12), q.top + px(78), q.right - px(30), q.top + px(97)), look.text, 0, 13.0, true, false);
         say(if own { "Yours".ws() } else { k.about.clone() }, &rc(q.left + px(12), q.top + px(96), q.right - px(8), q.top + px(113)), look.dim, 0, 11.0, false, false);
         if own {
             let xr = rc(q.right - px(30), q.top + px(80), q.right - px(8), q.top + px(102));
             if inside(&xr) { box_(&xr, 4.0, Color::rgb(196, 43, 28)); }
             say("\u{00D7}", &xr, if inside(&xr) { Color::rgb(255, 255, 255) } else { look.dim }, 1, 15.0, false, false);
+            called(tr1("Delete your design \u{201C}%1\u{201D}", &k.name));
             if clicked(&xr) {
                 let gone = k.name.clone();
                 g_later.set(Some(Box::new(move || {
@@ -83,20 +103,7 @@ fn designsPage(r: &RECT, mut y: i32) -> i32 {
         if !fromWallpaper() { note("There is no wallpaper picture to take colours from."); }
     }
     if button("Copy", &place("Copy"), false, true) {
-        let t = designText(g_d.get());
-        unsafe {
-            if OpenClipboard(Some(g_wnd.v())).is_ok() {
-                let _ = EmptyClipboard();
-                let z = t.z();
-                if let Ok(m) = GlobalAlloc(GMEM_MOVEABLE, z.len() * 2) {
-                    std::ptr::copy_nonoverlapping(z.as_ptr(), GlobalLock(m) as *mut u16, z.len());
-                    let _ = GlobalUnlock(m);
-                    let _ = SetClipboardData(CF_UNICODETEXT.0 as u32, Some(HANDLE(m.0)));
-                }
-                let _ = CloseClipboard();
-                note("Copied as text. Anyone with RustyBar can paste it.");
-            }
-        }
+        if putOnClipboard(&designText(g_d.get())) { note("Copied as text. Anyone with RustyBar can paste it."); }
     }
     if button("Paste", &place("Paste"), false, true) {
         let mut t = WString::new();
@@ -149,10 +156,11 @@ fn followTiles(r: &RECT, y: i32) -> i32 {
     let w = (r.right - r.left - gap * (cols - 1)) / cols;
     let are = ws!("{} {}", w, g_dpi.v()) + designText(g_d.get());
     if are != *tilesAre.get() { tilesAre.set(are); tiles.set(vec![Tile::default(); n as usize]); }
+    let _all = together();
     for i in 0..n {
         let q = rect(r.left + i % cols * (w + gap), y + i / cols * (h + gap), w, h);
         let p = rect(q.left + px(4), q.top + px(4), w - px(8), px(46));
-        if q.bottom < g_clip.v().top || q.top > g_clip.v().bottom { continue; }
+        if away(&q) { continue; }
         let look = g_look.v();
         let (on, hot) = (g_d.get().follow == i, inside(&q));
         if drawn(&q) {
@@ -212,6 +220,7 @@ fn followTiles(r: &RECT, y: i32) -> i32 {
             outline(&q, 8.0, if on { look.accent } else { look.line }, if on { 2.0 } else { 1.0 });
             say(&names[i as usize], &rc(q.left + px(10), q.top + px(52), q.right - px(6), q.bottom - px(3)), look.text, 0, 12.0, on, false);
         }
+        stop(&q, Role::Tile, &names[i as usize], "", on);
         if clicked(&q) && !on { g_d.get().follow = i; g_d.get().followHue = usualHue(i); }
     }
     (n + cols - 1) / cols * (h + gap)
@@ -224,9 +233,10 @@ fn boxesPage(r: &RECT, mut y: i32) -> i32 {
     let (gap, h, top, n) = (px(8), px(88), y, all.len() as i32);
     let cols = max(2, (r.right - r.left + gap) / px(230));
     let w = (r.right - r.left - gap * (cols - 1)) / cols;
+    let tiles = together();
     for i in 0..n {
         let q = rect(r.left + i % cols * (w + gap), y + i / cols * (h + gap), w, h);
-        if q.bottom < g_clip.v().top || q.top > g_clip.v().bottom { continue; }
+        if away(&q) { continue; }
         let look = g_look.v();
         let one = &all[i as usize];
         let (mut d, mut mine) = (now.get().clone(), g_d.get().clone());
@@ -239,8 +249,10 @@ fn boxesPage(r: &RECT, mut y: i32) -> i32 {
         drawCard(&d, &rect(q.left + px(4), q.top + px(4), w - px(8), px(56)));
         outline(&q, 8.0, if on { look.accent } else if inside(&q) { look.dim } else { look.line }, if on { 2.0 } else { 1.0 });
         say(one.name, &rc(q.left + px(10), q.top + px(62), q.right - px(6), q.bottom - px(3)), look.text, 0, 12.0, on, false);
+        stop(&q, Role::Tile, one.name, "", on);
         if clicked(&q) { g_d.set(mine); }
     }
+    drop(tiles);
     y += (n + cols - 1) / cols * (h + gap) + px(4);
     y + fieldsPage(r, y, 0) - top
 }
@@ -255,10 +267,11 @@ fn clickTiles(r: &RECT, y: i32) -> i32 {
     let w = (r.right - r.left - gap * (cols - 1)) / cols;
     let are = ws!("{} {}", w, g_dpi.v()) + designText(g_d.get());
     if are != *tilesAre.get() { tilesAre.set(are); tiles.set(vec![Tile::default(); n as usize]); }
+    let _all = together();
     for i in 0..n {
         let q = rect(r.left + i % cols * (w + gap), y + i / cols * (h + gap), w, h);
         let p = rect(q.left + px(4), q.top + px(4), w - px(8), px(46));
-        if q.bottom < g_clip.v().top || q.top > g_clip.v().bottom { continue; }
+        if away(&q) { continue; }
         let look = g_look.v();
         let (on, hot) = (g_d.get().clickShow == i, inside(&q));
         if drawn(&q) {
@@ -320,6 +333,7 @@ fn clickTiles(r: &RECT, y: i32) -> i32 {
             outline(&q, 8.0, if on { look.accent } else { look.line }, if on { 2.0 } else { 1.0 });
             say(&names[i as usize], &rc(q.left + px(10), q.top + px(52), q.right - px(6), q.bottom - px(3)), look.text, 0, 12.0, on, false);
         }
+        stop(&q, Role::Tile, &names[i as usize], "", on);
         if clicked(&q) { g_d.get().clickShow = i; }
     }
     (n + cols - 1) / cols * (h + gap)
@@ -345,10 +359,11 @@ fn showsPage(r: &RECT, mut y: i32) -> i32 {
     }
     y += px(38);
     y += heading(r, y, "Behind the buttons", "");
+    let all = together();
     for i in 0..n {
         let q = rect(r.left + i % cols * (w + gap), y + i / cols * (h + gap), w, h);
         let p = rect(q.left + px(4), q.top + px(4), w - px(8), px(46));
-        if q.bottom < g_clip.v().top || q.top > g_clip.v().bottom { continue; }
+        if away(&q) { continue; }
         let look = g_look.v();
         let (on, hot) = (g_d.get().show == i, inside(&q));
         if drawn(&q) {
@@ -386,8 +401,10 @@ fn showsPage(r: &RECT, mut y: i32) -> i32 {
             outline(&q, 8.0, if on { look.accent } else { look.line }, if on { 2.0 } else { 1.0 });
             say(&names[i as usize], &rc(q.left + px(10), q.top + px(52), q.right - px(6), q.bottom - px(3)), look.text, 0, 12.0, on, false);
         }
+        stop(&q, Role::Tile, &names[i as usize], "", on);
         if clicked(&q) { g_d.get().show = i; }
     }
+    drop(all);
     y += (n + cols - 1) / cols * (h + gap) + px(4);
     let (shows, follows, clicks) = (fieldsOfNums(&[num!(show1), num!(show2), num!(showPower), num!(showSpeed), num!(touch), num!(rim), num!(rimColour)]),
         fieldsOfNums(&[num!(followHue), num!(followColour), num!(followSize), num!(followPower), num!(followStay)]),
@@ -408,6 +425,25 @@ fn showsPage(r: &RECT, mut y: i32) -> i32 {
     y - top
 }
 
+/// Where a part goes with one step to the left or right: past its neighbour, or into the next area
+fn besidePart(zone: i32, at: i32, by: i32) -> Option<(i32, i32)> {
+    let n = |z: i32| partsOf(zoneOf(g_d.get(), z)).len() as i32;
+    if at + by >= 0 && at + by < n(zone) { return Some((zone, at + by)); }
+    let z = zone + by;
+    if (0..3).contains(&z) { Some((z, if by > 0 { 0 } else { n(z) })) } else { None }
+}
+fn movePart(k: Kind, zone: i32, at: i32, to: i32, n: i32) {   // zone or to -1: the store
+    if zone >= 0 {
+        let mut v = partsOf(zoneOf(g_d.get(), zone));
+        if at < v.len() as i32 { v.remove(at as usize); }
+        *zoneOf(g_d.get(), zone) = zoneText(&v);
+    }
+    if to >= 0 {
+        let mut v = partsOf(zoneOf(g_d.get(), to));
+        v.insert(max(0, min(n, v.len() as i32)) as usize, k);
+        *zoneOf(g_d.get(), to) = zoneText(&v);
+    }
+}
 // Parts are dragged between three areas of the bar and the store below.
 fn layoutPage(r: &RECT, mut y: i32) -> i32 {
     const names: [[&str; 3]; 2] = [["Left", "Centre", "Right"], ["Top", "Middle", "Bottom"]];
@@ -427,16 +463,28 @@ fn layoutPage(r: &RECT, mut y: i32) -> i32 {
         d.left = n.left; d.centre = n.centre; d.right = n.right;
     }
     y += px(50);
+    words(&rect(r.left, y, r.right - r.left, px(20)), "Tab leads to the parts and the arrow keys from one to the next. Ctrl with an arrow key moves a part, Delete takes it off the bar, Enter puts one back.", "");
     say("Drag the parts here, or on the bar above. The bottom row takes them off the bar. A right click on the bar leads to a part\u{2019}s settings.",
         &rect(r.left, y, r.right - r.left, px(20)), look.dim, 0, 12.0, false, false);
     y += px(26);
     let holding = g_held.get().kind != Kind::None;
+    static went: G<Option<(Kind, i32, i32)>> = G::new(None);   // moved with the keys: the keyboard goes with it
     let chip = |k: Kind, q: &RECT, zone: i32, at: i32| -> Option<Box<dyn FnOnce()>> {
         let q = *q;
+        if went.v() == Some((k, zone, at)) { went.set(None); hold(&q, true); }
+        stop(&q, Role::Button, partLabel(k), "", false);
+        let (key, ctrl) = (keyOn(&q), g_in.get().ctrl);
+        let to = if zone < 0 { if pushed(&q) { Some((0, partsOf(zoneOf(g_d.get(), 0)).len() as i32)) } else { None } }   // from the store to the end of the first area
+            else if key == VK_DELETE { Some((-1, 0)) } else if ctrl && (key == VK_LEFT || key == VK_RIGHT) { besidePart(zone, at, if key == VK_LEFT { -1 } else { 1 }) } else { None };
+        if let Some((z, n)) = to {
+            keyDone();
+            went.set(Some((k, z, n)));
+            return Some(Box::new(move || movePart(k, zone, at, z, n)));
+        }
         box_(&q, 6.0, if inside(&q) && !holding { look.cardHot } else { look.field });
         outline(&q, 6.0, look.line, 1.0);
         say(partLabel(k), &q, look.text, 1, 12.0, false, false);
-        if clicked(&q) && !holding { Some(Box::new(move || { let p = g_in.get().p; holdPart(k, zone, at, pt(p.x - q.left, p.y - q.top), sz(q.right - q.left, q.bottom - q.top)) })) }
+        if hit(&q) && !holding { hold(&q, false); Some(Box::new(move || { let p = g_in.get().p; holdPart(k, zone, at, pt(p.x - q.left, p.y - q.top), sz(q.right - q.left, q.bottom - q.top)) })) }
         else { None }
     };
     let mut taken: Option<Box<dyn FnOnce()>> = None;   // only after everything is drawn, because it changes the zones
@@ -446,12 +494,14 @@ fn layoutPage(r: &RECT, mut y: i32) -> i32 {
         for k in partsOf(zoneOf(g_d.get(), z)) { let w = widthOf(partLabel(k), 12.0, false) + px(22); if x + w > zw - px(8) { x = px(8); rows += 1; } x += w + px(6); }
         most = max(most, rows);
     }
+    let all = together();
     let zh = px(30) + most * (h + px(6)) + px(8);
     for z in 0..3 {
         let a = rect(r.left + z * (zw + gap), y, zw, zh);
         let over = holding && inside(&a);
         box_(&a, 8.0, if over { look.cardHot } else { look.card });
         outline(&a, 8.0, if over || (holding && g_held.get().zone == z) { look.accent } else { look.line }, 1.0);
+        label(names[side][z as usize], "Ctrl and an arrow key move it, Delete takes it off the bar");
         say(names[side][z as usize], &rc(a.left + px(12), a.top + px(4), a.right, a.top + px(26)), look.dim, 0, 12.0, true, false);
         let mut chips: Vec<RECT> = Vec::new();
         let (mut x, mut cy) = (a.left + px(8), a.top + px(30));
@@ -479,6 +529,7 @@ fn layoutPage(r: &RECT, mut y: i32) -> i32 {
         g_held.get().zone = z;
         g_held.get().at = at as i32;
     }
+    drop(all);
     y += zh + gap;
     // The store: everything that is not on the bar
     let mut store: Vec<(Kind, RECT)> = Vec::new();
@@ -497,6 +548,8 @@ fn layoutPage(r: &RECT, mut y: i32) -> i32 {
     outline(&a, 8.0, if over { look.accent } else { look.line }, 1.0);
     if over { g_held.get().zone = -2; }
     say("Not on the bar", &rc(a.left + px(12), a.top + px(4), a.right, a.top + px(26)), look.dim, 0, 12.0, true, false);
+    label("Not on the bar", "Enter puts it on the bar");
+    let _all = together();
     for s in &store { if let Some(t) = chip(s.0, &s.1, -1, 0) { taken = Some(t); } }
     if let Some(t) = taken { t(); g_again.set(true); }
     a.bottom + gap - top
@@ -509,7 +562,8 @@ fn findBox(q: &RECT) {
     let was = g_find.get().clone();
     let x = rc(q.right - px(26), q.top, q.right, q.bottom);
     let escape = *g_focus.get() == "find" && g_in.get().key == VK_ESCAPE.0 as i32;
-    if escape || (!g_find.get().empty() && clicked(&x)) { g_find.get().clear(); g_focus.get().clear(); g_in.get().pressed = false; g_in.get().key = 0; }
+    label("", "");
+    if escape || (!g_find.get().empty() && hit(&x)) { g_find.get().clear(); g_focus.get().clear(); g_in.get().pressed = false; g_in.get().key = 0; }
     textBox("find", q, g_find.get(), true, "Find a setting", 0);
     if !g_find.get().empty() { say("\u{00D7}", &x, if inside(&x) { g_look.v().text } else { g_look.v().dim }, 1, 14.0, false, false); }
     if was != *g_find.get() { g_scroll.set(0); g_again.set(true); }
@@ -520,15 +574,18 @@ fn sections() {
     box_(&rect(0, 0, g_clientW.v(), h), 0.0, look.side);
     box_(&rect(0, h - 1, g_clientW.v(), 1), 0.0, look.line);
     let mut mark = RECT::default();
+    let all = together();
     for (s, name) in kSections {
         let on = s == g_section.v();
         let q = rect(x, px(6), widthOf(name, 14.0, true) + px(28), h - px(12));
         if inside(&q) && !on { box_(&q, 6.0, look.cardHot); }
         say(name, &q, if on { look.text } else { look.dim }, 1, 14.0, on, false);
         if on { mark = rect(q.left + px(12), h - px(3), q.right - q.left - px(24), px(3)); }
+        stop(&q, Role::Tab, name, "", on);
         if clicked(&q) && !on { openSection(s); }
         x = q.right + px(4);
     }
+    drop(all);
     box_(&mark, 1.0, look.accent);
     if g_live.v() && g_section.v() != Section::Designer {   // in the designer it is beside "Use on my bars"
         let w = widthOf("Stop preview", 13.0, false) + px(26);
@@ -550,11 +607,13 @@ fn monitorPicker(t: &str, mut x: i32, y: i32) -> i32 {   // whose design it is, 
         if m.id == *g_target.get() { current = i as i32 + 1; }
     }
     say(t, &rect(x, y, px(100), h), g_look.v().dim, 0, 13.0, false, false);
+    label(t, "");
     x += widthOf(t, 13.0, false) + px(12);
     let m = rect(x, y, px(220), h);
     if alone() { resting(&m, || chooser(&m, &names, current, Box::new(|_| {}))); }
     else { chooser(&m, &names, current, Box::new(|i| { let id = if i != 0 { g_monitors.get().get(i as usize - 1).map_or(WString::new(), |m| m.id.clone()) } else { WString::new() }; pickMonitor(&id); })); }
     x = m.right + px(8);
+    label("", "");
     if !g_target.get().empty() && g_edit.get().own.contains_key(&*g_target.get()) {
         let t = "Use the shared one again";
         if button(t, &rect(x, y, widthOf(t, 13.0, false) + px(24), h), false, true) { g_edit.get().own.remove(&*g_target.get()); take(); }
@@ -578,7 +637,10 @@ fn scrolled(page: &RECT, page_: &dyn Fn(i32) -> i32) {   // page_ draws from the
     }
     let from = page.top - lround(g_scrollAt.v() as f64);
     let was = g_pageHigh.v();
+    g_onPage.set(true);
+    label("", "");
     g_pageHigh.set(page_(from) + px(10));
+    g_onPage.set(false);
     if g_pageHigh.v() != was { g_again.set(true); }
     if let Some(g) = gg() { g.SetClipRegion(&old); }
     let view = page.bottom - page.top;
@@ -590,7 +652,7 @@ fn scrolled(page: &RECT, page_: &dyn Fn(i32) -> i32) {   // page_ draws from the
         let bh = max(px(24), th * view / g_pageHigh.v());
         let by = track.top + mulDiv(th - bh, g_scroll.v(), max(1, g_pageHigh.v() - view));
         let bar = rc(track.left + px(1), by, track.right - px(1), by + bh);
-        if clicked(&track) { g_active.set("scroll".ws()); grabbed.set(if ptIn(&bar, g_in.get().p) { g_in.get().p.y - by } else { bh / 2 }); }
+        if hit(&track) { g_active.set("scroll".ws()); grabbed.set(if ptIn(&bar, g_in.get().p) { g_in.get().p.y - by } else { bh / 2 }); }
         if *g_active.get() == "scroll" {
             g_scroll.set(mulDiv(g_in.get().p.y - grabbed.v() - track.top, g_pageHigh.v() - view, max(1, th - bh)));
             g_scroll.set(max(0, min(g_scroll.v(), g_pageHigh.v() - view)));
@@ -628,15 +690,19 @@ fn overlays(real: &Input, area: &RECT) {
     if unsafe { GetTickCount64() } < g_noteUntil.v() {
         let nw = widthOf(&*g_note.get(), 13.0, false) + px(32);
         let q = rect((g_clientW.v() - nw) / 2, if g_section.v() != Section::Designer { g_clientH.v() - px(52) } else if g_d.get().edge == 1 { area.bottom - px(48) } else { area.top + px(14) }, nw, px(34));   // not over the bar
+        stop(&q, Role::Alert, &*g_note.get(), "", false);
         box_(&q, 17.0, Color::argb(235, 20, 22, 28));
         say(&*g_note.get(), &q, Color::rgb(255, 255, 255), 1, 13.0, false, false);
     }
     if g_pop.v() != Pop::None {
         g_in.set(real.clone());
         if g_popNew.v() { g_in.get().pressed = false; }
+        stopsOver();
         popFrame();
+        g_clip.set(rc(0, 0, g_clientW.v(), g_clientH.v()));
     }
     g_popNew.set(false);
+    stopsEnd();
 }
 
 fn previewButton(q: &RECT) {   // on: the bars show the design; off: what they had before
@@ -694,6 +760,7 @@ pub(super) fn frame() {
     fitTarget();
     g_again.set(false);
     g_spots.get().clear();
+    stopsStart();
     g_alive.get().retain(|a| !drawn(&a.r));   // what is still there comes back below
     let paint = g_paint.v();
     if let Some(g) = gg() { g.SetClipRect(Rect::new(paint.left, paint.top, paint.right - paint.left, paint.bottom - paint.top), CombineModeReplace); }
@@ -709,6 +776,7 @@ pub(super) fn frame() {
         i.p = pt(-1000, -1000);
         i.pressed = false; i.right = false;
         i.wheel = 0;
+        i.key = 0;
         if *g_focus.get() == "hex" { i.key = 0; i.chars.clear(); }
     }
 
@@ -750,6 +818,7 @@ pub(super) fn frame() {
     x = pad;
     let mut group = |t: &str, v: &[&str], on: i32, wide_: i32| -> i32 {
         say(t, &rect(x, y, px(90), px(28)), look.dim, 0, 12.0, false, false);
+        label(t, "");
         x += widthOf(t, 12.0, false) + px(8);
         let v: Vec<WString> = v.iter().map(|t| t.ws()).collect();
         let hit = segments(&v, &rect(x, y, px(wide_), px(28)), on);
@@ -766,6 +835,7 @@ pub(super) fn frame() {
         let wide_ = widthOf(t, 12.0, false) + px(48);
         let q = rect(x, y, wide_, px(28));
         say(t, &q, look.dim, 0, 12.0, false, false);
+        label(t, "");
         x += wide_ + px(16);
         if toggle(&q, *v.get()) { *v.get() = !*v.get(); return true; }
         false
@@ -780,14 +850,17 @@ pub(super) fn frame() {
     box_(&rc(0, y, g_clientW.v(), g_clientH.v()), 0.0, look.side);
     let now = if g_find.get().empty() { g_page.v() } else { -1 };
     findBox(&rect(px(8), side.top + px(6), sw - px(10), min(row - px(2), px(28))));
+    let all = together();
     for i in 0..kPageCount {
         let q = rect(px(8), side.top + px(6) + (i + 1) * row, sw - px(2), row - px(2));
         if i == now { box_(&q, 6.0, look.card); }
         else if inside(&q) { box_(&q, 6.0, look.cardHot); }
         if i == now { box_(&rect(q.left, (q.top + q.bottom) / 2 - px(8), px(3), px(16)), 2.0, look.accent); }
         say(kPages[i as usize], &rc(q.left + px(14), q.top, q.right, q.bottom), look.text, 0, if row < px(23) { 12.0 } else { 13.0 }, i == now, false);
+        stop(&q, Role::Tab, kPages[i as usize], "", i == now);
         if clicked(&q) && i != now { openPage(i); }
     }
+    drop(all);
     let page = rc(side.right + px(4), y + px(10), g_clientW.v() - pad - px(6), g_clientH.v());
     scrolled(&page, &|from| {
         if !g_find.get().empty() { return fieldsPage(&page, from, 0); }
@@ -883,7 +956,8 @@ pub(super) fn draw(only: Option<&RECT>, preview_: bool) {
                 let i = g_in.get();
                 let (released, wasDown) = (i.released, i.down);
                 i.pressed = false; i.released = false; i.right = false;
-                i.wheel = 0; i.key = 0;
+                i.wheel = 0; i.key = 0; i.ctrl = false; i.shift = false;
+                stopsSpent();
                 i.chars.clear();
                 if released { g_active.get().clear(); }
                 if !wasDown && g_active.get().empty() { commit(); }
@@ -894,6 +968,7 @@ pub(super) fn draw(only: Option<&RECT>, preview_: bool) {
         }
         g_g.set(std::ptr::null());
     }
+    if !preview_ { stopsTell(); }
     if !isEmpty(&g_paint.v()) { show(&g_paint.v()); }
     g_took.get()[if preview_ { 0 } else if only.is_some() { 1 } else { 2 }].add(seconds() - g_now.v());
     busy.set(false);
@@ -1026,6 +1101,12 @@ fn showLanguage() {
     redraw();
 }
 
+fn slideEnds() {   // the key that moved a slider is up: that was one change
+    if !g_sliding.v() { return; }
+    g_in.get().released = true;
+    draw(None, false);
+    g_sliding.set(false);
+}
 const WM_OPEN: u32 = WM_APP + 20;       // from a second copy: show that section, for that monitor
 unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     let loword = |v: usize| (v & 0xFFFF) as u16;
@@ -1072,7 +1153,7 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
             return ZERO;
         }
         WM_DISPLAYCHANGE => { findMonitors(); redraw(); return ZERO; }
-        WM_SETTINGCHANGE => { if lp.0 != 0 && lstrcmpW(PCWSTR(lp.0 as *const u16), wide!("ImmersiveColorSet")) == 0 { loadLook(); redraw(); } return ZERO; }
+        WM_SETTINGCHANGE => { if lp.0 != 0 && lstrcmpW(PCWSTR(lp.0 as *const u16), wide!("ImmersiveColorSet")) == 0 || wp.0 == SPI_SETHIGHCONTRAST.0 as usize { loadLook(); redraw(); } return ZERO; }
         WM_OPEN => {
             if lp.0 > 0 && lp.0 <= g_monitors.get().len() as isize {
                 let id = g_monitors.get()[lp.0 as usize - 1].id.clone();
@@ -1099,10 +1180,12 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
         WM_MOUSELEAVE => { if !g_in.get().down { moveMouse(pt(-1000, -1000)); } return ZERO; }
         WM_LBUTTONDOWN => {
             SetCapture(h);
+            byMouse();
             let i = g_in.get();
             i.p = at;
             i.pressed = true;
             i.down = true;
+            i.shift = wp.0 & 4 != 0;   // MK_SHIFT
             draw(None, false);
             return ZERO;
         }
@@ -1120,29 +1203,46 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
         WM_CAPTURECHANGED => { if g_in.get().down { g_in.get().down = false; g_in.get().released = true; draw(None, false); } return ZERO; }
         WM_MOUSEWHEEL => { g_in.get().wheel += hiword(wp.0) as i16 as i32; draw(None, false); return ZERO; }
         WM_CHAR => {
-            if wp.0 >= 32 { g_in.get().chars.push(wp.0 as u16); redraw(); }
+            if wp.0 < 32 || stopLetter(wp.0 as u16) { return ZERO; }
+            g_in.get().chars.push(wp.0 as u16);
+            redraw();
             return ZERO;
         }
         WM_KEYDOWN => {
             let key = |c: char| wp.0 == c as usize;
-            if GetKeyState(VK_CONTROL.0 as i32) as u16 & 0x8000 != 0 {
+            let down = |k: VIRTUAL_KEY| GetKeyState(k.0 as i32) as u16 & 0x8000 != 0;
+            let shift = down(VK_SHIFT);
+            g_in.get().shift = shift;
+            if down(VK_CONTROL) && !down(VK_MENU) {   // both together are AltGr, which writes letters
                 let text = !g_focus.get().empty();
                 if key('Z') && !text { step(g_undo.get(), g_redo.get()); }
                 if key('Y') && !text { step(g_redo.get(), g_undo.get()); }
-                if key('F') { g_focus.set("find".ws()); g_typed.set(g_find.get().clone()); g_caret.set(g_find.get().size()); }
+                if key('F') { typeIn("find", g_find.get(), true); }
                 if key('S') { putDesign(); apply(false); }
+                if text && (key('C') || key('X')) {
+                    let t = selectedText(false);
+                    if !t.empty() && putOnClipboard(&t) && key('X') { selectedText(true); }
+                }
                 if key('V') && text && OpenClipboard(Some(h)).is_ok() {
                     if let Some(s) = clipboardText() { g_in.get().chars += s.substrn(0, 200); }
                     let _ = CloseClipboard();
                 }
+                if wp.0 == VK_TAB.0 as usize && g_pop.v() == Pop::None { nextSection(shift); }
+                g_in.get().ctrl = true;
+                g_in.get().key = wp.0 as i32;
                 draw(None, false);
                 return ZERO;
             }
-            if wp.0 == VK_ESCAPE.0 as usize && g_pop.v() != Pop::None { g_pop.set(Pop::None); }
+            if wp.0 == VK_ESCAPE.0 as usize && g_pop.v() != Pop::None && *g_focus.get() != "hex" { g_pop.set(Pop::None); }
+            else if stopKey(VIRTUAL_KEY(wp.0 as u16), shift) { return ZERO; }
             else { g_in.get().key = wp.0 as i32; }
             draw(None, false);
             return ZERO;
         }
+        WM_KEYUP => { slideEnds(); return ZERO; }
+        WM_KILLFOCUS => slideEnds(),
+        WM_GETOBJECT => if let Some(a) = answer(h, wp, lp) { return a; },
+        WM_SYSCOLORCHANGE => { loadLook(); redraw(); }
         WM_CLOSE => {
             putDesign();
             if !sameAll(g_edit.get(), g_saved.get()) {

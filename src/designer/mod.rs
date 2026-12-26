@@ -1,11 +1,13 @@
-//! designer.cpp in three files: a.rs has lines 1 to 1136, b.rs 1137 to 1912, c.rs the rest. Here is the state of the file that more than one uses.
+//! designer.cpp in three files: a.rs has lines 1 to 1136, b.rs 1137 to 1912, c.rs the rest. stops.rs is for the keyboard and screen readers. Here is the state of the file that more than one uses.
 //! The rest of the state is private to the file whose lines have it.
 pub(crate) mod a;
 pub(crate) mod b;
 pub(crate) mod c;
+pub(crate) mod stops;
 pub use a::*;
 pub use b::*;
 pub use c::*;
+pub use stops::*;
 use crate::ui_h::*;
 
 // ---- ui.h
@@ -15,6 +17,7 @@ pub static g_in: G<Input> = G::new(Input::new());
 pub static g_g: G<*const Graphics> = G::new(std::ptr::null());
 pub fn gg() -> Option<&'static Graphics> { unsafe { g_g.v().as_ref() } }
 pub static g_look: G<Look> = G::new(Look::new());
+pub static g_plain: G<bool> = G::new(false); // high contrast is on
 pub static g_clip: G<RECT> = G::new(rc(0, 0, 0, 0)); // the part of the window that is visible for this page
 pub static g_active: G<WString> = G::new(WString::new()); // the control being dragged
 pub static g_focus: G<WString> = G::new(WString::new()); // the text box being typed in

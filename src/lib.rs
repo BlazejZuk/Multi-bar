@@ -6,6 +6,7 @@ pub mod gdip;
 #[macro_use] pub mod common;
 pub mod design_h;
 pub mod ui_h;
+pub mod access;
 pub mod app;
 pub mod apps;
 pub mod bar;

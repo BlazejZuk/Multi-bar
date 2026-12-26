@@ -139,8 +139,10 @@ unsafe extern "system" fn mainProc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
         WM_DISPLAYCHANGE => { logf!("displays changed: {}", GetSystemMetrics(SM_CMONITORS)); stableIdsForget(); SetTimer(Some(h), T_REBUILD, 1000, None); return LRESULT(0); }
         WM_SETTINGCHANGE => {
             if lp.0 != 0 && lstrcmpW(PCWSTR(lp.0 as *const u16), wz!("ImmersiveColorSet")) == 0 { SetTimer(Some(h), T_REBUILD, 500, None); }
+            if wp.0 == SPI_SETHIGHCONTRAST.0 as usize { SetTimer(Some(h), T_REBUILD, 500, None); }
             return LRESULT(0);
         }
+        WM_SYSCOLORCHANGE => { SetTimer(Some(h), T_REBUILD, 500, None); return LRESULT(0); } // high contrast can come with other colours
         WM_STATUS_CHANGED => { barsRepaint(); return LRESULT(0); }
         WM_FRAME => { framesStart(); barsFrame(); softFrame(); return LRESULT(0); }
         WM_STARTED => { launchStarted(wp); return LRESULT(0); }

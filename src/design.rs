@@ -872,6 +872,10 @@ fn readableOn(mut c: Color, back: Color) -> Color { // a colour that hardly show
     c
 }
 pub fn themeOf(d: &Design) -> Theme {
+    if let Some(k) = contrastNow() { // high contrast: only colours that somebody has chosen in Windows
+        let ref_ = |c: Color| COLORREF(c.GetR() as u32 | (c.GetG() as u32) << 8 | (c.GetB() as u32) << 16);
+        return Theme { bg: k.back, bg2: k.back, hover: k.tint(), active: k.tint(), text: k.text, dim: k.text, accent: k.mark, flash: k.tint(), border: k.text, badge: k.mark, textRef: ref_(k.text), light: contrastOf(k.back, Color::rgb(0, 0, 0)) > 4.5 };
+    }
     let light = d.mode == 2 || (d.mode == 0 && regDword("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize", "SystemUsesLightTheme", 0) != 0);
     let ac = regDword("Software\\Microsoft\\Windows\\DWM", "AccentColor", 0xFFD47800); // ABGR
     let accent = Color::rgb((ac & 255) as i32, (ac >> 8 & 255) as i32, (ac >> 16 & 255) as i32);
