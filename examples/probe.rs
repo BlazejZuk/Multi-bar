@@ -9,13 +9,13 @@ use windows::core::{w as wz, BOOL};
 use windows::Win32::System::Threading::Sleep;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
-/// One printf of C++: a letter that does not fit into one byte ends it there, with what follows, as printf does with %ls
-struct Line(Vec<u8>, bool);
+/// One line for the output, in UTF-8
+struct Line(String);
 impl Line {
-    fn new() -> Line { Line(vec![], true) }
-    fn t(mut self, t: &str) -> Line { if self.1 { self.0.extend(t.bytes()); } self }
-    fn ls(mut self, t: &WString) -> Line { for &c in t.iter() { if c > 255 { self.1 = false; } if self.1 { self.0.push(c as u8); } } self }
-    fn print(self) { let _ = std::io::stdout().write_all(&self.0); }
+    fn new() -> Line { Line(String::new()) }
+    fn t(mut self, t: &str) -> Line { self.0 += t; self }
+    fn ls(self, t: &WString) -> Line { self.t(&t.text()) }
+    fn print(self) { let _ = std::io::stdout().write_all(self.0.as_bytes()); }
 }
 fn to(x: i32, y: i32) { unsafe { let _ = SetCursorPos(x, y); Sleep(60); } }
 fn mouse(f: MOUSE_EVENT_FLAGS) { unsafe { mouse_event(f, 0, 0, 0, 0); } }
