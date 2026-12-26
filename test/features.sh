@@ -96,7 +96,7 @@ p click 2470 776; sleep .5; check "and closes it" "$(panel)" ""
 # another design from the bar's menu, which keeps what clicks do and the own parts
 endbar; settings; printf 'rustybar design 1\nlabels=0\nclick=1\nown1=Mine\n' > "$CFG/design.txt"; bar
 p click 1900 776 r; sleep .6; shot $PFX/f_menu.png; p click 1960 611; sleep .8; shot $PFX/f_looks.png; r=$(p list | grep -a '^#32768' | cut -d'|' -f3 | sort -t, -n | tail -1); IFS=, read _ top _ bottom <<< "$r"
-p click 2225 $((bottom - 3 - (bottom - top - 6) * 9 / 72)); sleep 1.5; shot $PFX/f_look.png   # Neon, the fifth from the end of 36
+p click 2225 $((bottom - 3 - (bottom - top - 6) * 9 / 76)); sleep 1.5; shot $PFX/f_look.png   # Neon, the fifth from the end of 38
 check "the bar's menu changes the design" "$(tr -d '\r' < "$CFG/design.txt" | grep -c '^click=1$\|^own1=Mine$\|^back=#FF0B1026$')" 3
 endbar
 # icons people chose; the middle of the first pin is at 74 and 1354
