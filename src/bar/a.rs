@@ -146,7 +146,7 @@ fn sceneOf(b: &Bar) -> Scene {
     }
     let windows = g_windows.all();
     // Pinned apps keep their place; their open windows take over the spot.
-    // Other windows follow, with windows of one app side by side.
+    // Between them are the apps that somebody put there. Other windows follow, with windows of one app side by side.
     let mut used: Vec<HWND> = Vec::new();
     let more = b.wnd == mainBar(); // the windows of monitors without a bar are on this one
     let mut never: Vec<WString> = Vec::new();
@@ -177,18 +177,22 @@ fn sceneOf(b: &Bar) -> Scene {
         i.mon = b.mon;
         s.apps.push(i);
     };
-    let addWindowsOf = |s: &mut Scene, used: &mut Vec<HWND>, a: &App, byPin: bool| {
+    let mut cfg = g_cfg.get();
+    let row = cfg.barFor(&b.id).row();
+    let ofPin = |a: &App| row.iter().any(|(p, pinned)| *pinned && sameApp(p, a));
+    let addWindowsOf = |s: &mut Scene, used: &mut Vec<HWND>, a: &App, byPin: bool, placed: bool| {
         let mut join = !byPin && b.d.group != 0;
         for w in &windows {
-            if here(used, w) && (sameApp(a, &w.app) || (!byPin && sameApp(&w.app, a))) {
+            if here(used, w) && !(placed && ofPin(&w.app)) && (sameApp(a, &w.app) || (!byPin && sameApp(&w.app, a))) {
                 addWindow(s, used, w, join);
                 join = b.d.group != 0;
             }
         }
     };
-    for p in g_cfg.get().pinsFor(&b.id).iter() {
+    for &(p, pinned) in &row {
         let n = s.apps.len();
-        addWindowsOf(&mut s, &mut used, p, true);
+        addWindowsOf(&mut s, &mut used, p, true, !pinned);
+        if !pinned { continue; } // while it is closed, only its place is known
         if s.apps.len() == n {
             let mut i = Item::new();
             i.kind = Kind::Pin;
@@ -205,7 +209,7 @@ fn sceneOf(b: &Bar) -> Scene {
     for w in rest {
         if !here(&used, w) { continue; } // it is behind the button of another one by now
         addWindow(&mut s, &mut used, w, false);
-        addWindowsOf(&mut s, &mut used, &w.app, false);
+        addWindowsOf(&mut s, &mut used, &w.app, false, false);
     }
     if b.d.labelsFor != 0 {
         for i in s.apps.iter_mut() { if i.kind == Kind::Window { i.wide = i.all.contains(&g_lastActive.v()); } }
@@ -426,17 +430,15 @@ pub fn barsRepaint() {
 // ---- actions -------------------------------------------------------------
 // All of these take the monitor's own name, Bar::id.
 pub(super) fn isPinned(monitor: &WString, a: &App) -> bool { g_cfg.get().pinsFor(monitor).iter().any(|p| sameApp(p, a)) }
-pub(super) fn pin(monitor: &WString, a: &App, at: usize) { // usize::MAX: behind the others
+pub(super) fn pin(monitor: &WString, a: &App, at: usize) { // before which pin; usize::MAX: where it is, or behind the others
     if isPinned(monitor, a) { return; }
     let mut c = g_cfg.get();
-    let v = c.pinsFor(monitor);
-    let n = min(at, v.len());
-    v.insert(n, a.clone());
+    c.barFor(monitor).pin(a, at);
     c.save();
 }
 fn unpin(monitor: &WString, a: &App) {
     let mut c = g_cfg.get();
-    c.pinsFor(monitor).retain(|p| !(sameApp(p, a) || sameApp(a, p)));
+    c.barFor(monitor).unpin(a);
     c.save();
 }
 // Prefer the pin's own way of starting: it carries the right arguments.

@@ -18,7 +18,7 @@ pub use crate::design_h::*;
 
 pub const APP_NAME: &str = "RustyBar";
 pub const APP_TITLE: &str = "RustyBar"; // shown to people; APP_NAME is for files and the registry
-pub const APP_VERSION: &str = "0.19";
+pub const APP_VERSION: &str = "0.20";
 
 /// std::shared_ptr<Gdiplus::Bitmap>
 pub type BitmapPtr = Option<Arc<Bitmap>>;
@@ -143,7 +143,9 @@ pub trait DropSite {
 }
 
 // ---- config.cpp
-#[derive(Clone, Default)] pub struct Pins { pub monitor: WString, pub apps: Vec<App> }
+#[derive(Clone, Default)] pub struct Pins { pub monitor: WString, pub apps: Vec<App>, pub placed: Vec<Placed> }
+/// An app that is not pinned, but that somebody put between the pins: it stands before pin number `at`
+#[derive(Clone)] pub struct Placed { pub app: App, pub at: usize }
 #[derive(Clone)]
 pub struct Config {
     pub labels: bool, pub group: bool, pub centre: bool, pub autoHide: bool,

@@ -170,9 +170,44 @@ pub fn sayAsIs(t: impl Ws, r: &RECT, c: Color, align: i32, size: f64, bold: bool
     }
     let words = kept.get();
     let Some(n) = words.get(&key) else { return };
-    let x = if align == 1 { r.left + (room - n.w) / 2 } else if align == 2 { r.right - n.w } else { r.left };
+    let x = if align == 1 { r.left + (room - if cut || wrap { n.w } else { n.w - px(2) }) / 2 } else if align == 2 { r.right - n.w } else { r.left };
     let q = rect(x, if wrap { r.top } else { (r.top + r.bottom - capitals(size, bold, n.h)) / 2 }, n.w, n.h);
     putPixels(&q, n.px.as_ptr(), n.w, true);
+}
+
+/// One sign in the middle of r. A font has different room left and right of a sign and rounds to whole pixels, which shows in a
+/// small circle; so it is drawn large, its ink is measured, and that is put into the middle.
+pub(super) fn sign(t: &str, r: &RECT, c: Color, size: f64, bold: bool) {
+    if !drawn(r) { return; }
+    const K: i32 = 8;
+    type Key = (String, i32, i32, u32, i32, bool);
+    static kept: L<HashMap<Key, Vec<u32>>> = L::new(HashMap::new);
+    let (w, h) = (r.right - r.left, r.bottom - r.top);
+    if w <= 0 || h <= 0 { return; }
+    let key = (t.to_string(), w, h, c.GetValue(), (fontPx(size) * 10.0) as i32, bold);
+    if !kept.get().contains_key(&key) {
+        let (W, H) = (w * K, h * K);
+        let mut large = vec![0u32; W as usize * H as usize];
+        {
+            let canvas = Bitmap::over(W, H, W * 4, PixelFormat32bppPARGB, large.as_mut_ptr());
+            let g = Graphics::fromImage(&canvas);
+            drawText(&g, t, &rc(0, 0, W, H), "Segoe UI", fontPx(size) * K as f32, bold, Color::rgb(255, 255, 255), 1, false);
+            g.Flush(FlushIntentionSync);
+        }
+        let ink = |x: i32, y: i32| if x < 0 || y < 0 || x >= W || y >= H { 0 } else { large[y as usize * W as usize + x as usize] >> 24 };
+        let (mut a, mut b) = (pt(W, H), pt(0, 0));
+        for y in 0..H { for x in 0..W { if ink(x, y) > 127 { a = pt(min(a.x, x), min(a.y, y)); b = pt(max(b.x, x + 1), max(b.y, y + 1)); } } }
+        let (dx, dy) = ((a.x + b.x - W) / 2, (a.y + b.y - H) / 2);
+        let small = (0..h).flat_map(|y| (0..w).map(move |x| (x, y))).map(|(x, y)| {
+            let sum: u32 = (0..K * K).map(|i| ink(x * K + i % K + dx, y * K + i / K + dy)).sum();
+            let cover = sum * c.GetA() as u32 / (K * K * 255) as u32;
+            let of = |v: i32| (v as u32 * cover + 127) / 255;
+            cover << 24 | of(c.GetR()) << 16 | of(c.GetG()) << 8 | of(c.GetB())
+        }).collect();
+        if kept.get().len() > 200 { kept.get().clear(); }
+        kept.get().insert(key.clone(), small);
+    }
+    if let Some(px) = kept.get().get(&key) { putPixels(r, px.as_ptr(), w, true); }
 }
 
 // This part of the page needs another picture soon.

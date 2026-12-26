@@ -14,7 +14,8 @@ the first one: if it crashes, the Windows taskbar comes back at once and your ba
 - Drag a button to another bar, or right-click > Move to other monitor: move the window. With three or more monitors
   the menu names each of them ("the middle monitor", "the lower left monitor").
 - Hover over a button: preview of the window. Click it to switch, or click its X to close the window.
-- Drag along the same bar: reorder. Right-click a window: pin or unpin.
+- Drag along the same bar: reorder. Apps that are not pinned can stand between the pinned ones or before them; the bar
+  remembers the place for the next time the app is open. Right-click a window: pin or unpin.
 - Tray icons are on both bars. The ones you keep visible in Windows sit on the bar, the rest are under
   the ^ arrow. Right-click an empty spot > Choose which tray icons stay visible to change that.
 - Right-click a button: recent files and tasks of the app, and window commands.

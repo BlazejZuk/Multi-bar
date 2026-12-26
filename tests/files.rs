@@ -90,12 +90,13 @@ fn pinsRulesAndChoicesComeBack() {
     let _f = empty();
     let mut c = Config::new();
     c.seen = 134000000000000000;
-    for m in ["one", "two"] { c.pins.push(Pins { monitor: w(m), apps: vec![app("Zażółć = \u{1F980}", "C:\\t\\left.exe"), App { aumid: w("Mail_abc!App"), ..App::default() }] }); }
+    for m in ["one", "two"] { c.pins.push(Pins { monitor: w(m), apps: vec![app("Zażółć = \u{1F980}", "C:\\t\\left.exe"), App { aumid: w("Mail_abc!App"), ..App::default() }], placed: vec![Placed { app: app("Loose", "C:\\t\\loose.exe"), at: 1 }] }); }
     assert!(c.save());
     let mut back = Config::new();
     assert!(back.load() && !back.firstRun);
     assert_eq!((back.seen, back.pins.len(), back.pins[1].apps.len()), (c.seen, 2, 2));
     assert_eq!(back.text(), c.text());
+    assert_eq!((back.pins[1].placed.len(), back.pins[1].placed[0].at), (1, 1));
     c.pins[0].apps[0].name = w("a\tb\r\nc"); // would be another column and another line
     assert_eq!(Config::parse(&c.text()).pins[0].apps[0].name, "a b  c");
 
@@ -107,6 +108,29 @@ fn pinsRulesAndChoicesComeBack() {
     let back = choicesOf(&choicesText(&rows));
     assert_eq!(back.len(), 2);
     assert_eq!((back[0].value.to_string(), back[0].app.args.to_string(), back[1].app.target.to_string()), ("main|place=2|strict=1".into(), "-a \"b c\"".into(), "D:\\x.exe".into()));
+}
+
+#[test]
+fn appsThatAreNotPinnedKeepTheirPlace() {
+    let of = |n: &str| app(n, &format!("C:\\t\\{}.exe", n));
+    let mut b = Pins::default();
+    let is = |b: &Pins| b.row().iter().map(|(a, pinned)| if *pinned { a.name.to_string() } else { format!("({})", a.name) }).collect::<Vec<_>>().join(" ");
+    b.setRow(vec![(of("x"), false), (of("a"), true), (of("y"), false), (of("z"), false), (of("b"), true)]);
+    assert_eq!((is(&b), b.apps.len()), ("(x) a (y) (z) b".into(), 2));
+    b.pin(&of("y"), usize::MAX);
+    assert_eq!(is(&b), "(x) a y (z) b", "pinned where it stands");
+    b.pin(&of("c"), usize::MAX);
+    b.pin(&of("d"), 0);
+    assert_eq!(is(&b), "(x) d a y (z) b c");
+    b.pin(&of("z"), 0);
+    assert_eq!(is(&b), "(x) z d a y b c", "dropped before the first pin");
+    b.unpin(&of("a"));
+    assert_eq!(is(&b), "(x) z d y b c");
+    let mut c = Config::new();
+    c.pins.push(b);
+    assert_eq!(is(&Config::parse(&c.text()).pins[0]), "(x) z d y b c");
+    for n in ["z", "d", "y", "b", "c"] { c.pins[0].unpin(&of(n)); }
+    assert_eq!(is(&Config::parse(&c.text()).pins[0]), "(x)");
 }
 
 #[test]
@@ -147,7 +171,7 @@ fn showDesktopIsForItsOwnMonitorUnlessSomebodySaidNo() {
 fn nothingIsSavedOverAFileThatWasNotRead() {
     let f = empty();
     let mut c = Config::new();
-    c.pins.push(Pins { monitor: w("one"), apps: vec![app("Left", "C:\\t\\left.exe")] });
+    c.pins.push(Pins { monitor: w("one"), apps: vec![app("Left", "C:\\t\\left.exe")], ..Pins::default() });
     let d = sample("mine");
     let left = app("Left", "C:\\t\\left.exe");
     g_rules.set(Rules { bar: 1, ..Rules::default() });
@@ -164,7 +188,7 @@ fn nothingIsSavedOverAFileThatWasNotRead() {
     assert!(!keptFree() && !setHome(&left, &w("last")));
     drop(held);
     // free again, but these still have the defaults: they may not be saved before they are read
-    c2.pins.push(Pins { monitor: w("new"), apps: vec![] });
+    c2.pins.push(Pins { monitor: w("new"), ..Pins::default() });
     assert!(keptFree() && !c2.save() && !d2.save() && !rulesSave());
     assert_eq!(FILES.map(|n| f.text(n)), before);
     assert!(c2.load() && d2.load());
@@ -243,7 +267,7 @@ fn setUp(f: &Folder, text: &str) -> (Designs, WString) {
     assert!(saveDesign(&w("Mine"), &Design { own3: w(text), image: blue.clone(), ..Design::default() }));
     let mut c = Config::new();
     c.seen = 5;
-    c.pins.push(Pins { monitor: w("one"), apps: vec![app("Left", "C:\\t\\left.exe")] });
+    c.pins.push(Pins { monitor: w("one"), apps: vec![app("Left", "C:\\t\\left.exe")], ..Pins::default() });
     assert!(c.save());
     g_rules.set(Rules { other: 5, ..Rules::default() });
     assert!(rulesSave() && setHome(&app("Left", "C:\\t\\left.exe"), &w("main|place=2")));

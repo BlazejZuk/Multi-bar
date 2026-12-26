@@ -35,6 +35,7 @@ Windows is the only target. Linux is just where Claude compiles and tests it.
   plays on a click on empty space. Only the stretch they report (`followSpan`, `clicksSpan`) is drawn, with the tools in `brush.rs`.
   `test/looks.exe follow C:\o` draws every effect and prints its cost; `test/follow.sh` and `test/clicks.sh` try them on the real bar.
 - The designer keeps its picture (`g_bits`): `say`, `box` and `outline` write pixels directly, because GDI+ is 20 times slower.
+  `sign` puts a single sign exactly into the middle of a small circle, which `say` cannot.
   The log has "designer pictures" and "bar pictures" with their drawing times.
 - A preview is `preview.txt`: the bars show it (`loadShown`) while the settings window exists, and it is never saved. `test/preview.sh` tries it, `test/pages.sh`
   that all pages show the same state, `test/random.sh` the random design per session (remembered in a volatile registry key, so it ends with the session).
@@ -45,6 +46,8 @@ Windows is the only target. Linux is just where Claude compiles and tests it.
 - With one monitor, what needs two is drawn by `resting` (`src/designer/b.rs`): greyed, no input, its value kept. A setting that needs two belongs in `needsTwo`; `test/alone.sh` tries it.
 - What is chosen for all monitors goes to every one that is connected, also to those with a design of their own (`toEvery`, `commit` in `src/designer/a.rs`);
   one that is away keeps its own. `test/every.sh` tries it.
+- The apps of a bar are one row (`Pins::row` in `src/config.rs`): pins, and between or before them apps that are not pinned (`placed`). Up to the last pin the row
+  is saved; behind it the order of `g_windows` decides. `dropItem` in `src/bar/b.rs` moves things in it, `test/order.sh` tries it.
 - `src/rules.rs` has the rules for the monitor and size of windows (`rules.txt`, and `monitors.txt` per app), `launch.rs` acts
   on them. Windows gets place and size of a window without scaling of its own wrong when one `SetWindowPos` sets both.
 - Bring a minimized window back only through `activateWindow` in `launch.rs`: SW_RESTORE asked twice takes a maximized window out of that state.

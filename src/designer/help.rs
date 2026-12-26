@@ -35,7 +35,7 @@ pub(super) fn helpMark(key: &'static str, name: impl Ws, x: i32, mid: i32, row: 
     let shown = on || *g_help.get().key == *key && g_pop.v() == Pop::Help;
     box_(&r, 9.0, if shown { l.accent } else { l.field });
     if !shown { outline(&r, 9.0, l.line, 1.0); }
-    say("?", &r, if shown { l.onAccent } else { l.dim }, 1, 11.0, true, false);
+    sign("?", &r, if shown { l.onAccent } else { l.dim }, 11.0, true);
     let asked = clicked(&q);
     if asked { g_in.get().pressed = false; }
     if away { realMouse(false); }

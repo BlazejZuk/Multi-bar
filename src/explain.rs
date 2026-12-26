@@ -98,7 +98,7 @@ static kAll: &[Explained] = &[
     e("badges", "How the bar shows that an app has something new: with the number, with a dot, or not at all."),
     e("progress", "Fills the button of an app while it copies or downloads something, as far as it has got."),
     e("several", "How a button shows that several windows are behind it."),
-    e("sort", "The order of open windows whose app is not pinned. Pinned apps always keep their places."),
+    e("sort", "The order of open windows whose app is not pinned. Pinned apps keep their places, and so do apps that you dragged between them."),
     more("hidden", "Apps that you name here never get a button on the bars.",
         "Write the names of their programs with a semicolon between them, for example: one.exe; two.exe. The apps go on running, only their buttons are gone. It is easier under Apps: switch \u{201C}On the bars\u{201D} off beside the app.", Demo::None),
     more("plates", "Every app gets a button that you can see, not only the one under the mouse and the one in use.",

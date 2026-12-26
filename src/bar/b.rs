@@ -12,10 +12,10 @@ use windows::Win32::UI::Controls::{TOOLTIPS_CLASSW, TTF_ABSOLUTE, TTF_TRACK, TTM
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, GetDoubleClickTime, ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VIRTUAL_KEY, VK_LBUTTON, VK_RBUTTON};
 use windows::Win32::UI::Shell::{SHAppBarMessage, ShellExecuteW, ABE_BOTTOM, ABE_LEFT, ABE_RIGHT, ABE_TOP, ABM_NEW, ABM_QUERYPOS, ABM_REMOVE, ABM_SETPOS, ABN_POSCHANGED, APPBARDATA};
 
-// Dropping on the other bar moves (windows) or copies (pins); on the same bar it reorders.
+// Dropping on the other bar moves (windows) or copies (pins); on the same bar it reorders, pinned or not.
 fn dropItem(from: &BarRef, it: Item, screen: POINT) {
     let Some(to) = barAt(screen) else { return };
-    let (mon, id, group) = { let b = to.get(); (b.mon, b.id.clone(), b.d.group != 0) };
+    let (mon, id) = { let b = to.get(); (b.mon, b.id.clone()) };
     if to != *from {
         if it.kind == Kind::Window { moveWindows(&it, mon); }
         else { pin(&id, &it.app, usize::MAX); }
@@ -32,31 +32,41 @@ fn dropItem(from: &BarRef, it: Item, screen: POINT) {
         if i < j { v[i..=j].rotate_left(1); }
         else { v[j..=i].rotate_right(1); }
     }
-    {
-        let mut c = g_cfg.get();
-        let pins = c.pinsFor(&id);
-        let find = |x: &App| pins.iter().position(|p| sameApp(p, x));
-        if let (Some(i), Some(j)) = (find(&a), find(&o)) {
-            if i != j { shift(pins, i, j); c.save(); return; }
+    // The whole row of apps as it is on the bar: pins, what stands between them, and then the others.
+    struct Spot { app: App, pinned: bool, all: Vec<HWND> }
+    let (shown, newestFirst) = { let b = to.get(); (b.scene.apps.clone(), b.d.sort == 1) };
+    let mut row: Vec<Spot> = g_cfg.get().barFor(&id).row().into_iter().map(|(a, pinned)| Spot { app: a.clone(), pinned, all: vec![] }).collect();
+    let kept = row.len();
+    let find = |row: &[Spot], x: &App| row.iter().position(|s| s.pinned && sameApp(&s.app, x)).or_else(|| row.iter().position(|s| !s.pinned && (sameApp(&s.app, x) || sameApp(x, &s.app))));
+    for i in shown.iter().filter(|i| i.kind == Kind::Window) {
+        let Some(app) = findWin(i.hwnd).map(|w| w.app.clone()) else { continue };
+        match find(&row, &app) {
+            Some(n) => row[n].all.extend_from_slice(&i.all),
+            None => row.push(Spot { app, pinned: false, all: i.all.clone() }),
         }
     }
-    if w.is_none() || ow.is_none() || it.hwnd == over.hwnd { return; }
+    let (Some(i), Some(j)) = (find(&row, &a), find(&row, &o)) else { return };
     let mut order: Vec<HWND> = g_windows.all().iter().map(|x| x.hwnd).collect();
     let sort = |order: &[HWND]| g_windows.sortBy(|x| order.iter().position(|&h| h == x.hwnd));
-    if !group {
+    if i == j { // two windows of one app
         let at = |h: HWND| order.iter().position(|&x| x == h);
-        if let (Some(i), Some(j)) = (at(it.hwnd), at(over.hwnd)) { shift(&mut order, i, j); sort(&order); }
+        if let (Some(i), Some(j)) = (at(it.hwnd), at(over.hwnd)) { if i != j { shift(&mut order, i, j); sort(&order); } }
         return;
     }
-    // The order of the buttons follows the first window of each app, so move all of them.
-    let right = it.rc.left < over.rc.left || it.rc.top < over.rc.top;
-    let (moving, mut rest): (Vec<HWND>, Vec<HWND>) = order.into_iter().partition(|h| it.all.contains(h));
-    let mut to_ = 0;
-    for k in 0..rest.len() {
-        if over.all.contains(&rest[k]) { to_ = k + if right { 1 } else { 0 }; if !right { break; } }
+    shift(&mut row, i, j);
+    // Up to the last pin the places are kept with the pins. Behind it the order of the windows decides.
+    let mut rest = row.split_off(row.iter().rposition(|s| s.pinned).map_or(0, |n| n + 1));
+    if min(i, j) < kept {
+        let mut c = g_cfg.get();
+        c.barFor(&id).setRow(row.into_iter().map(|s| (s.app, s.pinned)).collect());
+        c.save();
     }
-    rest.splice(to_..to_, moving);
-    sort(&rest);
+    if newestFirst { rest.reverse(); }
+    // These windows share out the places that they have among all windows, so that nothing moves on other bars.
+    let sorted: Vec<HWND> = rest.iter().flat_map(|s| order.iter().copied().filter(|h| s.all.contains(h))).collect();
+    let mut next = sorted.iter();
+    for h in order.iter_mut() { if sorted.contains(h) { *h = *next.next().unwrap(); } }
+    sort(&order);
 }
 fn itemAt(b: &Bar, p: POINT) -> Option<usize> { usize::try_from(hitItem(b, p)).ok() }
 

@@ -139,7 +139,7 @@ pub fn copyPlan(p: &Package) -> Option<Plan> {
             }
             "settings.txt" => {
                 let mut c = Config::parse(&text());
-                for m in &mut c.pins { m.apps.retain(|a| { let ok = good(a); plan.whole &= ok; plan.opens |= ok && !known(a); ok }); }
+                for m in &mut c.pins { m.keepOnly(|a, pinned| { let ok = good(a); plan.whole &= ok; plan.opens |= ok && pinned && !known(a); ok }); }
                 for m in &cfg.pins { if !c.pins.iter().any(|o| o.monitor == m.monitor) { c.pins.push(m.clone()); } } // a monitor the copy knows nothing about
                 c.seen = cfg.seen;
                 put(&mut plan, &c.text());
