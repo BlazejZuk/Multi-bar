@@ -144,7 +144,7 @@ fn followTiles(r: &RECT, y: i32) -> i32 {
     #[derive(Clone, Default)] struct Tile { back: Vec<u32>, pic: Vec<u32>, over: Vec<u32>, v: BarView }
     static tiles: G<Vec<Tile>> = G::new(Vec::new());
     static tilesAre: G<WString> = G::new(WString::new());
-    let names = split(designFields().iter().filter(|o| o.num == Some(num!(follow))).last().map_or("", |f| f.choices));
+    let names = split(designFields().iter().filter(|o| o.num == Some(num!(follow))).next_back().map_or("", |f| f.choices));
     let (gap, h, n) = (px(8), px(76), names.len() as i32);
     let cols = max(2, (r.right - r.left + gap) / px(168));
     let w = (r.right - r.left - gap * (cols - 1)) / cols;
@@ -250,7 +250,7 @@ fn clickTiles(r: &RECT, y: i32) -> i32 {
     #[derive(Clone, Default)] struct Tile { back: Vec<u32>, pic: Vec<u32>, over: Vec<u32>, v: BarView, next: f64 }
     static tiles: G<Vec<Tile>> = G::new(Vec::new());
     static tilesAre: G<WString> = G::new(WString::new());
-    let names = split(designFields().iter().filter(|o| o.num == Some(num!(clickShow))).last().map_or("", |f| f.choices));
+    let names = split(designFields().iter().filter(|o| o.num == Some(num!(clickShow))).next_back().map_or("", |f| f.choices));
     let (gap, h, n) = (px(8), px(76), names.len() as i32);
     let cols = max(2, (r.right - r.left + gap) / px(168));
     let w = (r.right - r.left - gap * (cols - 1)) / cols;
@@ -330,7 +330,7 @@ fn showsPage(r: &RECT, mut y: i32) -> i32 {
     #[derive(Clone, Default)] struct Tile { back: Vec<u32>, pic: Vec<u32>, v: BarView }
     static tiles: G<Vec<Tile>> = G::new(Vec::new());
     static tilesAre: G<WString> = G::new(WString::new());
-    let names = split(designFields().iter().filter(|o| o.num == Some(num!(show))).last().map_or("", |f| f.choices));
+    let names = split(designFields().iter().filter(|o| o.num == Some(num!(show))).next_back().map_or("", |f| f.choices));
     let (gap, h, top, n) = (px(8), px(76), y, names.len() as i32);
     let cols = max(2, (r.right - r.left + gap) / px(168));
     let w = (r.right - r.left - gap * (cols - 1)) / cols;
@@ -718,9 +718,8 @@ pub(super) fn frame() {
 
     // top row
     let (pad, mut y, h) = (px(14), px(kStrip) + px(8), px(32));
-    let mut x = pad;
-    x = monitorPicker("Design for", x, y);
-    x = g_clientW.v() - pad;
+    monitorPicker("Design for", pad, y);
+    let mut x = g_clientW.v() - pad;
     let (running, changed) = (!barsWindow().0.is_null(), !sameAll(g_edit.get(), g_saved.get()));
     let go = if running { "Use on my bars" } else { "Save design" };
     let mut w = widthOf(go, 13.0, true) + px(32);
@@ -739,7 +738,6 @@ pub(super) fn frame() {
                 }
             })));
         }
-        x -= w + px(10);
     } else {
         w = max(widthOf("Preview", 13.0, false), widthOf("Stop preview", 13.0, false)) + px(26);
         previewButton(&rect(x - w, y, w, h));

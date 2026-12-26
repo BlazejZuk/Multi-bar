@@ -121,13 +121,13 @@ pub fn copyPlan(p: &Package) -> Option<Plan> {
 
     let mut plan = Plan { whole: p.whole, ..Plan::default() };
     // Only pictures that are kept here, never the path of a file
-    let mut clean = |d: &mut Design, plan: &mut Plan| {
+    let clean = |d: &mut Design, plan: &mut Plan| {
         for f in pictureFields() { if !d.txt(f).empty() && !pictureIsHere(d.txt(f)) { d.txtMut(f).clear(); plan.whole = false; } }
         plan.opens |= opens(d).iter().any(|t| !opened.contains(t));
     };
     for (name, bytes) in &parts {
         let text = || wide(bytes);
-        let mut put = |plan: &mut Plan, t: &WString| plan.files.push((name.clone(), narrow(t)));
+        let put = |plan: &mut Plan, t: &WString| plan.files.push((name.clone(), narrow(t)));
         match name.as_str() {
             "design.txt" => {
                 let t = p.named(&text());

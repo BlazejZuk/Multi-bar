@@ -10,7 +10,7 @@ use std::mem::{size_of, size_of_val, transmute};
 use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{OnceLock, Weak};
-use windows::core::{s, w as wide_, BOOL, HRESULT};
+use windows::core::{s, w as wide_, HRESULT};
 use windows::Win32::Graphics::Imaging::*;
 use windows::Win32::Media::MediaFoundation::*; // only constants and interfaces: its functions are looked up by hand, see readVideo
 use windows::Win32::Security::*;
@@ -140,7 +140,7 @@ const kNoFlags: FILE_FLAGS_AND_ATTRIBUTES = FILE_FLAGS_AND_ATTRIBUTES(0);
 struct Writer { // frame by frame, so that a long animation never has to be in memory
     ok: bool,
     f_: HANDLE,
-    w_: i32, h_: i32, n_: i32,
+    w_: i32, h_: i32,
     film_: bool,
     at_: u32,
     bytes_: Vec<u8>,
@@ -150,7 +150,7 @@ impl Writer {
     fn new(f: HANDLE, w: i32, h: i32, frames: i32, film: bool) -> Self {
         let at = size_of::<Head>().wrapping_add(frames.wrapping_mul(4) as usize).wrapping_add((frames as usize).wrapping_mul(bandsOf(h) as usize).wrapping_mul(8)) as u32;
         let ok = goodSize(w as i64, h as i64, frames as i64) && (film || w as i64 * h as i64 * frames as i64 <= kMostPixels) && unsafe { SetFilePointer(f, at as i32, None, FILE_BEGIN) } != INVALID_SET_FILE_POINTER;
-        Writer { ok, f_: f, w_: w, h_: h, n_: frames, film_: film, at_: at, bytes_: Vec::new(), delays_: Vec::new(), table_: Vec::new() }
+        Writer { ok, f_: f, w_: w, h_: h, film_: film, at_: at, bytes_: Vec::new(), delays_: Vec::new(), table_: Vec::new() }
     }
     fn add(&mut self, px: &[u32], delay: i32) {
         self.delays_.push(max(kShortest, min(60000, delay)) as u32);
@@ -637,7 +637,6 @@ fn readWithWic(in_: &IStream, out: HANDLE) -> i32 {
         let Ok(file) = make.CreateDecoderFromStream(in_, null(), WICDecodeMetadataCacheOnDemand) else { return kUnknown };
         let Ok(mut n) = file.GetFrameCount() else { return kUnknown };
         if n == 0 { return kUnknown; }
-        let (mut w, mut h) = (0u32, 0u32);
         n = min(n, kMostFrames as u32);
         let mut to: Option<Writer> = None;
         let mut z = Fitted::default();
@@ -647,8 +646,7 @@ fn readWithWic(in_: &IStream, out: HANDLE) -> i32 {
             let Ok(frame) = file.GetFrame(i) else { break };
             if frame.GetSize(&mut fw, &mut fh).is_err() || fw == 0 || fh == 0 { break; }
             if i == 0 {
-                w = fw;
-                h = fh;
+                let (w, h) = (fw, fh);
                 if w as u64 * h as u64 > 120000000 { return kNoRoom; }
                 let mut k = 1;
                 while k < n { // frames that are only a part of the picture would need putting together: then the first one is all
@@ -1164,7 +1162,7 @@ impl PictureLayer {
         self.cut_.resize(w as usize * h as usize, 0);
         #[derive(Clone, Copy, Default)] struct Part { end: i32, shift: i32 }
         let mut parts = [Part::default(); 3];
-        let mut n = 0;
+        let mut n;
         let soft = max(1, min(length / 8, mulDiv(96, scale96, 96)));
         if lay.middle { parts[0] = Part { end: length / 3, shift: 0 }; parts[1] = Part { end: length * 2 / 3, shift: (real - length) / 2 }; n = 2; }
         else { parts[0] = Part { end: length * 7 / 10, shift: 0 }; n = 1; }

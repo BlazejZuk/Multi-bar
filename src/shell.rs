@@ -232,7 +232,7 @@ fn startOn(mon: HMONITOR, show: bool) -> HRESULT {
         let mm: MonitorManager = match sp.QueryService(&SID_MonitorManager) { Ok(v) => v, Err(e) => return e.code() };
         let mut raw: *mut c_void = std::ptr::null_mut();
         let mut hr = mm.GetFromHandle(mon, &mut raw);
-        let im: Option<IUnknown> = if raw.is_null() { None } else { Some(IUnknown::from_raw(raw)) };
+        let _im: Option<IUnknown> = if raw.is_null() { None } else { Some(IUnknown::from_raw(raw)) };
         if hr.is_err() { return hr; }
         let la: Launcher = match sp.QueryService(&SID_Launcher) { Ok(v) => v, Err(e) => return e.code() };
         hr = la.ConnectToMonitor(raw);

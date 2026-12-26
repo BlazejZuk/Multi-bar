@@ -3,8 +3,10 @@
 A separate taskbar for every monitor, for Windows 11 only. Each bar has its own pinned apps and lists only
 the windows on its monitor. Apps open on the monitor whose bar you used.
 
-It hides the Windows taskbar while it runs and shows it again when it exits. It changes no Windows
-settings. A second, idle copy of RustyBar (you will see two in Task Manager) brings the Windows
+It hides the Windows taskbar while it runs and shows it again when it exits. It does not change how
+Windows is set up. A few small things it does write outside its own folder: "Start with Windows", if you switch that on; the sound
+output, if you pick another one on a bar; the place where Task Manager remembers its window, when you open it from a bar; and which
+random design this session has, a note that Windows drops when you sign out. A second, idle copy of RustyBar (you will see two in Task Manager) brings the Windows
 taskbar back if the first one crashes.
 
 ## Using it
@@ -64,7 +66,8 @@ waits for "Use on my bars".
   icons, all rules for apps, and the language. "Use a copy" replaces what is set now, all of it or nothing, and Ctrl + Z takes it back until you close
   the window. Copies of older versions still open. Pins and designs belong to their monitor, so on another PC those of a monitor it does not have wait in the files.
   A copy tells which apps you have and where they are. To share a look, share a design instead ("Save file…" in the designer).
-- A copy or a design from somebody else can only use the pictures inside it. If it has buttons that open something new, RustyBar asks first.
+- A copy or a design from somebody else can only use the pictures inside it. RustyBar asks before it uses a copy with buttons that open something new;
+  in a single design such buttons open nothing until you say what.
 - Behaviour > A look that changes by itself > Another design: another one every day, or a random one each time the PC starts, from the ready-made
   designs, your own or both. "Another one now" picks again. Sleep does not count as a start.
 - With only one monitor connected, settings that need two are grey. They keep what you chose for when the other one is back, and so do

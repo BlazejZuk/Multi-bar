@@ -17,7 +17,6 @@ extern "system" {
     fn GdipGetFontHeight(font: P, g: P, height: *mut f32) -> i32;
     fn GdipGetGenericFontFamilySansSerif(out: *mut P) -> i32;
     fn GdipFlattenPath(path: P, m: P, flatness: f32) -> i32;
-    fn GdipSetTextureWrapMode(brush: P, wrap: i32) -> i32;
     fn GdipMeasureString(g: P, s: *const u16, n: i32, f: P, r: *const RectF, fmt: P, out: *mut RectF, cp: *mut i32, lines: *mut i32) -> i32;
 }
 // ---- text ----------------------------------------------------------------------

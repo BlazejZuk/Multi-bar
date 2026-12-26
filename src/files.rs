@@ -135,7 +135,7 @@ pub fn keptWrite(name: &'static str, text: &WString) -> bool {
     mark(&mut known().broken, name, false);
     true
 }
-pub fn keptBusy(name: &str) -> bool { known().busy.iter().any(|n| *n == name) }
+pub fn keptBusy(name: &str) -> bool { known().busy.contains(&name) }
 pub fn keptAnyBusy() -> bool { !known().busy.is_empty() }
 pub fn keptAnyBroken() -> bool { !known().broken.is_empty() }
 /// true when one that could not be read can be read now; its owner should load it again

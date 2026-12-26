@@ -567,6 +567,7 @@ pub fn showColour(d: &Design, t: &Theme, which: i32) -> Color {
 /// empties what is outside of its outline and round corners
 pub fn clipToBar(b: &BarView, px: *mut u32, w: i32, h: i32) { clipToBarPart(b, px, w, w, h, &rc(0, 0, w, h)); }
 /// only that part
+#[allow(clippy::not_unsafe_ptr_arg_deref)] // px has to have stride * h pixels
 pub fn clipToBarPart(b: &BarView, px: *mut u32, stride: i32, w: i32, h: i32, part: &RECT) {
     let line = b.px(b.d.border);
     let r = min(b.px(b.d.corner), min(w, h) / 2);

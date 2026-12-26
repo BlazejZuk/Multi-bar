@@ -1,0 +1,5 @@
+# The version of Rust that everybody builds with, also GitHub. cargo fetches it by itself.
+[toolchain]
+channel = "1.100.1"
+profile = "minimal"
+components = ["clippy"]

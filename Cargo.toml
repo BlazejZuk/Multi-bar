@@ -54,3 +54,11 @@ panic = "abort"
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ["cfg(RUSTYBAR_TEST)"] } # pretend music player and speakers for the tests
+
+# What Clippy says about bugs counts, and GitHub refuses a change that brings any of it. Taste doesn't: the code keeps the shape of the original.
+[lints.clippy]
+style = { level = "allow", priority = -1 }
+complexity = { level = "allow", priority = -1 }
+missing_transmute_annotations = "allow" # functions looked up by name; the types stand where they are kept
+approx_constant = "allow"       # 6.283 is exact enough for a drawing
+possible_missing_else = "allow" # two ifs in one line are meant as two

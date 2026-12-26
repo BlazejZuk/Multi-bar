@@ -41,7 +41,7 @@ pub(crate) struct Bar {
     pub strength: u8,                   // how strongly it was drawn last
     /// Not in C++. A window procedure can change a Bar while a function further up has it as &mut Bar or &Bar (ShowWindow in frame, menus ...).
     /// Without this the compiler may take it that nobody else does, and keep old values of its fields across such a call.
-    pub shared_: (std::cell::UnsafeCell<()>, std::marker::PhantomPinned),
+    #[allow(dead_code)] pub shared_: (std::cell::UnsafeCell<()>, std::marker::PhantomPinned),
 }
 impl Default for Bar {
     fn default() -> Self {
