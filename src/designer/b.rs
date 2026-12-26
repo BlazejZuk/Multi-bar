@@ -279,7 +279,7 @@ pub fn finds(text: impl Ws) -> bool { // every word somebody looks for is somewh
     true
 }
 fn found(f: &Field, byPage: bool) -> bool { // every word has to be somewhere in its texts
-    let more: [(Num, &str); 31] = [
+    let more: [(Num, &str); 33] = [
         (num!(opacity), "transparent transparency see-through glass"), (num!(height), "height size"), (num!(length), "width"),
         (num!(away), "floating gap margin"), (num!(gradient), "gradient"), (num!(appBox), "border frame tile card button style"), (num!(hoverStyle), "hover animation zoom"),
         (num!(smooth), "animation"), (num!(group), "combine group"), (num!(mark), "indicator underline"), (num!(autoHide), "autohide auto-hide"),
@@ -287,7 +287,7 @@ fn found(f: &Field, byPage: bool) -> bool { // every word has to be somewhere in
         (num!(show), "animated background moving wallpaper aurora matrix equalizer music visualizer stars space christmas winter"), (num!(rim), "glow border outline ring"), (num!(follow), "cursor interactive animation glow trail pet"),
         (num!(motion), "animation smooth spring speed"), (num!(arrive), "animation open"), (num!(starting), "animation launch loading jump"),
         (num!(attention), "animation flash blink"), (num!(press), "animation click"), (num!(clickShow), "click effect interactive empty space fireworks explosion splash party animation"), (num!(clickHue), "click effect"), (num!(showPower), "animation background brightness"),
-        (num!(showSpeed), "animation background"), (num!(show1), "animation background"), (num!(show2), "animation background"), (num!(rest), "battery laptop")];
+        (num!(showSpeed), "animation background"), (num!(show1), "animation background"), (num!(show2), "animation background"), (num!(rest), "battery laptop"), (num!(daily), "random shuffle every day start pc boot"), (num!(dailyStart), "random shuffle start pc boot")];
     let mut all = w(f.label) + " " + if byPage { f.page } else { "" };
     if f.type_ == FieldType::Choice { all += " "; all += f.choices; }
     for m in more.iter() { if is(f, m.0) { all += " "; all += m.1; } }
@@ -408,7 +408,23 @@ pub fn card(r: &RECT, t: impl Ws, about: impl Ws, icon: BitmapPtr) -> RECT { // 
 }
 
 fn worksNow(f: &Field) -> bool { f.when.map_or(true, |when| when(g_d.get())) } // !f.when || f.when(g_d)
-fn fieldRow(f: &'static Field, r: &RECT) {
+// With one monitor some settings have nothing to do. They stay visible in grey and keep what was chosen, for when another one is connected.
+pub fn alone() -> bool { g_monitors.get().len() < 2 }
+fn needsTwo(f: &Field) -> bool { [num!(allMonitors), num!(desktopOne), num!(startOn), num!(bring), num!(comeback), num!(none)].iter().any(|n| is(f, *n)) }
+pub fn resting(r: &RECT, draw: impl FnOnce()) { // drawn as always, but out of reach
+    let real = g_in.get().clone();
+    let i = g_in.get();
+    i.p = pt(-1000, -1000);
+    i.pressed = false; i.right = false;
+    draw();
+    let i = g_in.get();
+    i.p = real.p; i.pressed = real.pressed; i.right = real.right;
+    let bg = g_look.v().bg;
+    box_(r, 8.0, Color::argb(125, bg.GetR(), bg.GetG(), bg.GetB()));
+    if clicked(r) { note("This needs a second monitor. What you chose stays as it is."); }
+}
+fn fieldRow(f: &'static Field, r: &RECT) { if alone() && needsTwo(f) { resting(r, || fieldRowNow(f, r)); } else { fieldRowNow(f, r); } }
+fn fieldRowNow(f: &'static Field, r: &RECT) {
     static standard: L<Design> = L::new(Design::default);
     let id = w(f.key);
     box_(r, 8.0, if inside(r) { g_look.get().cardHot } else { g_look.get().card });
@@ -438,6 +454,9 @@ fn fieldRow(f: &'static Field, r: &RECT) {
     if g_find.get().empty() && is(f, num!(blur)) && g_d.get().blur != 0 && !blurs(g_d.get()) {
         say(f.label, &rc(label.left, label.top + px(4), label.right, mid + px(4)), g_look.get().text, 0, 13.0, false, false);
         say("\u{201C}Transparency effects\u{201D} are off in Windows, so nothing blurs", &rc(label.left, mid, label.right, r.bottom - px(3)), g_look.get().dim, 0, 11.0, false, false);
+    } else if g_find.get().empty() && alone() && needsTwo(f) {
+        say(f.label, &rc(label.left, label.top + px(4), label.right, mid + px(4)), g_look.get().text, 0, 13.0, false, false);
+        say("With two or more monitors", &rc(label.left, mid, label.right, r.bottom - px(3)), g_look.get().dim, 0, 11.0, false, false);
     } else if g_find.get().empty() { say(f.label, &label, g_look.get().text, 0, if named > label.right - label.left { 12.0 } else { 13.0 }, false, false); }
     else { // among the results it says where it belongs, and a setting that has no effect now leads to its page
         let now = worksNow(f);
@@ -537,7 +556,7 @@ fn fieldRow(f: &'static Field, r: &RECT) {
     }
 }
 fn shownNow(f: &Field) -> bool {
-    !is(f, num!(show)) && !is(f, num!(follow)) && (!is(f, num!(none)) || !g_target.get().empty()) && (!forAll(f) || g_target.get().empty()) && worksNow(f)
+    !is(f, num!(show)) && !is(f, num!(follow)) && !is(f, num!(clickShow)) && (!is(f, num!(none)) || !g_target.get().empty()) && (!forAll(f) || g_target.get().empty()) && worksNow(f)
 }
 pub fn fieldsOf(page: &str) -> Vec<&'static Field> { // those that have an effect now
     let mut v = Vec::new();

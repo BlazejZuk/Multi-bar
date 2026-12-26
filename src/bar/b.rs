@@ -842,6 +842,7 @@ pub fn barsSync() {
 }
 pub fn barsDesignChanged() {
     languageLoad();
+    randomForget();
     g_designs.get().loadShown();
     loadTheme();
     barsSync();

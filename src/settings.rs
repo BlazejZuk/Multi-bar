@@ -66,7 +66,7 @@ fn deskPicture(r: &RECT, y: i32, high: i32) -> i32 {
             box_(&rc(mid - nw / 2, at - px(11), mid + nw / 2, at + px(11)), 11.0, Color::argb(190, 20, 22, 28));
             say(&name, &rc(mid - nw / 2 + px(6), at - px(11), mid + nw / 2 - px(6), at + px(11)), Color::rgb(255, 255, 255), 1, 12.0, on, false);
         } else { say(&name, &rc(q.left, q.bottom + px(4), q.right, q.bottom + px(26)), if on { lk().text } else { lk().dim }, 1, 12.0, on, false); }
-        if clicked(&q) { if g_section.v() != Section::Monitors { openSection(Section::Monitors); } pickMonitor(&m.id); }
+        if clicked(&q) { if g_section.v() != Section::Monitors { openSection(Section::Monitors); } if !alone() { pickMonitor(&m.id); } }
     }
     high + px(8)
 }
@@ -183,10 +183,10 @@ pub fn monitorsPage(r: &RECT, y: i32) -> i32 {
     let mut who = w("All monitors");
     for m in g_monitors.get().iter() { if m.id == *g_target.get() { who = m.label.clone(); } }
     let own = !g_target.get().empty() && g_edit.get().own.contains_key(g_target.get());
-    y += heading(r, y, who, if g_target.get().empty() { "Click a monitor above to give it a design and settings of its own." }
+    y += heading(r, y, who, if alone() { "Only one monitor is connected. What you chose for others is kept until they are back." } else if g_target.get().empty() { "Click a monitor above to give it a design and settings of its own." }
                             else if own { "It has a design of its own. \u{201C}Use the shared one again\u{201D} at the top takes that back." } else { "It follows \u{201C}All monitors\u{201D} until you change something here." });
     let every = "Use it on every monitor";
-    if own && button(every, &rect(r.right - widthOf(every, 13.0, false) - px(26), y - px(50), widthOf(every, 13.0, false) + px(26), px(32)), false, true) {
+    if own && !alone() && button(every, &rect(r.right - widthOf(every, 13.0, false) - px(26), y - px(50), widthOf(every, 13.0, false) + px(26), px(32)), false, true) {
         let mut n = g_edit.get().clone();
         n.all = g_d.get().clone();
         keepWhole(&mut n.all, &g_edit.get().all);
@@ -302,6 +302,9 @@ pub fn iconsPage(r: &RECT, y: i32) -> i32 {
     y + (n + cols - 1) / cols * (h + gap) - top
 }
 fn ruleRow(f: &RuleField, q: &RECT) {
+    if alone() { resting(q, || ruleRowNow(f, q)); } else { ruleRowNow(f, q); }
+}
+fn ruleRowNow(f: &RuleField, q: &RECT) {
     let c = card(q, f.label, f.about, None);
     let num = f.num;
     chooser(&c, &split(f.choices), g_rules.get().num(num), Box::new(move |i| {
@@ -381,7 +384,7 @@ pub fn appsPage(r: &RECT, y: i32) -> i32 {
     let mut y = y;
     let (top, gap, h) = (y, px(8), px(54));
     findApps(r);
-    y += heading(r, y, "Where apps open", "For every app that has no rule of its own below.");
+    y += heading(r, y, "Where apps open", if alone() { "These rules rest while only one monitor is connected. They stay as you set them." } else { "For every app that has no rule of its own below." });
     for f in ruleFields() { ruleRow(f, &rect(r.left, y, r.right - r.left, h)); y += h + gap; }
     y += px(6);
 
@@ -409,7 +412,8 @@ pub fn appsPage(r: &RECT, y: i32) -> i32 {
         let m = rc(p.left - px(208), p.top, p.left - px(8), p.bottom);
         sayAsIs(&a.name, &rc(q.left + px(53), q.top, m.left - px(8), q.bottom), lk().text, 0, 13.0, false, false);
         let (app, was, to) = (a.clone(), now.clone(), ids.clone());
-        chooser(&m, &all, at, Box::new(move |i| { let mut n = was.clone(); if i < to.len() as i32 { n.monitor = to[i as usize].clone(); setAppRule(&app, &n); } }));
+        let pick: Box<dyn Fn(i32)> = Box::new(move |i| { let mut n = was.clone(); if i < to.len() as i32 { n.monitor = to[i as usize].clone(); setAppRule(&app, &n); } });
+        if alone() { resting(&m, || chooser(&m, &all, at, pick)); } else { chooser(&m, &all, at, pick); }
         let (app, was) = (a.clone(), now.clone());
         chooser(&p, &places, now.place, Box::new(move |i| { let mut n = was.clone(); n.place = i; setAppRule(&app, &n); }));
         let exe = lower(baseName(&a.target));
@@ -418,8 +422,9 @@ pub fn appsPage(r: &RECT, y: i32) -> i32 {
             if toggle(&v, !isHidden(&exe)) { hide(&exe, !isHidden(&exe)); }
         }
         if at == 0 { continue; }
-        say("Also from other bars", &s, lk().dim, 0, 12.0, false, false);
-        if toggle(&s, now.strict) { let mut n = now.clone(); n.strict = !n.strict; setAppRule(&a, &n); }
+        let also = || { say("Also from other bars", &s, lk().dim, 0, 12.0, false, false); toggle(&s, now.strict) };
+        if alone() { resting(&rc(s.left - px(6), p.top, s.right + px(2), p.bottom), || { also(); }); }
+        else if also() { let mut n = now.clone(); n.strict = !n.strict; setAppRule(&a, &n); }
     }
     y += px(6);
     y += appLookRows(r, y);
@@ -436,7 +441,30 @@ fn nightRows(r: &RECT, y: i32) -> i32 {
     let mut at = 0;
     for i in 1..names.len() { if names[i] == g_d.get().nightDesign { at = i as i32; } }
     if at == 0 && !g_d.get().nightDesign.empty() { at = names.len() as i32; names.push(tr1("%1 (deleted)", &g_d.get().nightDesign)); }
-    y += fieldList(r, y, &fieldsOfNums(&[num!(daily)]), 0);
+    // Two fields, asked the way people think of it: when, and then from which
+    let d = g_d.get();
+    let gap = px(8);
+    let c = card(&rect(r.left, y, r.right - r.left, px(46)), "Another design", "", None);
+    chooser(&c, &split("Never|Every day|A random one each time the PC starts"), if d.daily == 0 { 0 } else { 1 + d.dailyStart }, Box::new(|i| {
+        let d = g_d.get();
+        if i == 0 { d.daily = 0; return; }
+        if d.daily == 0 { d.daily = 1; }
+        d.dailyStart = i - 1;
+    }));
+    y += px(46) + gap;
+    if d.daily != 0 {
+        let c = card(&rect(r.left, y, r.right - r.left, px(46)), "Taken from", "", None);
+        let now = "Another one now";
+        if d.dailyStart != 0 {
+            let q = rc(c.left - px(8) - widthOf(now, 13.0, false) - px(26), c.top, c.left - px(8), c.bottom);
+            if button(now, &q, false, barsRun()) {
+                let name = randomPick(d.daily);
+                if name.empty() { note("You have no designs of your own yet."); } else { tellBars(); note(tr1("Your bars have \u{201C}%1\u{201D} now.", tr(&name))); }
+            }
+        }
+        chooser(&c, &split("Ready-made ones|My own ones|All of them"), d.daily - 1, Box::new(|i| g_d.get().daily = i + 1));
+        y += px(46) + gap;
+    }
     let c = card(&rect(r.left, y, r.right - r.left, px(46)), "Design at night", "", None);
     let list = names.clone();
     chooser(&c, &list, at, Box::new(move |i| { g_d.get().nightDesign = if i != 0 { names[i as usize].clone() } else { WString::new() }; }));

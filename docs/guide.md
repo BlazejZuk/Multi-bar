@@ -58,6 +58,10 @@ waits for "Use on my bars".
 - Buttons can show the name of the app instead of the window title, and apps you name can stay off the bars.
 - Everything is in English and Polish. It follows the language of Windows; General > Language changes it.
 - General > Keep a copy saves the designs, the behaviour and the rules for all apps in one file, with your pictures in it.
+- Behaviour > A look that changes by itself > Another design: another one every day, or a random one each time the PC starts, from the ready-made
+  designs, your own or both. "Another one now" picks again. Sleep does not count as a start.
+- With only one monitor connected, settings that need two are grey. They keep what you chose for when the other one is back, and so do
+  the designs and rules of a monitor that is off.
 - General > Load default settings brings back the design, the behaviour and the rules for where apps open that RustyBar came with. Saved
   designs, pictures, pins and rules for single apps stay.
 
@@ -84,7 +88,7 @@ It is the section Designer of that window. Right-click an empty spot > Design th
   Size, strength and how long the trail stays can be set. They cost nothing while the mouse is not on the bar.
 - Click an empty spot of the bar and something happens there: a ripple, sparks, confetti, a wave to both ends, lightning, water,
   bouncing balls, pixels, hearts, ink or a whirl, or another one every time. Quick clicks add up. Choose it, its colours, size
-  and speed under Animation > A click on empty space. The double click and both other mouse buttons do what they did before.
+  and speed from moving examples under Animation > A click on empty space. The double click and both other mouse buttons do what they did before.
 - Own pictures: use a photo, a pattern, a GIF or a video (its first 20 seconds, without sound) as the bar's background,
   or draw and write on the bar yourself and let the drawing move with one click, or frame by frame. Your drawings stay until
   you delete them there. A picture or GIF can also be on the buttons of apps, the Start button and own parts.

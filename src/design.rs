@@ -2,6 +2,7 @@
 use crate::common::*;
 use std::sync::OnceLock;
 use windows::Win32::Storage::FileSystem::*;
+use windows::Win32::System::Environment::GetEnvironmentVariableW;
 use windows::Win32::System::Registry::*;
 use windows::Win32::System::SystemInformation::*;
 
@@ -231,7 +232,8 @@ static kFields: &[Field] = &[
 
     TXT!(Text, nightDesign, "Night", "Design at night", None),
     TXT!(Text, appDesigns, "Night", "Designs for single apps (one.exe=Neon grid)", None),
-    ONE!(daily, 4, "Night", "Another design every day", "Off|Ready-made ones|My own ones|All of them", None),
+    ONE!(daily, 4, "Night", "Another design by itself", "Off|Ready-made ones|My own ones|All of them", None),
+    ONE!(dailyStart, 2, "Night", "Another design comes", "Every day|A random one each time the PC starts", Some(|d| d.daily != 0)),
     NUM!(nightFrom, 0, 23, "Night", "From", "h", Some(|d| !d.nightDesign.empty())),
     NUM!(nightTo, 0, 23, "Night", "Until", "h", Some(|d| !d.nightDesign.empty())),
 ];
@@ -615,6 +617,46 @@ fn lookNamed(name: &WString) -> Option<&'static Design> {
     }
     all.get().get(name)
 }
+// ---- another design each time the PC starts
+// It is remembered in a part of the registry that Windows forgets when somebody signs out or shuts down, but not in sleep. The time
+// since the start would not do: after shutting down with "fast startup" it goes on counting.
+fn sessionKey() -> WString { w("Software\\") + APP_NAME + if unsafe { GetEnvironmentVariableW(windows::core::w!("RUSTYBAR_HOME"), None) } != 0 { ".TestSession" } else { ".Session" } }
+static g_random: G<(i32, WString)> = G::new((0, WString::new())); // which kind of designs, and the one that was picked
+pub fn randomForget() { g_random.set((0, WString::new())); } // look it up again: the settings can have picked another
+fn randomDesign(kind: i32) -> Option<&'static Design> {
+    if g_random.get().0 != kind {
+        let mut buf = [0u16; 200];
+        let mut size = std::mem::size_of_val(&buf) as u32;
+        let had = unsafe { RegGetValueW(HKEY_CURRENT_USER, &sessionKey().h(), windows::core::w!("Design"), RRF_RT_REG_SZ, None, Some(buf.as_mut_ptr() as *mut _), Some(&mut size)) } == ERROR_SUCCESS;
+        let t = WString::upTo0(&buf); // "1=Neon grid"
+        if had && t.starts(&ws!("{}=", kind)) { g_random.set((kind, t.substr(2))); }
+    }
+    if g_random.get().0 != kind || lookNamed(&g_random.get().1).is_none() { randomPick(kind); }
+    lookNamed(&g_random.get().1)
+}
+pub fn randomPick(kind: i32) -> WString { // returns its name; empty when there is none of that kind
+    use std::hash::{BuildHasher, Hasher};
+    let mut names: Vec<WString> = vec![];
+    if kind != 2 { names.extend(readyDesigns().iter().map(|d| d.name.clone())); }
+    if kind != 1 { names.extend(savedDesigns().into_iter().map(|d| d.name)); }
+    let file = dataDir() + "\\random.txt"; // the one before, so that it is never the same twice
+    let last = readText(&file);
+    if names.len() > 1 { names.retain(|n| *n != last); }
+    let chance = std::collections::hash_map::RandomState::new().build_hasher().finish() as usize;
+    let name = if names.is_empty() { WString::new() } else { names.swap_remove(chance % names.len()) };
+    g_random.set((kind, name.clone()));
+    if name.empty() { return name; }
+    writeText(&file, &name);
+    let t = (ws!("{}=", kind) + &name).z();
+    unsafe {
+        let mut k = HKEY::default();
+        if RegCreateKeyExW(HKEY_CURRENT_USER, &sessionKey().h(), None, PCWSTR::null(), REG_OPTION_VOLATILE, KEY_SET_VALUE, None, &mut k, None) == ERROR_SUCCESS {
+            let _ = RegSetValueExW(k, windows::core::w!("Design"), None, REG_SZ, Some(std::slice::from_raw_parts(t.as_ptr() as *const u8, t.len() * 2)));
+            let _ = RegCloseKey(k);
+        }
+    }
+    name
+}
 // design.txt: the design for all monitors, then one block per monitor that has its own.
 const kMonitor: &str = "monitor: ";
 impl Designs {
@@ -631,7 +673,8 @@ impl Designs {
         let hour = t.wHour as i32;
         let in_ = !all.nightDesign.empty() && all.nightFrom != all.nightTo && (if all.nightFrom < all.nightTo { hour >= all.nightFrom && hour < all.nightTo } else { hour >= all.nightFrom || hour < all.nightTo });
         if look.is_none() && in_ { look = lookNamed(&all.nightDesign); }
-        if look.is_none() && !in_ && all.daily != 0 {
+        if look.is_none() && !in_ && all.daily != 0 && all.dailyStart != 0 { look = randomDesign(all.daily); }
+        else if look.is_none() && !in_ && all.daily != 0 {
             static own: G<Vec<NamedDesign>> = G::new(Vec::new());
             static at: G<u64> = G::new(0);
             let tick = || unsafe { GetTickCount64() };

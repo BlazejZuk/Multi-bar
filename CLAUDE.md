@@ -24,6 +24,9 @@ Windows is the only target. Linux is just where Claude compiles and tests it.
   `test/looks.exe follow C:\o` draws every effect and prints its cost; `test/follow.sh` and `test/clicks.sh` try them on the real bar.
 - The designer keeps its picture (`g_bits`): `say`, `box` and `outline` write pixels directly, because GDI+ is 20 times slower.
   The log has "designer pictures" and "bar pictures" with their drawing times.
+- A preview is `preview.txt`: the bars show it (`loadShown`) while the settings window exists, and it is never saved. `test/preview.sh` tries it, `test/pages.sh`
+  that all pages show the same state, `test/random.sh` the random design per session (remembered in a volatile registry key, so it ends with the session).
+- With one monitor, what needs two is drawn by `resting` (`src/designer/b.rs`): greyed, no input, its value kept. A setting that needs two belongs in `needsTwo`; `test/alone.sh` tries it.
 - `src/rules.rs` has the rules for the monitor and size of windows (`rules.txt`, and `monitors.txt` per app), `launch.rs` acts
   on them. Windows gets place and size of a window without scaling of its own wrong when one `SetWindowPos` sets both.
 - `src/settings.rs` has the sections of the settings window beside the designer, `src/ui_h.rs` what they draw with.

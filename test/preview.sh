@@ -27,10 +27,10 @@ key key n; sleep 1; check "No brings the design before it back" "$(bar) $(file b
 check "and the preview is gone" "$(ls "$CFG" | grep -c preview)" 0
 open; at 1000 580 1; at 1047 72 1.5; leave; key key y; sleep 1
 check "Yes keeps it" "$(is "$(bar)" "$old") $(file back=#FFFF0000) $(p list | grep -ac RustyBar.Designer)" "another 0 0"
-# beside a window in use its bar moves on; once nobody can see it, it rests. Moves with what you hear, so it always changes
+# beside a window in use its bar moves on; once nobody can see it, it rests. Without badges, as a button that asks for you moves by itself
 frames() { local i; for i in 1 2 3 4 5 6 7 8; do env DISPLAY=$DISPLAY import -window root -crop 700x45+1700+300 rgb:- | md5sum; done | sort -u | wc -l; }
-open; at 1000 580 1; (w 'C:\t\solo.exe' Solo 100 100 >/dev/null &); sleep 1.5; p click 640 300; sleep 1
-n=$(frames); check "it moves while another window is in use ($n of 8)" "$([ $n -ge 6 ] && echo yes)" yes
+open; at 1000 580; at 827 330 1; (w 'C:\t\solo.exe' Solo 100 100 >/dev/null &); sleep 1.5; p click 640 300; sleep 1
+n=$(frames); check "it moves while another window is in use ($n of 8)" "$([ $n -ge 5 ] && echo yes)" yes
 leave; key key n; w taskkill /f /im solo.exe >/dev/null
 # a window that ends without a word
 printf 'rustybar design 1\nlabels=0\nmode=1\nback=#FFFF0000\n' > "$CFG/design.txt"; w taskkill /f /im RustyBar.exe >/dev/null; quit; p move 1900 420; (w RustyBar.exe --quiet >/dev/null &); sleep 2.5

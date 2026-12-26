@@ -92,7 +92,8 @@ pub struct Design {
     pub nightDesign: WString, // the name of a ready-made design or one of your own; empty: never
     pub nightFrom: i32, pub nightTo: i32,
     pub appDesigns: WString, // "fm.exe=Neon grid;code.exe=...": the look of a bar while that app is the one in use on its monitor
-    pub daily: i32, // another design every day: 1 of the ready-made ones, 2 of your own, 3 of both
+    pub daily: i32, // another design by itself: 1 of the ready-made ones, 2 of your own, 3 of both
+    pub dailyStart: i32, // when: 0 every day, 1 each time the PC starts
 }
 impl Default for Design { fn default() -> Self { Design {
     left: w("start apps"),
@@ -288,6 +289,7 @@ impl Default for Design { fn default() -> Self { Design {
     nightTo: 7,
     appDesigns: WString::new(),
     daily: 0,
+    dailyStart: 0,
 } } }
 /// `int Design::*`: num!(height), then d.num(f) reads and *d.numMut(f) = 1 writes. Two are equal when they name the same field.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub struct Num(pub usize);

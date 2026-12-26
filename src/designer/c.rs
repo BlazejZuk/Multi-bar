@@ -212,7 +212,6 @@ fn followTiles(r: &RECT, y: i32) -> i32 {
     }
     (n + cols - 1) / cols * (h + gap)
 }
-// What can move behind the buttons, to choose from, in the colours of this design
 // Ready-made boxes, each on the bar as it is now
 fn boxesPage(r: &RECT, mut y: i32) -> i32 {
     static now: L<Design> = L::new(Design::default);   // the pictures wait until the mouse lets go of a slider
@@ -241,6 +240,87 @@ fn boxesPage(r: &RECT, mut y: i32) -> i32 {
     y += (n + cols - 1) / cols * (h + gap) + px(4);
     y + fieldsPage(r, y, 0) - top
 }
+// What a click on empty space starts. Every example clicks itself now and then
+fn clickTiles(r: &RECT, y: i32) -> i32 {
+    #[derive(Clone, Default)] struct Tile { back: Vec<u32>, pic: Vec<u32>, over: Vec<u32>, v: BarView, next: f64 }
+    static tiles: G<Vec<Tile>> = G::new(Vec::new());
+    static tilesAre: G<WString> = G::new(WString::new());
+    let names = split(designFields().iter().filter(|o| o.num == Some(num!(clickShow))).last().map_or("", |f| f.choices));
+    let (gap, h, n) = (px(8), px(76), names.len() as i32);
+    let cols = max(2, (r.right - r.left + gap) / px(168));
+    let w = (r.right - r.left - gap * (cols - 1)) / cols;
+    let are = ws!("{} {}", w, g_dpi.v()) + designText(g_d.get());
+    if are != *tilesAre.get() { tilesAre.set(are); tiles.set(vec![Tile::default(); n as usize]); }
+    for i in 0..n {
+        let q = rect(r.left + i % cols * (w + gap), y + i / cols * (h + gap), w, h);
+        let p = rect(q.left + px(4), q.top + px(4), w - px(8), px(46));
+        if q.bottom < g_clip.v().top || q.top > g_clip.v().bottom { continue; }
+        let look = g_look.v();
+        let (on, hot) = (g_d.get().clickShow == i, inside(&q));
+        if drawn(&q) {
+            box_(&q, 8.0, if hot { look.cardHot } else { look.card });
+            let (W, H) = (p.right - p.left, p.bottom - p.top);
+            {
+                let t = &mut tiles.get()[i as usize];
+                if t.back.is_empty() {
+                    t.back = vec![0; W as usize * H as usize];
+                    t.v.d = g_d.get().clone();
+                    let d = &mut t.v.d;
+                    d.clickShow = i;
+                    d.follow = 0; d.show = 0;
+                    d.edge = if d.edge >= 2 { 0 } else { d.edge };
+                    d.corner = 0; d.border = 0; d.hairline = 0;
+                    d.opacity = max(60, d.opacity);
+                    d.motion = 1;
+                    d.clickSize = max(40, min(d.clickSize, 120) * 3 / 4);   // a tile is much shorter than a bar
+                    t.v.theme = themeOf(&t.v.d);
+                    t.v.dpi = g_dpi.v();
+                    t.v.size = sz(W, H);
+                    t.v.space = W;
+                    t.v.len = W as f32;
+                    t.next = g_now.v() + 0.2 + (i * 5 % 13) as f64 * 0.17;   // not all at once
+                    let canvas = Bitmap::over(W, H, W * 4, PixelFormat32bppPARGB, t.back.as_mut_ptr());
+                    let g = Graphics::fromImage(&canvas);
+                    drawBack(&g, &t.v, sz(W, H), true);
+                }
+            }
+            let play: Rc<dyn Fn(bool) -> bool> = Rc::new(move |due| {
+                let t = &mut tiles.get()[i as usize];
+                if !due || t.back.is_empty() { return false; }
+                let now = g_now.v();
+                let was = t.v.fxLive;
+                t.v.now = now;
+                if now >= t.next && !was {
+                    clickOn(&mut t.v, pt(W * (3 + (now * 7.0) as i32 % 5) / 10, H / 2));
+                    t.next = now + 2.6;
+                }
+                stepEffects(&mut t.v, true);
+                t.v.fxDue = false;
+                t.pic.clone_from(&t.back);
+                let (mut lo, mut hi) = (0, 0);
+                if effectsSpan(&t.v, &mut lo, &mut hi) {
+                    lo = max(lo, 0);
+                    hi = min(hi, W);
+                    if lo < hi {
+                        t.over.clear();
+                        t.over.resize(W as usize * H as usize, 0);
+                        paintEffects(&t.v, t.over.as_mut_ptr(), W, W, H, &rc(lo, 0, hi, H));
+                        unsafe { blendOver(t.pic.as_mut_ptr(), t.back.as_ptr(), t.over.as_ptr(), W * H); }
+                    }
+                }
+                putPixels(&p, t.pic.as_ptr(), W, false);
+                was || t.v.fxLive
+            });
+            play(true);
+            if i != 0 { lives(&p, play, None); }
+            outline(&q, 8.0, if on { look.accent } else { look.line }, if on { 2.0 } else { 1.0 });
+            say(&names[i as usize], &rc(q.left + px(10), q.top + px(52), q.right - px(6), q.bottom - px(3)), look.text, 0, 12.0, on, false);
+        }
+        if clicked(&q) { g_d.get().clickShow = i; }
+    }
+    (n + cols - 1) / cols * (h + gap)
+}
+// The Animation page: what moves behind the buttons, at the mouse and on a click, to choose from in the colours of this design; then the rest
 fn showsPage(r: &RECT, mut y: i32) -> i32 {
     #[derive(Clone, Default)] struct Tile { back: Vec<u32>, pic: Vec<u32>, v: BarView }
     static tiles: G<Vec<Tile>> = G::new(Vec::new());
@@ -251,6 +331,16 @@ fn showsPage(r: &RECT, mut y: i32) -> i32 {
     let w = (r.right - r.left - gap * (cols - 1)) / cols;
     let are = ws!("{} {}", w, g_dpi.v()) + designText(g_d.get());
     if are != *tilesAre.get() { tilesAre.set(are); tiles.set(vec![Tile::default(); n as usize]); g_alive.get().clear(); }
+    // The page is long, so its parts are named at the top
+    static parts: G<[i32; 4]> = G::new([0; 4]);
+    let mut x = r.left;
+    for (k, t) in ["Behind the buttons", "Follows the mouse", "A click on empty space", "Buttons"].iter().enumerate() {
+        let q = rect(x, y, widthOf(*t, 13.0, false) + px(28), px(32));
+        if button(*t, &q, false, true) { g_scroll.set(parts.get()[k]); g_again.set(true); }
+        x = q.right + px(8);
+    }
+    y += px(38);
+    y += heading(r, y, "Behind the buttons", "");
     for i in 0..n {
         let q = rect(r.left + i % cols * (w + gap), y + i / cols * (h + gap), w, h);
         let p = rect(q.left + px(4), q.top + px(4), w - px(8), px(46));
@@ -295,9 +385,22 @@ fn showsPage(r: &RECT, mut y: i32) -> i32 {
         if clicked(&q) { g_d.get().show = i; }
     }
     y += (n + cols - 1) / cols * (h + gap) + px(4);
+    let (shows, follows, clicks) = (fieldsOfNums(&[num!(show1), num!(show2), num!(showPower), num!(showSpeed), num!(touch), num!(rim), num!(rimColour)]),
+        fieldsOfNums(&[num!(followHue), num!(followColour), num!(followSize), num!(followPower), num!(followStay)]),
+        fieldsOfNums(&[num!(clickHue), num!(click1), num!(click2), num!(clickSize), num!(clickSpeed), num!(clickHop), num!(clickButtons)]));
+    y += fieldList(r, y, &shows, 0) + px(6);
+    parts.get()[1] = y - top;
     y += heading(r, y, "Follows the mouse on the bar", "Costs nothing while the mouse is elsewhere. Try it on the preview above.");
-    y += followTiles(r, y) + px(8);
-    y += fieldsPage(r, y, 0);
+    y += followTiles(r, y) + px(4);
+    y += fieldList(r, y, &follows, 0) + px(6);
+    parts.get()[2] = y - top;
+    y += heading(r, y, "A click on empty space", if g_d.get().motion == 4 { "Nothing plays now, because \u{201C}Buttons move\u{201D} below is set to \u{201C}Not at all\u{201D}." } else { "What happens when you click where the bar is empty. Try it on the preview above." });
+    y += clickTiles(r, y) + px(4);
+    y += fieldList(r, y, &clicks, 0) + px(6);
+    parts.get()[3] = y - top;
+    y += heading(r, y, "Buttons and everything else", "");
+    let rest: Vec<&'static Field> = fieldsOf("Animation").into_iter().filter(|f| ![&shows, &follows, &clicks].iter().any(|v| v.iter().any(|o| std::ptr::eq(*o, *f)))).collect();
+    y += fieldList(r, y, &rest, 0);
     y - top
 }
 
@@ -445,7 +548,8 @@ fn monitorPicker(t: &str, mut x: i32, y: i32) -> i32 {   // whose design it is, 
     say(t, &rect(x, y, px(100), h), g_look.v().dim, 0, 13.0, false, false);
     x += widthOf(t, 13.0, false) + px(12);
     let m = rect(x, y, px(220), h);
-    chooser(&m, &names, current, Box::new(|i| { let id = if i != 0 { g_monitors.get().get(i as usize - 1).map_or(WString::new(), |m| m.id.clone()) } else { WString::new() }; pickMonitor(&id); }));
+    if alone() { resting(&m, || chooser(&m, &names, current, Box::new(|_| {}))); }
+    else { chooser(&m, &names, current, Box::new(|i| { let id = if i != 0 { g_monitors.get().get(i as usize - 1).map_or(WString::new(), |m| m.id.clone()) } else { WString::new() }; pickMonitor(&id); })); }
     x = m.right + px(8);
     if !g_target.get().empty() && g_edit.get().own.contains_key(&*g_target.get()) {
         let t = "Use the shared one again";
@@ -573,7 +677,17 @@ fn picture(area: &RECT) {
     g_quiet.set(quiet);
 }
 
+// The design shown belongs to a monitor that is there. With only one there is nothing to choose: its own design, or the shared one.
+fn fitTarget() {
+    let one = if alone() { g_monitors.get().first().map(|m| m.id.clone()) } else { None };
+    let want = match one {
+        Some(id) => if g_edit.get().own.contains_key(&id) { id } else { WString::new() },
+        None => if g_monitors.get().iter().any(|m| m.id == *g_target.get()) { return } else { WString::new() },
+    };
+    if want != *g_target.get() { pickMonitor(&want); }
+}
 pub(super) fn frame() {
+    fitTarget();
     g_again.set(false);
     g_spots.get().clear();
     g_alive.get().retain(|a| !drawn(&a.r));   // what is still there comes back below
