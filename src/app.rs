@@ -73,6 +73,7 @@ fn pace(h: HWND) {
         if barsHide() { SetTimer(Some(h), T_EDGE, if g_calm.v() { 100 } else { 15 }, None); }
     }
 }
+pub fn rebuildSoon(ms: u32) { unsafe { SetTimer(Some(g_mainWnd.v()), T_REBUILD, ms, None); } }
 pub fn paceCheck() { if g_calm.v() { pace(g_mainWnd.v()); } }
 
 unsafe fn tick() {

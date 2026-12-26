@@ -494,6 +494,7 @@ struct Cleared { h: HWND, most: bool, went: bool } // most: it was maximized. we
 static g_cleared: G<BTreeMap<WString, Vec<Cleared>>> = G::new(BTreeMap::new());
 pub(super) fn clearedLook() { for v in g_cleared.get().values_mut() { for c in v { c.went |= unsafe { IsIconic(c.h) }.as_bool(); } } }
 fn clearMonitor(b: &mut Bar) {
+    refreshWindows(); // one that has just opened goes too
     unsafe {
         let mut here: Vec<(u64, HWND)> = g_windows.get().iter().filter(|w| w.mon == b.mon && !IsIconic(w.hwnd).as_bool()).map(|w| (w.used, w.hwnd)).collect();
         here.sort_by_key(|w| w.0); // the one used last comes back last, on top of the others

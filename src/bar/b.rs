@@ -813,6 +813,20 @@ pub fn barsDestroy() {
     }
 }
 
+/// In the middle of a click, which would be lost with the windows of the bars. The button that went down or up can still wait
+/// behind the message that is being answered, so it is not enough to ask whether it is down now.
+fn clickWaits() -> bool {
+    static s_up: G<u64> = G::new(0); // since when no button is down any more, though a bar has not heard of it
+    unsafe {
+        if (GetQueueStatus(QS_MOUSEBUTTON) >> 16) & QS_MOUSEBUTTON.0 != 0 { return true; }
+        if !g_bars.get().iter().any(|b| b.down >= 0) { s_up.set(0); return false; }
+        let now = GetTickCount64();
+        if (GetAsyncKeyState(VK_LBUTTON.0 as i32) | GetAsyncKeyState(VK_RBUTTON.0 as i32)) as u16 & 0x8000 != 0 { s_up.set(0); return true; } // the right one is the left one for some people
+        if s_up.v() == 0 { s_up.set(now); }
+        now - s_up.v() < 500 // it will not come any more
+    }
+}
+
 fn onlyOpacity(a: &Design, b: &Design) -> bool { let both = blurs(a) && blurs(b); let mut b = b.clone(); b.opacity = a.opacity; both && same(a, &b) }
 pub fn barsSync() {
     keysSync();
@@ -822,11 +836,7 @@ pub fn barsSync() {
         b.mon == s.mon && b.device == s.device && b.dpi == s.dpi && b.primary == s.primary &&
         b.space_ == s.space && sameRect(&b.monRc, &s.monRc) && sameRect(&b.strip, &s.strip) && same(&b.d, &s.d));
     if still || v.is_empty() { return; }
-    // Not in the middle of a click, which would be lost with the windows of the bars. A little later is soon enough.
-    if g_bars.get().iter().any(|b| b.down >= 0) && unsafe { (GetAsyncKeyState(VK_LBUTTON.0 as i32) | GetAsyncKeyState(VK_RBUTTON.0 as i32)) as u16 & 0x8000 != 0 } { // the right one is the left one for some people
-        unsafe { SetTimer(Some(g_mainWnd.v()), 3, 100, None); }
-        return;
-    }
+    if clickWaits() { unsafe { SetTimer(Some(g_mainWnd.v()), 3, 30, None); } return; } // a little later is soon enough
     // Only another design or another place on the same monitors: the windows stay, and everything moves over.
     let keep = sameSize && g_bars.get().iter().zip(&v).all(|(b, s)|
         b.mon == s.mon && b.device == s.device && b.dpi == s.dpi && b.primary == s.primary && (b.space_ == s.space || (b.space_ != Space::AppBar && s.space != Space::AppBar)) &&
@@ -866,6 +876,7 @@ pub fn openDesigner(monitor: &WString, settings: bool) {
     unsafe { ShellExecuteW(None, PCWSTR::null(), &exePath().h(), &args.h(), PCWSTR::null(), SW_SHOWNORMAL); }
 }
 pub fn barsRebuild() {
+    if clickWaits() { rebuildSoon(30); return; }
     loadTheme();
     g_needAppbar.get().clear();
     barsDestroy();
