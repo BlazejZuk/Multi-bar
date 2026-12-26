@@ -1,7 +1,7 @@
-# MultiBar
+# RustyBar
 
 Win32 taskbar replacement for Windows 11 in Rust, one bar per monitor. No frameworks, one static exe.
-A 1:1 port of https://github.com/BlazejZuk/Multi-bar 0.14 (C++17); names, files and comments are those of the original.
+A 1:1 port of [MultiBar 0.14](https://github.com/BlazejZuk/RustyBar/tree/v0.14) (C++17), its name until December 2026; names, files and comments are those of the original.
 Windows is the only target. Linux is just where Claude compiles and tests it.
 
 - Build: `cargo build --release` (MSVC toolchain, `+crt-static`). `src/base.rs` stands for std::wstring and globals (`G<T>`: never keep a reference
@@ -12,7 +12,7 @@ Windows is the only target. Linux is just where Claude compiles and tests it.
   covers hiding and restoring the Windows taskbar; `test/monitors.sh` runs on three or four fake monitors. They can run at the same time. Create a Wine prefix first with `wineboot -i`.
   `test/displays.sh` restarts fake displays that ended. Run Wine with a clean environment, as test/env.sh does; it crashes otherwise.
 - `examples/pctest.rs` is the test for a real PC with two monitors (see its head comment). It uses its own settings
-  folder (`MULTIBAR_HOME`), clicks and types only into our own windows, and stops when a file named `stop` appears there.
+  folder (`RUSTYBAR_HOME`), clicks and types only into our own windows, and stops when a file named `stop` appears there.
 - One `Design` struct and one `Field` table (`src/design_h.rs`) drive storage, limits, the real bar, the preview and
   the designer's pages. A new setting is one line in the struct and one in the table, plus its use in `render.rs`.
 - What moves: `frames.rs` ticks with the monitor (WM_FRAME, only when somebody calls `frameNext`), `motion.rs` keeps the state
@@ -31,11 +31,13 @@ Windows is the only target. Linux is just where Claude compiles and tests it.
   own; the bars only read that. `custom.rs` is the page for them, `paint.rs` the drawing on it. Never open a file from outside elsewhere.
 - `src/panel.rs` is the window for our own panels (sound, calendar); a new panel is one `PanelKind`. They exist because Windows
   opens its own on the main monitor and cuts them off on a monitor with other scaling (19 ways to move them failed).
+- `src/oldname.rs` takes over from MultiBar: closes it, copies its folder once, reads its files (`.multibar`, "multi-bar design 1").
+  `OLD=<MultiBar.exe of 0.14> test/oldname.sh` tries that. The name MultiBar stays only there and where the history is told.
 - Wine cannot show the Start menu, store apps, work areas or mixed scaling. Those need a real PC.
 - Never change Windows settings to hide the taskbar. Only hide its windows, so any crash is recoverable.
 - Texts are written in English in the source, and `src/lang.rs` has the Polish ones. `say`, `button` and `widthOf` translate by themselves; a text with
   something put into it uses `tr(L"... %1", x)` or `trCount`. Run `test/texts.py -v` after a new text. Files and the log keep English.
 - The log must not contain window titles.
-- `README.md` is the front page for people who don't know Multi-bar; `docs/guide.md` explains every function and comes along in the zip.
+- `README.md` is the front page for people who don't know RustyBar; `docs/guide.md` explains every function and comes along in the zip.
   A new function goes into the guide. Neither has a version number. Pictures only from the simulated monitors, never from a real desktop.
 - The repository is meant to be public: nothing about a person's PC, folders or private programs in files or commit messages.

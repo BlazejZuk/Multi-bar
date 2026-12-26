@@ -3,7 +3,7 @@
 //   single: a second copy only brings the first one's window forward
 #![windows_subsystem = "windows"]
 #![allow(non_snake_case, non_upper_case_globals, unused_must_use)]
-use mb::base::*;
+use rb::base::*;
 use std::os::windows::ffi::OsStrExt;
 use windows::core::{BOOL, GUID, HRESULT, PCWSTR};
 use windows::Win32::Foundation::*;
@@ -106,7 +106,7 @@ unsafe fn wWinMain() -> i32 {
             t.SetOverlayIcon(h, icon(IDI_ERROR), &w("test").h()); t.SetProgressState(h, TBPF_NORMAL); t.SetProgressValue(h, 60, 100); } std::mem::forget(t); }
     } else if argv[i] == "realtray" {
         let mut n = NOTIFYICONDATAW { cbSize: size_of::<NOTIFYICONDATAW>() as u32, hWnd: h, uID: 5, uFlags: NIF_MESSAGE | NIF_ICON | NIF_TIP, uCallbackMessage: WM_APP + 9, hIcon: icon(IDI_WARNING), ..Default::default() };
-        let mut t = [0u16; 128]; lstrcpynW(&mut t, &w("Multi-bar test icon").h()); n.szTip = t; Shell_NotifyIconW(NIM_ADD, &n);
+        let mut t = [0u16; 128]; lstrcpynW(&mut t, &w("RustyBar test icon").h()); n.szTip = t; Shell_NotifyIconW(NIM_ADD, &n);
     } }
     if jump != 0 { SetTimer(Some(h), 1, jump as u32, None); }
     let mut m = MSG::default(); while GetMessageW(&mut m, None, 0, 0).0 > 0 { TranslateMessage(&m); DispatchMessageW(&m); }

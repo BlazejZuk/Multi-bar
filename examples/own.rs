@@ -3,7 +3,7 @@
 #![allow(non_snake_case, non_upper_case_globals, dead_code, unused, static_mut_refs)]
 // #include "../src/own.cpp": the file itself, with these instead of the real ones
 mod common {
-    pub use mb::common::*;
+    pub use rb::common::*;
     extern "C" { fn towlower(c: u16) -> u16; }
     pub fn hasPart(_: &Design, _: Kind) -> bool { true }
     pub fn lower(s: impl Ws) -> WString { let mut s = s.ws(); for c in s.0.iter_mut() { *c = unsafe { towlower(*c) }; } s }

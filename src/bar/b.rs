@@ -768,7 +768,7 @@ fn create(s: &Spec) {
     let last = g_bars.get().len() - 1;
     let p: *mut Bar = &mut *g_bars.get()[last];
     let p = unsafe { &mut *p };
-    p.wnd = unsafe { CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED, windows::core::w!("MultiBar.Bar"), &HSTRING::from(APP_NAME), WS_POPUP,
+    p.wnd = unsafe { CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED, windows::core::w!("RustyBar.Bar"), &HSTRING::from(APP_NAME), WS_POPUP,
         s.strip.left, s.strip.top, s.strip.right - s.strip.left, s.strip.bottom - s.strip.top, None, None, Some(g_inst.v()), None).unwrap_or_default() };
     if s.space == Space::AppBar { reserve(p); }
     acceptDrops(p.wnd, &g_drops);
@@ -975,7 +975,7 @@ pub fn barsInit(inst: HINSTANCE) {
     wc.hInstance = inst;
     unsafe {
         wc.hCursor = LoadCursorW(None, IDC_ARROW).unwrap_or_default();
-        wc.lpszClassName = windows::core::w!("MultiBar.Bar");
+        wc.lpszClassName = windows::core::w!("RustyBar.Bar");
         RegisterClassW(&wc);
     }
     loadTheme();

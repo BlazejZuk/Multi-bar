@@ -61,7 +61,7 @@ fn bringing() -> Option<HWND> {
     if wnd.v().is_invalid() {
         unsafe {
             let inst = HINSTANCE(GetModuleHandleW(None).unwrap_or_default().0);
-            let class = windows::core::w!("MultiBar.Brought");
+            let class = windows::core::w!("RustyBar.Brought");
             let wc = WNDCLASSW { lpfnWndProc: Some(broughtProc), hInstance: inst, lpszClassName: class, ..Default::default() };
             RegisterClassW(&wc);
             wnd.set(CreateWindowExW(WINDOW_EX_STYLE(0), class, windows::core::w!(""), WINDOW_STYLE(0), 0, 0, 0, 0, Some(HWND_MESSAGE), None, Some(inst), None).unwrap_or_default());
@@ -518,7 +518,7 @@ pub fn customPage(r: &RECT, mut y: i32) -> i32 {
     let (top, wide, gap, line) = (y, r.right - r.left, px(8), px(30));
     let (mut picture, mut drawing): (Vec<&'static Field>, Vec<&'static Field>) = (Vec::new(), Vec::new()); // those of the drawing come below it, so that the paper stays in its place
     for f in fieldsOf("Own pictures") { if !f.key.starts_with("drawing") { picture.push(f); } else { drawing.push(f); } }
-    y += heading(r, y, "Your own picture or animation", "A photo, a pattern, a GIF, or a video (its first 20 seconds, without sound). You can also drop a file on this window. Multi-bar keeps its own copy.") + px(2);
+    y += heading(r, y, "Your own picture or animation", "A photo, a pattern, a GIF, or a video (its first 20 seconds, without sound). You can also drop a file on this window. RustyBar keeps its own copy.") + px(2);
     let mut bx = r.left;
     let mut press = |t: &str, strong: bool| {
         let q = rect(bx, y, widthOf(t, 13.0, strong) + px(30), px(32));

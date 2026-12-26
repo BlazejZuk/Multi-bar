@@ -6,7 +6,6 @@ use windows::core::BOOL;
 use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
 use windows::Win32::Storage::EnhancedStorage::{PKEY_AppUserModel_ID, PKEY_AppUserModel_RelaunchCommand};
 use windows::Win32::Storage::FileSystem::{CopyFileW, CreateDirectoryW, DeleteFileW, GetFileAttributesW, FILE_FLAGS_AND_ATTRIBUTES, INVALID_FILE_ATTRIBUTES};
-use windows::Win32::Storage::Packaging::Appx::GetApplicationUserModelId;
 use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, IPersistFile, CLSCTX_INPROC_SERVER, STGM_READ};
 use windows::Win32::System::Environment::ExpandEnvironmentStringsW;
 use windows::Win32::System::SystemInformation::{GetTickCount, GetTickCount64, GetWindowsDirectoryW};
@@ -67,6 +66,15 @@ fn propString(ps: &IPropertyStore, k: &PROPERTYKEY) -> WString {
 
 fn windowProps(h: HWND) -> Option<IPropertyStore> { unsafe { SHGetPropertyStoreForWindow(h).ok() } }
 
+/// GetApplicationUserModelId, looked up because Wine, where the tests run, does not have it
+unsafe fn packagedId(p: HANDLE, len: &mut u32, buf: *mut u16) -> bool {
+    type Call = unsafe extern "system" fn(HANDLE, *mut u32, *mut u16) -> u32;
+    static call: L<Option<Call>> = L::new(|| unsafe {
+        let k = windows::Win32::System::LibraryLoader::GetModuleHandleW(windows::core::w!("kernel32.dll")).ok()?;
+        windows::Win32::System::LibraryLoader::GetProcAddress(k, windows::core::s!("GetApplicationUserModelId")).map(|f| std::mem::transmute::<_, Call>(f))
+    });
+    (*call.get()).is_some_and(|f| f(p, len, buf) == 0)
+}
 pub fn appOf(h: HWND) -> App {
     let mut a = App::default();
     let mut pid = 0u32;
@@ -77,7 +85,7 @@ pub fn appOf(h: HWND) -> App {
             let mut n = 1024u32;
             if QueryFullProcessImageNameW(p, PROCESS_NAME_FORMAT(0), PWSTR(buf.as_mut_ptr()), &mut n).is_ok() { a.target = WString(buf[..n as usize].to_vec()); }
             let mut len = 1024u32;
-            if GetApplicationUserModelId(p, &mut len, Some(PWSTR(buf.as_mut_ptr()))) == ERROR_SUCCESS { a.aumid = WString::upTo0(&buf); }
+            if packagedId(p, &mut len, buf.as_mut_ptr()) { a.aumid = WString::upTo0(&buf); }
             let _ = CloseHandle(p);
         }
     }

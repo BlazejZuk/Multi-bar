@@ -234,7 +234,7 @@ pub fn monitorsPage(r: &RECT, y: i32) -> i32 {
 static g_known: G<Vec<App>> = G::new(Vec::new()); // pinned, open, with a choice of their own, or added here
 fn addKnown(a: &App) {
     let exe = lower(baseName(&a.target));
-    if exe == "multibar.exe" || (a.name.empty() && exe.empty()) { return; }
+    if exe == "rustybar.exe" || exe == kOldExe || (a.name.empty() && exe.empty()) { return; }
     for k in g_known.get().iter() { if sameApp(k, a) || sameApp(a, k) { return; } }
     let mut k = a.clone();
     if lower(&a.name) + ".exe" == exe { k.name = appName(a); }
@@ -295,7 +295,7 @@ pub fn iconsPage(r: &RECT, y: i32) -> i32 {
                 let mut p = WString::new();
                 if !pickFile(g_wnd.v(), false, kIcons, "", &mut p) { return; }
                 if setOwnIcon(&a, &p) { iconsChanged(); }
-                else { note("There is no picture in that file that Multi-bar can use."); }
+                else { note("There is no picture in that file that RustyBar can use."); }
             })));
         }
     }
@@ -463,7 +463,7 @@ pub fn behaviourPage(r: &RECT, y: i32) -> i32 {
 }
 
 // ---- general -----------------------------------------------------------------------------------------
-const kAllHead: &str = "multi-bar settings 1";
+const kAllHead: &str = "rustybar settings 1";
 const kPart: &str = "==== ";
 const kKept: [&str; 2] = ["design.txt", "rules.txt"];
 fn everything() -> WString {
@@ -472,7 +472,7 @@ fn everything() -> WString {
     t
 }
 fn restore(t: &WString) -> bool { // only the files we know, and only through the code that checks every value
-    if !t.starts(kAllHead) { return false; }
+    if !t.starts(kAllHead) && !t.starts(kOldAllHead) { return false; }
     for f in kKept {
         let head = w(kPart) + f + "\r\n";
         let mut a = t.find(&head, 0);
@@ -488,7 +488,7 @@ fn restore(t: &WString) -> bool { // only the files we know, and only through th
     loadDesigns(&d);
     true
 }
-const kKinds: &str = "Multi-bar settings\0*.multibarset\0All files\0*.*\0";
+const kKinds: &str = "RustyBar settings\0*.rustybarset;*.multibarset\0All files\0*.*\0";
 fn ask(t: &str) -> bool { unsafe { MessageBoxW(Some(g_wnd.v()), &tr(t).h(), &w(APP_TITLE).h(), MB_OKCANCEL | MB_ICONQUESTION) == IDOK } }
 fn defaultsRow(q: &RECT) {
     let mut c = card(q, "Default settings", "The design, the behaviour and where apps open, as they were at first. Saved designs, pictures, pins and rules for single apps stay.", None);
@@ -512,7 +512,7 @@ pub fn generalPage(r: &RECT, y: i32) -> i32 {
     let row = |y: &mut i32, t: &str, about: &str| -> RECT { let q = rect(r.left, *y, r.right - r.left, h); *y += h + gap; card(&q, t, about, None) };
     let end = |mut c: RECT, t: &str| -> RECT { c.left = c.right - widthOf(t, 13.0, false) - px(32); c };
     let on = barsRun();
-    y += heading(r, y, "Multi-bar", "");
+    y += heading(r, y, "RustyBar", "");
     startsToggle(&row(&mut y, "Start with Windows", "The bars are there as soon as you sign in."));
     let mut c = row(&mut y, if on { "The bars are running" } else { "The bars are not running" }, if on { "Stopping them brings the Windows taskbar back." } else { "The Windows taskbar is in use." });
     if if on { button("Stop the bars", &end(c, "Stop the bars"), false, true) } else { button("Start the bars", &end(c, "Start the bars"), true, true) } {
@@ -525,8 +525,8 @@ pub fn generalPage(r: &RECT, y: i32) -> i32 {
     c = row(&mut y, "Keep a copy", "Designs of all monitors, your pictures, behaviour and the rules for apps, in one file.");
     if button("Save a copy\u{2026}", &end(c, "Save a copy\u{2026}"), false, true) {
         g_later.set(Some(Box::new(|| {
-            let mut p = tr("My settings.multibarset");
-            if !pickFile(g_wnd.v(), true, kKinds, "multibarset", &mut p) { return; }
+            let mut p = tr("My settings.rustybarset");
+            if !pickFile(g_wnd.v(), true, kKinds, "rustybarset", &mut p) { return; }
             let mut pictures = picturesOf(&g_edit.get().all);
             for m in g_edit.get().own.values() {
                 for n in picturesOf(m) { if !pictures.contains(&n) { pictures.push(n); } }
@@ -538,11 +538,11 @@ pub fn generalPage(r: &RECT, y: i32) -> i32 {
     if button("Open a copy\u{2026}", &end(c, "Open a copy\u{2026}"), false, true) {
         g_later.set(Some(Box::new(|| {
             let mut p = WString::new();
-            if !pickFile(g_wnd.v(), false, kKinds, "multibarset", &mut p) { return; }
+            if !pickFile(g_wnd.v(), false, kKinds, "rustybarset", &mut p) { return; }
             bringPackage(&p, Box::new(|good, t| {
-                if !good { note("That file is not a copy of Multi-bar settings."); return; }
+                if !good { note("That file is not a copy of RustyBar settings."); return; }
                 if t.find("\nownOpen", 0) != NPOS && !ask("This copy has buttons that open programs or addresses. Use it only if it is your own.") { return; }
-                note(if restore(t) { "Your bars use these settings now." } else { "That file is not a copy of Multi-bar settings." });
+                note(if restore(t) { "Your bars use these settings now." } else { "That file is not a copy of RustyBar settings." });
             }));
         })));
     }
@@ -553,7 +553,7 @@ pub fn generalPage(r: &RECT, y: i32) -> i32 {
 
     y += heading(r, y, "Keys", "");
     let keys = [("Windows key", "Start, on the monitor of the window in use"), ("Windows key + 1 to 9", "The first nine apps on that bar; with Shift a new window"),
-                ("Ctrl + Alt + Shift + Q", "Ends Multi-bar and brings the Windows taskbar back"), ("Ctrl + Alt + Shift + 1 to 3", "What you choose on the page Behaviour"), ("Ctrl + F", "Finds a setting in this window"), ("Ctrl + Z, Ctrl + Y", "Undo and redo in this window")];
+                ("Ctrl + Alt + Shift + Q", "Ends RustyBar and brings the Windows taskbar back"), ("Ctrl + Alt + Shift + 1 to 3", "What you choose on the page Behaviour"), ("Ctrl + F", "Finds a setting in this window"), ("Ctrl + Z, Ctrl + Y", "Undo and redo in this window")];
     for (key, about) in keys {
         let q = rect(r.left, y, r.right - r.left, px(36));
         box_(&q, 8.0, lk().card);

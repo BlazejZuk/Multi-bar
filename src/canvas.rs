@@ -10,7 +10,7 @@ use windows::Win32::System::Threading::{IsProcessorFeaturePresent, PROCESSOR_FEA
 
 pub fn wideSteps() -> bool {
     static can: OnceLock<bool> = OnceLock::new();
-    *can.get_or_init(|| unsafe { IsProcessorFeaturePresent(PROCESSOR_FEATURE_ID(40) /* PF_AVX2_INSTRUCTIONS_AVAILABLE */).as_bool() && GetEnvironmentVariableW(windows::core::w!("MULTIBAR_NARROW"), None) == 0 }) // for tests
+    *can.get_or_init(|| unsafe { IsProcessorFeaturePresent(PROCESSOR_FEATURE_ID(40) /* PF_AVX2_INSTRUCTIONS_AVAILABLE */).as_bool() && GetEnvironmentVariableW(windows::core::w!("RUSTYBAR_NARROW"), None) == 0 }) // for tests
 }
 #[target_feature(enable = "avx2")]
 unsafe fn blendWide(to: *mut u32, below: *const u32, above: *const u32, n: i32) -> i32 {

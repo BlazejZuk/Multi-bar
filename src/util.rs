@@ -15,8 +15,8 @@ pub fn dataDir() -> WString {
         let _ = SHGetFolderPathW(None, CSIDL_APPDATA as i32, None, 0, &mut buf);
         let mut d = WString::upTo0(&buf) + "\\" + APP_NAME;
         // Tests run with a folder of their own, so they never touch the real settings.
-        let n = GetEnvironmentVariableW(windows::core::w!("MULTIBAR_HOME"), Some(&mut buf));
-        if n != 0 && n < MAX_PATH { d = WString::upTo0(&buf); }
+        let n = GetEnvironmentVariableW(windows::core::w!("RUSTYBAR_HOME"), Some(&mut buf));
+        if n != 0 && n < MAX_PATH { d = WString::upTo0(&buf); } else { oldFolderCopy(&d); }
         let _ = CreateDirectoryW(&d.h(), None);
         d
     }).clone()

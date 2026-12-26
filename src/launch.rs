@@ -1,6 +1,6 @@
 //! Port of src/launch.cpp
 //! Makes apps open on the monitor they were started from. Windows gives no
-//! dependable way to ask for that, so MultiBar watches for the new window and
+//! dependable way to ask for that, so RustyBar watches for the new window and
 //! moves it if it turns up on the wrong monitor.
 use crate::common::*;
 use std::ops::Bound::{Excluded, Unbounded};
@@ -282,7 +282,7 @@ fn placeTaskManager(mon: HMONITOR) {
             n[last].len = 0;
         }
         s.splice(from..to, part);
-        let tmp = &file + ".multibar";
+        let tmp = &file + ".rustybar";
         let Ok(f) = CreateFileW(&tmp.h(), GENERIC_WRITE.0, FILE_SHARE_MODE(0), None, CREATE_ALWAYS, FILE_FLAGS_AND_ATTRIBUTES(0), None) else { return };
         let mut ok = WriteFile(f, Some(&s[..]), Some(&mut got), None).is_ok() && got as usize == s.len();
         let _ = CloseHandle(f);
@@ -549,7 +549,7 @@ pub fn launchDesktopTick() {
         g_startMon.set(unsafe { MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST) });
         g_fromDesktop.set(true);
     } else if !g_fromDesktop.v() { return; }
-    else if isAppWindow(h, false) || c.isAt(0, 9, "MultiBar.") { g_startMon.set(NO_MONITOR); g_fromDesktop.set(false); return; }
+    else if isAppWindow(h, false) || c.isAt(0, 9, "RustyBar.") { g_startMon.set(NO_MONITOR); g_fromDesktop.set(false); return; }
     // Anything else is the desktop's own menu.
     g_startUntil.set(now + 6000);
     last.set(now);

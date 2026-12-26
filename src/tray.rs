@@ -1,8 +1,8 @@
 //! Port of src/tray.cpp
 //! Tray icons. Programs hand their icons to whichever window of class Shell_TrayWnd
-//! they find first. MultiBar keeps a hidden one in front of Explorer's, notes each icon
+//! they find first. RustyBar keeps a hidden one in front of Explorer's, notes each icon
 //! and passes every message on, so Explorer stays up to date and takes over again the
-//! moment MultiBar ends. The technique and message layout follow ManagedShell (Apache 2.0).
+//! moment RustyBar ends. The technique and message layout follow ManagedShell (Apache 2.0).
 use crate::common::*;
 use std::ffi::c_void;
 use std::mem::{offset_of, size_of};
@@ -298,7 +298,7 @@ pub fn trayInit(inst: HINSTANCE) {
         RegisterClassW(&wc);
         let _ = CreateWindowExW(WINDOW_EX_STYLE(0), wc.lpszClassName, PCWSTR::null(), WS_CHILD, 0, 0, 0, 0, Some(g_host.v()), None, Some(inst), None);
         wc.lpfnWndProc = Some(bandProc);
-        wc.lpszClassName = lit!("MultiBar.Band");
+        wc.lpszClassName = lit!("RustyBar.Band");
         RegisterClassW(&wc);
         g_band.set(CreateWindowExW(WS_EX_TOOLWINDOW, wc.lpszClassName, PCWSTR::null(), WS_POPUP, 0, 0, 0, 0, None, None, Some(inst), None).unwrap_or_default());
         let _ = SetPropW(g_host.v(), lit!("TaskbandHWND"), Some(HANDLE(g_band.v().0)));
@@ -509,14 +509,14 @@ pub fn trayPopupToggle(mon: HMONITOR, dpi: u32, anchor: &RECT, edge: i32) {
     unsafe {
         let inst: HINSTANCE = GetModuleHandleW(PCWSTR::null()).unwrap_or_default().into();
         if !reg.v() {
-            let wc = WNDCLASSW { lpfnWndProc: Some(popProc), hInstance: inst, hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(), lpszClassName: lit!("MultiBar.Tray"), ..Default::default() };
+            let wc = WNDCLASSW { lpfnWndProc: Some(popProc), hInstance: inst, hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(), lpszClassName: lit!("RustyBar.Tray"), ..Default::default() };
             reg.set(RegisterClassW(&wc) != 0);
         }
         g_popMon.set(mon);
         g_popDpi.set(dpi);
         g_popAnchor.set(*anchor);
         g_popEdge.set(edge);
-        g_pop.set(CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, lit!("MultiBar.Tray"), &APP_TITLE.ws().h(), WS_POPUP, 0, 0, 1, 1,
+        g_pop.set(CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, lit!("RustyBar.Tray"), &APP_TITLE.ws().h(), WS_POPUP, 0, 0, 1, 1,
             None, None, Some(inst), None).unwrap_or_default());
         roundCorners(g_pop.v());
         g_mouseHook.set(SetWindowsHookExW(WH_MOUSE_LL, Some(mouseHook), Some(inst), 0).unwrap_or_default());

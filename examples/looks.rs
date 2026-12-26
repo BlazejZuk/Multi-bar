@@ -3,8 +3,8 @@
 // looks.exe shows <folder> [number of only one] [first colour, as ffRRGGBB] [second colour]
 // looks.exe designs <folder> writes every ready-made design as a file, for a design.txt.
 #![allow(non_snake_case, non_upper_case_globals)]
-use mb::common::*;
-use mb::{num, ws};
+use rb::common::*;
+use rb::{num, ws};
 use std::cell::{Cell, RefCell};
 use std::io::Write;
 use std::rc::Rc;
@@ -164,9 +164,9 @@ fn main() {
     let argv: Vec<WString> = std::env::args().map(|a| w(a)).collect();
     let argc = argv.len();
     if argc < 3 { std::process::exit(1); }
-    mb::gdip::startup();
+    rb::gdip::startup();
     let (what, dir) = (&argv[1], &argv[2]);
-    mb::show::g_pretendSound.set(true);
+    rb::show::g_pretendSound.set(true);
     if *what == "shows" {
         let f = designFields().iter().filter(|o| o.num == Some(num!(show))).last().unwrap();
         let (n, W, H, each, only) = (f.hi, 1700i32, 72i32, 2i32, if argc > 3 { argv[3].toi() } else { 0 });

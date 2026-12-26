@@ -1,18 +1,18 @@
 [package]
-name = "multibar"
+name = "rustybar"
 version = "0.14.0"
 edition = "2021"
 license = "MIT"
-description = "Multi-bar: a separate taskbar for every monitor (Rust port)"
+description = "RustyBar: a separate taskbar for every monitor"
 build = "build.rs"
-default-run = "MultiBar"
+default-run = "RustyBar"
 
 [lib]
-name = "mb"
+name = "rb"
 path = "src/lib.rs"
 
 [[bin]]
-name = "MultiBar"
+name = "RustyBar"
 path = "src/main.rs"
 
 [dependencies]
@@ -53,4 +53,4 @@ codegen-units = 1
 panic = "abort"
 
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ["cfg(MULTIBAR_TEST)"] } # pretend music player and speakers for the tests
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(RUSTYBAR_TEST)"] } # pretend music player and speakers for the tests

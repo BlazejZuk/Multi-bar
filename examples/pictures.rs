@@ -1,17 +1,17 @@
 //! Port of test/pictures.cpp
 //! Own pictures: brings files in the way the designer does, and draws them on a bar.
 //! pictures.exe <folder> [file...]: one line for each file, and <folder>\pictures.png with all of them.
-//! It is its own helper process, as MultiBar.exe is for the designer.
+//! It is its own helper process, as RustyBar.exe is for the designer.
 #![allow(non_snake_case, non_upper_case_globals)]
-use mb::app::*;
-use mb::canvas::*;
-use mb::common::*;
-use mb::design::*;
-use mb::design_h::*;
-use mb::motion::*;
-use mb::pictures::*;
-use mb::render::*;
-use mb::{gdip, util::*, ws};
+use rb::app::*;
+use rb::canvas::*;
+use rb::common::*;
+use rb::design::*;
+use rb::design_h::*;
+use rb::motion::*;
+use rb::pictures::*;
+use rb::render::*;
+use rb::{gdip, util::*, ws};
 use std::cell::Cell;
 use std::rc::Rc;
 use windows::core::GUID;
@@ -268,7 +268,7 @@ fn main() {
         let mut d = Design::default();
         d.image = good.clone();
         d.drawing = good.clone();
-        let pack = &args[1] + "\\pack.multibar";
+        let pack = &args[1] + "\\pack.rustybar";
         let t = designText(&d);
         let mut other = WString::new();
         let saved = savePackage(&pack, &t, &[good.clone()]);

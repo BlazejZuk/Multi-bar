@@ -2,7 +2,7 @@
 // probe list            every visible top-level window: class|title|rect|state|monitor
 // probe click X Y [r|m] real mouse input;  probe drag X1 Y1 X2 Y2;  probe mons
 #![allow(non_snake_case)]
-use mb::common::*;
+use rb::common::*;
 use std::io::Write;
 use std::os::windows::ffi::OsStrExt;
 use windows::core::{w as wz, BOOL};

@@ -935,7 +935,7 @@ pub fn importPicture(path: &WString, problem: &mut WString) -> WString {
         if let Some(job) = job { let _ = CloseHandle(job); }
         let _ = CloseHandle(in_);
         logf!("pictures: {} KB read, result {}", size / 1024, code);
-        if code == kUnknown as u32 { *problem = w("This kind of file is not a picture Multi-bar can read."); }
+        if code == kUnknown as u32 { *problem = w("This kind of file is not a picture RustyBar can read."); }
         if code == kNoRoom as u32 { *problem = w("That picture is too large."); }
         if code == kLargeFilm as u32 { *problem = w("That video is too large. 4K is the most: 4096 x 2160."); }
         if code != kFine as u32 { return WString::new(); }

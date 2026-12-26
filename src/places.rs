@@ -18,7 +18,7 @@ fn monitorsNow() -> Vec<RECT> {
     unsafe { let _ = EnumDisplayMonitors(None, None, Some(each), LPARAM(&mut v as *mut _ as isize)); }
     v.sort_by_key(|r| (r.left, r.top));
     // For tests, which have a settings folder of their own: a file there pretends that the last monitor is off.
-    static testing: L<bool> = L::new(|| unsafe { GetEnvironmentVariableW(&w("MULTIBAR_HOME").h(), None) > 0 });
+    static testing: L<bool> = L::new(|| unsafe { GetEnvironmentVariableW(&w("RUSTYBAR_HOME").h(), None) > 0 });
     if *testing.get() && v.len() > 1 && unsafe { GetFileAttributesW(&(dataDir() + "\\off.txt").h()) } != INVALID_FILE_ATTRIBUTES { v.pop(); }
     v
 }

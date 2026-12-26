@@ -6,8 +6,8 @@ FILEVERSION 0,14,0,0
 PRODUCTVERSION 0,14,0,0
 {
   BLOCK "StringFileInfo" { BLOCK "040904B0" {
-    VALUE "FileDescription", "Multi-bar: a separate taskbar for every monitor"
-    VALUE "ProductName", "Multi-bar"
+    VALUE "FileDescription", "RustyBar: a separate taskbar for every monitor"
+    VALUE "ProductName", "RustyBar"
     VALUE "FileVersion", "0.14"
     VALUE "ProductVersion", "0.14"
   } }

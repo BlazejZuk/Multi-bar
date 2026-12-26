@@ -1,7 +1,7 @@
 //! Port of test/extras.cpp
-//! Prints how many notifications, store badges and media players Multi-bar can see. Counts only, changes nothing.
+//! Prints how many notifications, store badges and media players RustyBar can see. Counts only, changes nothing.
 #![allow(non_snake_case)]
-use mb::common::*;
+use rb::common::*;
 use std::io::Write;
 use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
 use windows::Win32::System::Threading::ExitProcess;

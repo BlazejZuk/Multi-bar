@@ -3,7 +3,7 @@
 // they report and end by themselves, and says how long a picture takes.
 // clicks.exe <folder> [number of only one] [edge]
 #![allow(non_snake_case, non_upper_case_globals)]
-use mb::common::*;
+use rb::common::*;
 
 fn main() {
     let argv: Vec<WString> = std::env::args_os().map(|a| WString(std::os::windows::ffi::OsStrExt::encode_wide(&*a).collect())).collect();

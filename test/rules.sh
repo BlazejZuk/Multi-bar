@@ -4,7 +4,7 @@ cd "$(dirname "$0")/.."; . test/env.sh; . test/helpers.sh
 settings() { rm -f "$CFG/design.txt" "$CFG/monitors.txt" "$CFG/rules.txt" "$CFG/last.txt"; { printf '%s\n' "labels=0" "seen=1"; for n in 0 1; do monitor $n
 printf 'pin=Left\t%sleft.exe\tLeft 100 100\t\tC:\\t\n' "$B"; printf 'pin=Jumpy\t%sjumpy.exe\tJumpy 100 200\t\tC:\\t\n' "$B"; done; } > "$CFG/settings.txt"; }
 app() { (w "$@" >/dev/null &); sleep ${S:-1.7}; }
-bar() { w taskkill /f /im MultiBar.exe >/dev/null; app MultiBar.exe --quiet; sleep 1; }
+bar() { w taskkill /f /im RustyBar.exe >/dev/null; app RustyBar.exe --quiet; sleep 1; }
 rules() { settings; printf '%s\n' "$@" > "$CFG/rules.txt"; bar; }
 second=$(monitor 1 | cut -c9-); first=$(monitor 0 | cut -c9-)
 rule() { printf 'Left\t%sleft.exe\tLeft 100 100\t\tC:\\t\t%s\r\n' "$B" "$1" > "$CFG/monitors.txt"; }
