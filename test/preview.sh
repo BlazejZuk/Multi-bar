@@ -35,5 +35,6 @@ leave; key key n; w taskkill /f /im solo.exe >/dev/null
 # a window that ends without a word
 printf 'rustybar design 1\nlabels=0\nmode=1\nback=#FFFF0000\n' > "$CFG/design.txt"; w taskkill /f /im RustyBar.exe >/dev/null; quit; p move 1900 420; (w RustyBar.exe --quiet >/dev/null &); sleep 2.5
 open; at 1000 580 1; at 1047 72 1.5; check "a preview once more" "$(is "$(bar)" "$old")" another
-pid=$(pgrep -f 'RustyBar.exe --design' | tail -1); kill -9 $pid; sleep 4.5; check "it ends when the window crashes" "$(bar)" "$old"
+# ours, not that of a test that runs beside this one
+pid=$(for q in $(pgrep -f 'RustyBar.exe --design'); do grep -qzx "WINEPREFIX=$PFX" /proc/$q/environ 2>/dev/null && echo $q; done | tail -1); kill -9 $pid; sleep 4.5; check "it ends when the window crashes" "$(bar)" "$old"
 finish
