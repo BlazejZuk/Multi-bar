@@ -20,9 +20,9 @@ static g_tell: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
 
 fn locked() -> MutexGuard<'static, Shared> { g_lock.lock().unwrap_or_else(|e| e.into_inner()) }
 
-/// The test build (--cfg MULTIBAR_TEST) has pretend speakers, since the test machine has none
+/// The test build (--cfg RUSTYBAR_TEST) has pretend speakers, since the test machine has none
 #[allow(unexpected_cfgs)]
-#[cfg(MULTIBAR_TEST)]
+#[cfg(RUSTYBAR_TEST)]
 pub fn readSound(s: &mut SoundState, orders: &[SoundOrder]) -> bool {
     static fake: L<SoundState> = L::new(|| SoundState {
         volume: 60, muted: false,
@@ -120,7 +120,7 @@ fn readApps(s: &mut SoundState, dev: &IMMDevice, orders: &[SoundOrder]) {
     s.apps.sort_by(|a, b| b.active.cmp(&a.active)); // stable
 }
 #[allow(unexpected_cfgs)]
-#[cfg(not(MULTIBAR_TEST))]
+#[cfg(not(RUSTYBAR_TEST))]
 pub fn readSound(s: &mut SoundState, orders: &[SoundOrder]) -> bool {
     static g_all: G<Option<IMMDeviceEnumerator>> = G::new(None); // only ever used from one thread
     unsafe {

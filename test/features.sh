@@ -7,10 +7,10 @@ settings() { rm -f "$CFG/design.txt"; { printf '%s\n' "labels=0" "seen=1" "$@"; 
 printf 'pin=Left\t%sleft.exe\tLeft 100 100\t\tC:\\t\n' "$B"; printf 'pin=Jumpy\t%sjumpy.exe\tJumpy 100 200\t\tC:\\t\n' "$B"
 printf 'pin=Solo\t%ssolo.exe\tSolo 150 250\t\tC:\\t\n' "$B"; printf 'pin=Mail\t\t\tMail_abc!App\t\n'; done; } > "$CFG/settings.txt"; }
 app() { (w "$@" >/dev/null &); sleep 1.7; }
-bar() { export MULTIBAR_FAKE_MEDIA=left.exe; app build/MultiBar-test.exe --quiet; sleep 1.5; }
-endbar() { for i in 1 2 3; do w taskkill /f /im MultiBar-test.exe >/dev/null; sleep .5; done; }   # one kill can miss a copy
+bar() { export RUSTYBAR_FAKE_MEDIA=left.exe; app build/RustyBar-test.exe --quiet; sleep 1.5; }
+endbar() { for i in 1 2 3; do w taskkill /f /im RustyBar-test.exe >/dev/null; sleep .5; done; }   # one kill can miss a copy
 fg() { p list | grep -a ' fg' | cut -d'|' -f2 | tr -d '\r'; }
-pv() { p list | grep -a MultiBar.Preview | cut -d'|' -f3; }
+pv() { p list | grep -a RustyBar.Preview | cut -d'|' -f3; }
 rm -f "$CFG/log.txt" "$CFG/monitors.txt"; echo hello > $PFX/drive_c/t/note.txt; cp test/testapp.exe $PFX/drive_c/t/extra.exe
 N=$PFX/drive_c/users/root/AppData/Local/Microsoft/Windows/Notifications; mkdir -p $N; python3 -I test/fakenotes.py $N/wpndatabase.db
 settings group=1; bar
@@ -60,7 +60,7 @@ closeall; p click 2418 776; app 'C:\t\left.exe' Quick 900 100 cls=ControlCenterW
 check "quick settings open on the bar's monitor" "$(p list | grep -a ControlCenterWindow | sed 's/.*mon@//' | tr -d '\r')" 1280; shot $PFX/f_quick.png; w taskkill /f /im left.exe >/dev/null
 endbar
 check "live values in own texts" "$(w test/own.exe | tail -1 | tr -d '\r')" "own parts: 24 right, 0 wrong"
-settings; printf 'multi-bar design 1\nleft=own1 start apps\nown1=Open\nownOpen1=C:\\t\\left.exe Mine 100 100\n' > "$CFG/design.txt"; bar
+settings; printf 'rustybar design 1\nleft=own1 start apps\nown1=Open\nownOpen1=C:\\t\\left.exe Mine 100 100\n' > "$CFG/design.txt"; bar
 p click 1300 776; sleep 2; check "an own part opens its program on its monitor" "$(on Mine)" 1280; shot $PFX/f_own.png; closeall; endbar
 # icons on the desktop: what opens after a click there belongs to that monitor
 settings; bar; app test/testapp.exe Desk 1500 100 cls=Progman; p click 1700 300; app 'C:\t\left.exe' Icon 100 100
@@ -74,12 +74,12 @@ jumps() { grep -ac 'left.exe went to the right monitor, last input' "$CFG/log.tx
 key search --name '^Other$' windowmove 1500 200; sleep .6; check "the log tells which app changed monitors by itself" "$(($(jumps)-j))" 1
 closeall
 # the desktop in front of a game that Windows cannot minimize: the bar is there again
-tops() { p list | grep -a MultiBar.Bar | grep -ac ' top'; }
+tops() { p list | grep -a RustyBar.Bar | grep -ac ' top'; }
 app 'C:\t\solo.exe' Game 0 0 w=1280 h=800; a=$(tops); app test/testapp.exe Raised 0 0 cls=Progman w=1280 h=800; sleep 1; check "a game behind the desktop does not hide the bar" "$a $(tops)" "1 2"
 w taskkill /f /im testapp.exe >/dev/null; sleep 1.5; check "but in front of it" "$(tops)" 1; closeall
 # our panel for sound and network, with the pretend speakers; it opens at 2216,377
-endbar; settings; printf 'multi-bar design 1\nlabels=0\npanel=2\n' > "$CFG/design.txt"; bar
-panel() { p list | grep -a MultiBar.Panel | cut -d'|' -f3; }
+endbar; settings; printf 'rustybar design 1\nlabels=0\npanel=2\n' > "$CFG/design.txt"; bar
+panel() { p list | grep -a RustyBar.Panel | cut -d'|' -f3; }
 orders() { grep -a 'pretend sound' "$CFG/log.txt" | tail -1 | tr -d '\r' | sed 's/.*order //'; }
 p click 2418 776; sleep 1; check "the panel opens on the bar's monitor" "$(panel)" 2216,377,2556,742
 p drag 2408 409 2330 409; sleep .8; check "its slider changes the volume" "$(orders)" "0, value 25"
@@ -90,7 +90,7 @@ p click 2418 776; sleep .8; p click 2418 776; sleep .5; check "and so does its b
 p click 2470 776; sleep .8; shot $PFX/f_calendar.png; check "the clock of the other monitor opens a calendar there" "$(panel | cut -d, -f1,3)" "2256,2556"
 p click 2470 776; sleep .5; check "and closes it" "$(panel)" ""
 # another design from the bar's menu, which keeps what clicks do and the own parts
-endbar; settings; printf 'multi-bar design 1\nlabels=0\nclick=1\nown1=Mine\n' > "$CFG/design.txt"; bar
+endbar; settings; printf 'rustybar design 1\nlabels=0\nclick=1\nown1=Mine\n' > "$CFG/design.txt"; bar
 p click 1900 776 r; sleep .6; shot $PFX/f_menu.png; p click 1960 611; sleep .8; shot $PFX/f_looks.png; r=$(p list | grep -a '^#32768' | cut -d'|' -f3 | sort -t, -n | tail -1); IFS=, read _ top _ bottom <<< "$r"
 p click 2225 $((bottom - 3 - (bottom - top - 6) * 9 / 72)); sleep 1.5; shot $PFX/f_look.png   # Neon, the fifth from the end of 36
 check "the bar's menu changes the design" "$(tr -d '\r' < "$CFG/design.txt" | grep -c '^click=1$\|^own1=Mine$\|^back=#FF0B1026$')" 3
@@ -111,39 +111,39 @@ p click 74 776; sleep 2; check "a click on a bar still counts" "$(on Left)" 0; c
 p click 1354 776 r; sleep .8; shot $PFX/f_home.png; p click 1440 693; sleep .5
 app 'C:\t\left.exe' Free 100 100; check "and it can be switched off" "$(on Free)" 0
 closeall; endbar; rm -f "$CFG/monitors.txt"
-# windows return with their monitor; with MULTIBAR_HOME a file off.txt pretends that the last one is off
-settings; rm -f "$CFG/design.txt"; MBHOME='C:\users\root\AppData\Roaming\MultiBar'; bar; MBHOME=; where() { p list | grep -a "TestApp|$1|" | cut -d'|' -f3; }
+# windows return with their monitor; with RUSTYBAR_HOME a file off.txt pretends that the last one is off
+settings; rm -f "$CFG/design.txt"; MBHOME='C:\users\root\AppData\Roaming\RustyBar'; bar; MBHOME=; where() { p list | grep -a "TestApp|$1|" | cut -d'|' -f3; }
 app 'C:\t\left.exe' Back 1500 200; app 'C:\t\jumpy.exe' Stay 100 300; a=$(where Back); sleep 1; echo x > "$CFG/off.txt"; sleep 1
 p put Back 200 150 1; sleep 1; rm "$CFG/off.txt"; sleep 2; check "nothing moves at once" "$(on Back)" 0
 sleep 4; check "windows return with their monitor" "$(where Back) $(on Stay)" "$a 0"
 closeall; endbar
 # what the mouse does can be changed in the design; pins end at 196, then windows, 44 wide every 48
-closeall; settings; printf 'multi-bar design 1\nlabels=0\npreview=0\nclick=1\nmiddle=1\nwheel=2\ntwice=3\n' > "$CFG/design.txt"; bar
+closeall; settings; printf 'rustybar design 1\nlabels=0\npreview=0\nclick=1\nmiddle=1\nwheel=2\ntwice=3\n' > "$CFG/design.txt"; bar
 app 'C:\t\left.exe' One 100 100; app 'C:\t\solo.exe' Two 300 150
 p click 74 776; sleep .5; check "a click shows a window" "$(fg)" One
 p click 74 776; sleep .5; check "a second click may leave it as it is" "$(fg)" One
 sleep .8; check "previews can be off" "$(pv | wc -l)" 0
 key mousemove 700 776 click 5; check "the wheel goes to the next window" "$(fg)" Two
 key mousemove 170 776 click 2; check "a middle click closes a window" "$(on Two)" ""
-key mousemove 700 776 click --repeat 2 --delay 80 1; sleep 2; check "a double click opens the designer" "$(p list | grep -ac MultiBar.Designer)" 1
+key mousemove 700 776 click --repeat 2 --delay 80 1; sleep 2; check "a double click opens the designer" "$(p list | grep -ac RustyBar.Designer)" 1
 closeall; endbar
 # the clock on the designer's pretend desktop opens the real calendar, above it
-settings; rm -f "$CFG/design.txt"; p move 1900 420; (w build/MultiBar-test.exe --design >/dev/null &); sleep 2.5; panel() { p list | grep -a MultiBar.Panel | cut -d'|' -f3; }
+settings; rm -f "$CFG/design.txt"; p move 1900 420; (w build/RustyBar-test.exe --design >/dev/null &); sleep 2.5; panel() { p list | grep -a RustyBar.Panel | cut -d'|' -f3; }
 key mousemove 2458 323 click 1; shot $PFX/f_pretend.png; check "the preview opens our panels" "$(panel | cut -d, -f2,4)" "4,339"
 key mousemove 2458 323 click 1; check "and closes them" "$(panel)" ""; endbar
 # at the left and the right; the first pin is at 74, 48 further down is the next
-settings; printf 'multi-bar design 1\nedge=2\nlabels=0\n' > "$CFG/design.txt"; bar; shot $PFX/f_side.png
-check "bars at the left" "$(p list | grep -a MultiBar.Bar | cut -d'|' -f3 | sort | tr '\n' ' ')" "0,0,48,800 1280,0,1328,800 "
+settings; printf 'rustybar design 1\nedge=2\nlabels=0\n' > "$CFG/design.txt"; bar; shot $PFX/f_side.png
+check "bars at the left" "$(p list | grep -a RustyBar.Bar | cut -d'|' -f3 | sort | tr '\n' ' ')" "0,0,48,800 1280,0,1328,800 "
 p click 1304 74; sleep 2; check "their buttons open apps on their monitor" "$(on Left)" 1280
 p drag 1304 74 24 500; sleep 1.5; check "and can be dragged to the other bar" "$(on Left)" 0
-closeall; endbar; settings; printf 'multi-bar design 1\nedge=3\nlabels=0\nautoHide=1\n' > "$CFG/design.txt"; p move 900 300; bar; sleep 1
+closeall; endbar; settings; printf 'rustybar design 1\nedge=3\nlabels=0\nautoHide=1\n' > "$CFG/design.txt"; p move 900 300; bar; sleep 1
 check "bars at the right hide" "$(bars)" 0
-p move 1279 400; sleep .8; check "and come to the mouse" "$(p list | grep -a MultiBar.Bar | cut -d'|' -f3)" "1232,0,1280,800"
+p move 1279 400; sleep .8; check "and come to the mouse" "$(p list | grep -a RustyBar.Bar | cut -d'|' -f3)" "1232,0,1280,800"
 closeall; endbar; rm -f "$CFG/design.txt"
 # centred, with all buttons, hiding itself
 settings centre=1 search=1 taskview=1 widgets=1 autohide=1; p move 900 300; bar; sleep 1
 check "bars hide" "$(bars)" 0
-p move 1700 799; sleep .8; shot $PFX/f_hide.png; check "the bar at the mouse comes" "$(p list | grep -a MultiBar.Bar | cut -d'|' -f3)" "1280,752,2560,800"
+p move 1700 799; sleep .8; shot $PFX/f_hide.png; check "the bar at the mouse comes" "$(p list | grep -a RustyBar.Bar | cut -d'|' -f3)" "1280,752,2560,800"
 p move 1700 400; sleep 1.5; check "and goes" "$(bars)" 0
 p move 1700 799; sleep .8; p click 1944 776; sleep 2.2; check "centred buttons work" "$(on Left)" 1280
 finish

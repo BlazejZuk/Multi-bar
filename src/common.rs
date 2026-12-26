@@ -12,12 +12,12 @@ pub use windows::Win32::Graphics::Gdi::*;
 pub use windows::Win32::UI::WindowsAndMessaging::*;
 
 pub use crate::{apps::*, bar::*, boxes::*, calendar::*, canvas::*, clicks::*, config::*, custom::*, design::*, designer::*, drop::*, effects::*, follow::*, frames::*,
-    jumplist::*, lang::*, launch::*, app::*, media::*, mixer::*, motion::*, notify::*, own::*, paint::*, panel::*, pictures::*, places::*, popup::*, preview::*, render::*, rules::*,
+    jumplist::*, lang::*, launch::*, app::*, media::*, mixer::*, motion::*, notify::*, oldname::*, own::*, paint::*, panel::*, pictures::*, places::*, popup::*, preview::*, render::*, rules::*,
     shell::*, show::*, sound::*, status::*, tray::*, util::*};
 pub use crate::design_h::*;
 
-pub const APP_NAME: &str = "MultiBar";
-pub const APP_TITLE: &str = "Multi-bar"; // shown to people; APP_NAME is for files and the registry
+pub const APP_NAME: &str = "RustyBar";
+pub const APP_TITLE: &str = "RustyBar"; // shown to people; APP_NAME is for files and the registry
 pub const APP_VERSION: &str = "0.14";
 
 /// std::shared_ptr<Gdiplus::Bitmap>
@@ -56,7 +56,7 @@ pub struct Win {
     pub iconAt: u64,        // when it was last looked at
     pub flash: bool,
     pub used: u64,          // when it was last in front
-    pub moved: u64,         // when Multi-bar or the mouse moved it last
+    pub moved: u64,         // when RustyBar or the mouse moved it last
     pub badge: BitmapPtr,   // small icon the app puts on its button, such as an unread count
     pub progress: i32,      // 0 to 65534
     pub progressState: i32, // TBPF_ flags; 0 is none

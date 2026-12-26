@@ -1,5 +1,5 @@
 //! Port of src/shell.cpp
-// Everything that touches the Windows taskbar itself. MultiBar only hides and
+// Everything that touches the Windows taskbar itself. RustyBar only hides and
 // shows its windows; it changes no Windows setting, so an Explorer restart or a
 // reboot also brings the original back.
 use crate::common::*;
@@ -131,7 +131,7 @@ pub fn runWatchdog(pid: u32) -> i32 {
     unsafe {
         if let Ok(p) = OpenProcess(PROCESS_SYNCHRONIZE, false, pid) { WaitForSingleObject(p, INFINITE); let _ = CloseHandle(p); }
         // A new copy may already have taken over.
-        if let Ok(m) = OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, false, wz!("MultiBar.Running")) { let _ = CloseHandle(m); return 0; }
+        if let Ok(m) = OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, false, wz!("RustyBar.Running")) { let _ = CloseHandle(m); return 0; }
         for _ in 0..5 { showWindowsTaskbars(); Sleep(200); }
     }
     0

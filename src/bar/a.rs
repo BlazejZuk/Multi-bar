@@ -670,7 +670,7 @@ fn chooseIcon(b: &mut Bar, app: &App) {
     let mut p = WString::new();
     if !pickFile(b.wnd, false, kIcons, "", &mut p) { return; } // the bars can be rebuilt meanwhile
     if setOwnIcon(app, &p) { barsIconsChanged(); }
-    else { unsafe { MessageBoxW(None, &tr("There is no picture in that file that Multi-bar can use.").h(), &w(APP_TITLE).h(), MB_ICONINFORMATION | MB_TOPMOST); } }
+    else { unsafe { MessageBoxW(None, &tr("There is no picture in that file that RustyBar can use.").h(), &w(APP_TITLE).h(), MB_ICONINFORMATION | MB_TOPMOST); } }
 }
 
 // AppendMenuW and InsertMenuW for the menu below
@@ -776,7 +776,7 @@ pub(super) fn menuFor(bar: &mut Bar, it: Item, at: POINT) {
         option(TaskView_, hasPart(d, Kind::TaskView), tr("Task view button"));
         option(Widgets_, hasPart(d, Kind::Widgets), tr("Widgets button"));
         option(Bell_, hasPart(d, Kind::Bell), tr("Notification bell"));
-        append(m, PLAIN, Options_ as usize, tr("Multi-bar settings\u{2026}"));
+        append(m, PLAIN, Options_ as usize, tr("RustyBar settings\u{2026}"));
         append(m, PLAIN, Design_ as usize, tr("Design this bar\u{2026}"));
         let list = newMenu();
         looks = readyDesigns().to_vec();
@@ -799,7 +799,7 @@ pub(super) fn menuFor(bar: &mut Bar, it: Item, at: POINT) {
         append(m, PLAIN, Settings_ as usize, tr("Windows display settings"));
         append(m, PLAIN, Peek as usize, tr("Show Windows taskbar for a moment"));
         appendLine(m);
-        append(m, PLAIN, Exit_ as usize, tr1("Exit Multi-bar %1 (brings the Windows taskbar back)", APP_VERSION));
+        append(m, PLAIN, Exit_ as usize, tr1("Exit RustyBar %1 (brings the Windows taskbar back)", APP_VERSION));
     }
     let target = w.map_or(HWND::default(), |w| w.hwnd);
     let mut jump: Vec<JumpItem> = Vec::new();

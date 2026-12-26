@@ -1,4 +1,4 @@
-//! Multi-bar, ported from C++ (https://github.com/BlazejZuk/Multi-bar 0.14) one file for one file, with the names of the original.
+//! RustyBar, ported from MultiBar 0.14 in C++ (https://github.com/BlazejZuk/RustyBar/tree/v0.14) one file for one file, with the names of the original.
 #![allow(non_snake_case, non_upper_case_globals, non_camel_case_types, ambiguous_glob_reexports, dead_code, unused_imports, unused_variables, unused_mut, unused_unsafe, unused_assignments, unused_must_use, static_mut_refs, clippy::all)]
 #[macro_use] pub mod base;
 pub mod gdip;
@@ -28,6 +28,7 @@ pub mod media;
 pub mod mixer;
 pub mod motion;
 pub mod notify;
+pub mod oldname;
 pub mod own;
 pub mod paint;
 pub mod panel;

@@ -4,7 +4,7 @@
 #![allow(non_snake_case, non_upper_case_globals, dead_code, unused, unexpected_cfgs)]
 #[path = "../src/mixer.rs"] mod mixer;
 mod common {
-    pub use mb::common::*;
+    pub use rb::common::*;
     macro_rules! logf { ($($t:tt)*) => { println!($($t)*) } }
     pub(crate) use logf;
 }

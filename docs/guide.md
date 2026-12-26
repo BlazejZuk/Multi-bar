@@ -1,10 +1,10 @@
-# Guide to Multi-bar
+# Guide to RustyBar
 
 A separate taskbar for every monitor, for Windows 11 only. Each bar has its own pinned apps and lists only
 the windows on its monitor. Apps open on the monitor whose bar you used.
 
 It hides the Windows taskbar while it runs and shows it again when it exits. It changes no Windows
-settings. A second, idle copy of Multi-bar (you will see two in Task Manager) brings the Windows
+settings. A second, idle copy of RustyBar (you will see two in Task Manager) brings the Windows
 taskbar back if the first one crashes.
 
 ## Using it
@@ -18,7 +18,7 @@ taskbar back if the first one crashes.
 - Right-click a button: recent files and tasks of the app, and window commands.
 - Right-click a button > Choose another icon: any picture or program icon instead of the app's own.
 - Network, sound and battery icons: click for quick settings, scroll the mouse wheel to change the volume.
-  On a monitor with other scaling than the main one, where Windows cannot show its quick settings, Multi-bar opens
+  On a monitor with other scaling than the main one, where Windows cannot show its quick settings, RustyBar opens
   a panel of its own: the volume of the PC and of every app, a choice of speakers, and links to the settings.
   The designer (Tray and extras > Status icons open) can make it the standard on every bar.
 - Clock: a click opens Windows' notifications and calendar. Windows shows them on the main monitor only, so the other
@@ -31,12 +31,12 @@ taskbar back if the first one crashes.
 - Previews of apps that play music or video have previous, play and next buttons.
 - The bell counts notifications that arrived since you last opened the notification centre.
 - Apps opened from the desktop open on the monitor where you clicked. A file that opens in a window you already have,
-  such as a PDF in the browser, brings that window along (Multi-bar settings > Behaviour can switch that off).
+  such as a PDF in the browser, brings that window along (RustyBar settings > Behaviour can switch that off).
 - Right-click a button > Always open on this monitor: new windows of that app go there however you start it. Only a
   click on the other bar still opens it on that bar's monitor.
 - Right-click a button > How it opens: on one monitor, on the one with the mouse or where it was last; in the middle,
   filling the monitor or in one half of it; and whether that also counts when you open it from another bar.
-- Multi-bar settings > Apps has all of these rules in one list, and what counts for apps without a rule: for those opened
+- RustyBar settings > Apps has all of these rules in one list, and what counts for apps without a rule: for those opened
   from a bar, from Start, from the desktop, and for windows that come by themselves, such as links.
 - When a monitor was off or asleep and returns, windows that Windows moved to another monitor go back to it. Behaviour >
   Windows return with this monitor can switch that off.
@@ -45,8 +45,8 @@ taskbar back if the first one crashes.
   hiding the bar until the mouse is at the edge. Everything else is in the designer.
 - Right-click an empty spot: also start with Windows, and Exit.
 
-## Multi-bar settings
-Right-click an empty spot > Multi-bar settings: one window for everything, with a Home page, each monitor, where apps
+## RustyBar settings
+Right-click an empty spot > RustyBar settings: one window for everything, with a Home page, each monitor, where apps
 open, clicks and previews, the designer, and copies of your settings. Changes there count at once; only the designer
 waits for "Use on my bars".
 - A bar can hide only while a window is in its way, turn opaque beside a maximized window, or stay faint until the
@@ -62,12 +62,12 @@ waits for "Use on my bars".
 ## The designer
 It is the section Designer of that window. Right-click an empty spot > Design this bar, or start `Design the bar.bat`. It works without the bars running.
 - The top half is a pretend desktop with your bar on it. It works: click the buttons, open Start, drag windows.
-  The clock and the status icons open Multi-bar's own calendar and sound panel.
+  The clock and the status icons open RustyBar's own calendar and sound panel.
 - Drag any part of the bar to another place. The Layout page has the parts that are not on the bar yet, such
   as music buttons and a display for processor and memory.
 - Right-click a part of the bar to get to its settings. A blue dot marks what you changed; click it to undo that.
 - Start from a ready-made design, "Surprise me" or the colours of your wallpaper. Save your own by name,
-  or as a `.multibar` file to share. A design from somebody else never brings a button that opens something.
+  or as a `.rustybar` file to share (`.multibar` files from before the new name open as well). A design from somebody else never brings a button that opens something.
 - "Find a setting" above the list of pages searches all settings; Ctrl+F goes there.
 - Own parts: up to three parts with any text, live values such as `{week}`, `{time Tokyo}` or `{free C}`, a
   picture, and a program, folder or web address that a click opens. The page has examples.
@@ -86,7 +86,7 @@ It is the section Designer of that window. Right-click an empty spot > Design th
 - Own pictures: use a photo, a pattern, a GIF or a video (its first 20 seconds, without sound) as the bar's background,
   or draw and write on the bar yourself and let the drawing move with one click, or frame by frame. Your drawings stay until
   you delete them there. A picture or GIF can also be on the buttons of apps, the Start button and own parts.
-  Multi-bar keeps its own copy, read by a separate process with few rights and limits on size, memory and time. A saved
+  RustyBar keeps its own copy, read by a separate process with few rights and limits on size, memory and time. A saved
   design file includes its pictures.
 - Moving backgrounds stop while a full-screen app covers the bar, while the screen is off, and on battery (that one
   can be switched). "Buttons move > As Windows" makes the bar follow Windows'
@@ -98,18 +98,23 @@ It is the section Designer of that window. Right-click an empty spot > Design th
 - Nothing changes on your real bars until you press "Use on my bars", or switch on "Change them while I design".
 
 ## Getting the Windows taskbar back
-Any one of: right-click an empty spot > Exit; Ctrl+Alt+Shift+Q; end both Multi-bar entries in Task
-Manager and run `MultiBar.exe --restore`; restart the PC.
+Any one of: right-click an empty spot > Exit; Ctrl+Alt+Shift+Q; end both RustyBar entries in Task
+Manager and run `RustyBar.exe --restore`; restart the PC.
 
 ## Known limits
 - A bar at the left, right or top can cover desktop icons there. Drag them away from it once.
 - Blur needs Windows' own "Transparency effects" (Settings > Personalization > Colors). Without them the bar is
   see-through without blur.
 - The bell and the badges of Microsoft Store apps read the database in which Windows keeps notifications.
-  Multi-bar opens it read-only and counts; it never looks at what a notification says. Windows does not
+  RustyBar opens it read-only and counts; it never looks at what a notification says. Windows does not
   document this file, so an update could end it. The bell then stays, without a number.
 - Buttons that an app adds to its own preview for anything but media do not show.
 - Windows does not let a normal program move windows that run as administrator, and while such a window
   is in front the Windows key opens Start on the main monitor.
 
-Settings and a log (program names and positions, no window titles) are in %APPDATA%\MultiBar.
+Settings and a log (program names and positions, no window titles) are in %APPDATA%\RustyBar.
+
+## Coming from MultiBar
+RustyBar was called MultiBar (or Multi-bar) up to 0.14. At its first start it closes MultiBar if that is running, copies its settings,
+designs, pictures and rules, and takes over "Start with Windows". %APPDATA%\MultiBar stays as it was. Only one of the two shows
+bars at a time.

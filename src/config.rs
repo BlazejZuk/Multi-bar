@@ -71,24 +71,6 @@ impl Config {
         &mut self.pins[last].apps
     }
 
-    // Version 0.1 was called DualBar. Carry over its pins and settings once, close it if
-    // it is still running, and take over its place in the Windows startup list.
-    pub fn importFromDualBar(&mut self) {
-        unsafe {
-            if let Ok(old) = FindWindowW(windows::core::w!("DualBar.Main"), PCWSTR::null()) {
-                let _ = PostMessageW(Some(old), WM_CLOSE, WPARAM(0), LPARAM(0));
-                let mut i = 0;
-                while i < 30 && IsWindow(Some(old)).as_bool() { Sleep(100); i += 1; }
-            }
-            let from = dirName(dataDir()) + "\\DualBar\\settings.txt";
-            let _ = CopyFileW(&from.h(), &path().h(), true); // true: never overwrite newer settings
-            if RegGetValueW(HKEY_CURRENT_USER, kRunKey, windows::core::w!("DualBar"), RRF_RT_REG_SZ, None, None, None) == ERROR_SUCCESS {
-                setStartsWithWindows(true);
-                let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, kRunKey, windows::core::w!("DualBar"));
-            }
-        }
-    }
-
     pub fn load(&mut self) {
         let txt = unsafe {
             let Ok(f) = CreateFileW(&path().h(), GENERIC_READ.0, FILE_SHARE_READ, None, OPEN_EXISTING, FILE_FLAGS_AND_ATTRIBUTES(0), None) else { self.firstRun = true; return; };

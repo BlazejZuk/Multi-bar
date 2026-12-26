@@ -238,13 +238,13 @@ pub fn previewOpen(v: &Hover) { // now, without waiting for the mouse to rest
     unsafe {
         let inst: HINSTANCE = GetModuleHandleW(None).unwrap_or_default().into();
         if !reg.v() {
-            let wc = WNDCLASSW { lpfnWndProc: Some(proc), hInstance: inst, hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(), lpszClassName: windows::core::w!("MultiBar.Preview"), ..Default::default() };
+            let wc = WNDCLASSW { lpfnWndProc: Some(proc), hInstance: inst, hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(), lpszClassName: windows::core::w!("RustyBar.Preview"), ..Default::default() };
             reg.set(RegisterClassW(&wc) != 0);
         }
         if v.window.0.is_null() { return; }
         g_dpi.set(v.dpi);
         if g_wnd.v().0.is_null() {
-            let h = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, windows::core::w!("MultiBar.Preview"), &w(APP_TITLE).h(), WS_POPUP, 0, 0, 1, 1, None, None, Some(inst), None).unwrap_or_default();
+            let h = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, windows::core::w!("RustyBar.Preview"), &w(APP_TITLE).h(), WS_POPUP, 0, 0, 1, 1, None, None, Some(inst), None).unwrap_or_default();
             g_wnd.set(h);
         }
         if g_wnd.v().0.is_null() { return; }

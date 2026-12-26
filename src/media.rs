@@ -39,13 +39,13 @@ fn manager() -> Option<GlobalSystemMediaTransportControlsSessionManager> {
 /// raw as what that function returns: the crate with IAsyncOperation cannot be named here
 unsafe fn taken<T: Interface>(_: fn() -> windows::core::Result<T>, raw: *mut std::ffi::c_void) -> T { T::from_raw(raw) }
 
-// The test build (rustc --cfg MULTIBAR_TEST) has a pretend player, since Wine has no media sessions
-#[cfg(MULTIBAR_TEST)]
+// The test build (rustc --cfg RUSTYBAR_TEST) has a pretend player, since Wine has no media sessions
+#[cfg(RUSTYBAR_TEST)]
 static g_fake: G<MediaState> = G::new(MediaState { id: WString::new(), playing: false, previous: true, next: true, toggle: true });
-#[cfg(MULTIBAR_TEST)]
+#[cfg(RUSTYBAR_TEST)]
 pub fn readMedia(out: &mut Vec<MediaState>, presses: &[(WString, i32)]) -> bool {
     let mut id = [0u16; MAX_PATH as usize];
-    unsafe { windows::Win32::System::Environment::GetEnvironmentVariableW(windows::core::w!("MULTIBAR_FAKE_MEDIA"), Some(&mut id)); }
+    unsafe { windows::Win32::System::Environment::GetEnvironmentVariableW(windows::core::w!("RUSTYBAR_FAKE_MEDIA"), Some(&mut id)); }
     if id[0] == 0 { return true; }
     let fake = g_fake.get();
     fake.id = WString::upTo0(&id);
@@ -53,7 +53,7 @@ pub fn readMedia(out: &mut Vec<MediaState>, presses: &[(WString, i32)]) -> bool 
     out.push(fake.clone());
     true
 }
-#[cfg(not(MULTIBAR_TEST))]
+#[cfg(not(RUSTYBAR_TEST))]
 pub fn readMedia(out: &mut Vec<MediaState>, presses: &[(WString, i32)]) -> bool {
     static m: G<Option<GlobalSystemMediaTransportControlsSessionManager>> = G::new(None); // only ever used from one thread
     if m.get().is_none() { m.set(manager()); }

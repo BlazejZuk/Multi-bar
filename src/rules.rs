@@ -15,7 +15,7 @@ pub fn ruleFields() -> &'static [RuleField] {
         RuleField { key: "other", num: rule!(other), label: "Everything else", about: "Links, windows that other programs open, and apps that start with Windows.",
             choices: "Where the app likes|On the monitor with the mouse|On the monitor of the window in use|On the main monitor|With the other windows of that app|Where the app was last" },
         RuleField { key: "size", num: rule!(size), label: "A window that is brought to its monitor", about: "", choices: "Keeps its size and place|Goes to the middle|Fills the monitor" },
-        RuleField { key: "insist", num: rule!(insist), label: "Apps that jump back", about: "Some apps move back to where they were while they start. Multi-bar can bring them here again.", choices: "For a moment|For 10 seconds|Leave them" },
+        RuleField { key: "insist", num: rule!(insist), label: "Apps that jump back", about: "Some apps move back to where they were while they start. RustyBar can bring them here again.", choices: "For a moment|For 10 seconds|Leave them" },
     ];
     &v
 }

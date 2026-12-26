@@ -244,7 +244,9 @@ pub fn same(a: &Design, b: &Design) -> bool {
 }
 
 // ---- as text -------------------------------------------------------------------
-const kHead: &str = "multi-bar design 1";
+const kHead: &str = "rustybar design 1";
+pub const kDesigns: &str = ".rustybar"; // the ending of their files
+pub const kStandard: &str = "RustyBar"; // the name of the standard one
 fn standard() -> &'static Design { static standard: OnceLock<Design> = OnceLock::new(); standard.get_or_init(Design::default) }
 pub fn designText(d: &Design) -> WString {
     let standard = standard();
@@ -274,6 +276,8 @@ fn setField(d: &mut Design, key: &WString, mut v: WString) {
 }
 pub fn readDesign(text: &WString, d: &mut Design) -> bool {
     let mut a = text.find(kHead, 0);
+    let old = a == NPOS;
+    if old { a = text.find(kOldHead, 0); }
     if a == NPOS { return false; }
     *d = Design::default();
     while a < text.size() {
@@ -285,6 +289,7 @@ pub fn readDesign(text: &WString, d: &mut Design) -> bool {
         if e != NPOS { setField(d, &line.substrn(0, e), line.substr(e + 1)); }
         a = b + 1;
     }
+    if old { oldDesignNames(d); }
     // One part cannot be in two places.
     let mut seen: Vec<Kind> = vec![];
     for z in [&mut d.left, &mut d.centre, &mut d.right] {
@@ -389,7 +394,7 @@ fn makeReady() -> Vec<NamedDesign> {
         change(&mut n.d);
         v.push(n);
     };
-    add("Multi-bar", "The standard bar", |_| {});
+    add(kStandard, "The standard bar", |_| {});
     add("Windows 11", "Centred icons, no titles", |d| {
         d.left = w("widgets"); d.centre = w("start search taskview apps"); d.labels = 0; d.group = 1; d.clickShow = 0;
     });
@@ -566,7 +571,7 @@ pub fn savedDesigns() -> Vec<NamedDesign> {
     let mut fd = WIN32_FIND_DATAW::default();
     let dir = designsDir();
     unsafe {
-        let Ok(f) = FindFirstFileW(&(&dir + "*.multibar").h(), &mut fd) else { return v };
+        let Ok(f) = FindFirstFileW(&(&dir + "*" + kDesigns).h(), &mut fd) else { return v };
         loop {
             let mut n = NamedDesign::default();
             let file = WString::upTo0(&fd.cFileName);
@@ -580,9 +585,9 @@ pub fn savedDesigns() -> Vec<NamedDesign> {
 }
 pub fn saveDesign(name: &WString, d: &Design) -> bool {
     let n = fileName(name);
-    !n.empty() && writeText(designsDir() + n + ".multibar", designText(d))
+    !n.empty() && writeText(designsDir() + n + kDesigns, designText(d))
 }
-pub fn deleteDesign(name: &WString) { unsafe { let _ = DeleteFileW(&(designsDir() + fileName(name) + ".multibar").h()); } }
+pub fn deleteDesign(name: &WString) { unsafe { let _ = DeleteFileW(&(designsDir() + fileName(name) + kDesigns).h()); } }
 
 pub fn appLooks(t: &WString) -> Vec<(WString, WString)> {
     let mut v = vec![];

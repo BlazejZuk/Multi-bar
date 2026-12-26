@@ -340,10 +340,10 @@ pub(super) fn sameAll(a: &Designs, b: &Designs) -> bool {
     for (id, d) in &a.own { match b.own.get(id) { Some(o) if same(d, o) => {} _ => return false } }
     true
 }
-pub fn barsWindow() -> HWND { unsafe { FindWindowW(windows::core::w!("MultiBar.Main"), None).unwrap_or_default() } }
+pub fn barsWindow() -> HWND { unsafe { FindWindowW(windows::core::w!("RustyBar.Main"), None).unwrap_or_default() } }
 pub fn tellBars() {
     let w = barsWindow();
-    if !w.0.is_null() { unsafe { let _ = PostMessageW(Some(w), RegisterWindowMessageW(windows::core::w!("MultiBar.DesignChanged")), WPARAM(0), LPARAM(0)); } }
+    if !w.0.is_null() { unsafe { let _ = PostMessageW(Some(w), RegisterWindowMessageW(windows::core::w!("RustyBar.DesignChanged")), WPARAM(0), LPARAM(0)); } }
 }
 pub(super) fn apply(quiet: bool) {
     if !g_edit.get().save() { note("The design could not be saved."); return; }
@@ -354,7 +354,7 @@ pub(super) fn apply(quiet: bool) {
     let other = saved.all.daily != 0 || !saved.all.nightDesign.empty();
     if !quiet {
         note(if w && other && !same(&saved.now(g_target.get(), &WString::new()), saved.of(g_target.get())) { "Saved. Your bars show the design of the day or night now, see Behaviour." }
-             else if w { "Your bars now look like this." } else { "Saved. Multi-bar uses it the next time it starts." });
+             else if w { "Your bars now look like this." } else { "Saved. RustyBar uses it the next time it starts." });
     }
 }
 pub(super) fn take() { let d = if g_target.get().empty() { g_edit.get().all.clone() } else { g_edit.get().of(g_target.get()).clone() }; g_d.set(d); }

@@ -1,5 +1,5 @@
 //! Port of src/lang.cpp
-// The languages of Multi-bar. The program is written in English and that is also the key: tr() looks an English text up here,
+// The languages of RustyBar. The program is written in English and that is also the key: tr() looks an English text up here,
 // and what is not in the table stays English. Never translate what is saved, compared or logged. test/texts.py finds what is missing.
 use crate::common::*;
 use std::collections::HashMap;
@@ -46,8 +46,8 @@ static POLISH: &[(&str, &str)] = &[
         ("Task view button", "Przycisk widoku zadań"),
         ("Widgets button", "Przycisk widżetów"),
         ("Notification bell", "Dzwonek powiadomień"),
-        ("Multi-bar settings\u{2026}", "Ustawienia Multi-bar\u{2026}"),
-        ("Multi-bar settings", "Multi-bar \u{2013} ustawienia"),
+        ("RustyBar settings\u{2026}", "Ustawienia RustyBar\u{2026}"),
+        ("RustyBar settings", "RustyBar \u{2013} ustawienia"),
         ("Design this bar\u{2026}", "Zaprojektuj ten pasek\u{2026}"),
         ("Use another design", "Użyj innego motywu"),
         ("Buttons and layout", "Przyciski i układ"),
@@ -56,8 +56,9 @@ static POLISH: &[(&str, &str)] = &[
         ("Choose which tray icons stay visible", "Wybierz widoczne ikony zasobnika"),
         ("Windows display settings", "Ustawienia ekranu Windows"),
         ("Show Windows taskbar for a moment", "Pokaż na chwilę pasek zadań Windows"),
-        ("Exit Multi-bar %1 (brings the Windows taskbar back)", "Zamknij Multi-bar %1 (przywraca pasek zadań Windows)"),
-        ("There is no picture in that file that Multi-bar can use.", "W tym pliku nie ma obrazu, którego Multi-bar może użyć."),
+        ("MultiBar, the old version, is still running. Close it first, then start RustyBar again.", "MultiBar, stara wersja, nadal działa. Najpierw ją zamknij, a potem ponownie uruchom RustyBar."),
+        ("Exit RustyBar %1 (brings the Windows taskbar back)", "Zamknij RustyBar %1 (przywraca pasek zadań Windows)"),
+        ("There is no picture in that file that RustyBar can use.", "W tym pliku nie ma obrazu, którego RustyBar może użyć."),
         ("Search", "Szukaj"),
         ("Task view", "Widok zadań"),
         ("Widgets", "Widżety"),
@@ -96,10 +97,10 @@ static POLISH: &[(&str, &str)] = &[
         ("Battery: %1%", "Bateria: %1%"),
         ("Battery: %1%, plugged in", "Bateria: %1%, podłączona"),
         ("Quick settings", "Szybkie ustawienia"),
-        (concat!("Multi-bar will hide the Windows taskbar and show its own bar on every monitor.\n\nIt does not change any Windows settings. To get the normal taskbar back at any time:\n",
-         "  \u{2022}  right-click an empty part of the bar and choose Exit, or\n  \u{2022}  press Ctrl + Alt + Shift + Q.\n\nStart Multi-bar?"),
-         concat!("Multi-bar ukryje pasek zadań Windows i pokaże własny pasek na każdym monitorze.\n\nNie zmienia żadnych ustawień Windows. Zwykły pasek zadań można przywrócić w każdej chwili:\n",
-         "  \u{2022}  kliknij puste miejsce paska prawym przyciskiem i wybierz Zamknij albo\n  \u{2022}  naciśnij Ctrl + Alt + Shift + Q.\n\nUruchomić Multi-bar?")),
+        (concat!("RustyBar will hide the Windows taskbar and show its own bar on every monitor.\n\nIt does not change any Windows settings. To get the normal taskbar back at any time:\n",
+         "  \u{2022}  right-click an empty part of the bar and choose Exit, or\n  \u{2022}  press Ctrl + Alt + Shift + Q.\n\nStart RustyBar?"),
+         concat!("RustyBar ukryje pasek zadań Windows i pokaże własny pasek na każdym monitorze.\n\nNie zmienia żadnych ustawień Windows. Zwykły pasek zadań można przywrócić w każdej chwili:\n",
+         "  \u{2022}  kliknij puste miejsce paska prawym przyciskiem i wybierz Zamknij albo\n  \u{2022}  naciśnij Ctrl + Alt + Shift + Q.\n\nUruchomić RustyBar?")),
         // names of monitors, also used inside other texts
         ("monitor", "monitor"), ("main", "główny"), ("upper", "górny"), ("middle", "środkowy"), ("lower", "dolny"), ("left", "lewy"), ("right", "prawy"),
         ("far left", "skrajny lewy"), ("far right", "skrajny prawy"),
@@ -114,7 +115,7 @@ static POLISH: &[(&str, &str)] = &[
         ("Use the shared one again", "Wróć do wspólnego"),
         ("Monitor", "Monitor"), ("Settings for", "Ustawienia dla"), ("Design for", "Motyw dla"),
         ("Every change counts at once.", "Każda zmiana działa od razu."),
-        ("Use on my bars", "Użyj na moich paskach"), ("Save design", "Zapisz motyw"), ("Start Multi-bar", "Uruchom Multi-bar"),
+        ("Use on my bars", "Użyj na moich paskach"), ("Save design", "Zapisz motyw"), ("Start RustyBar", "Uruchom RustyBar"),
         ("Change them while I design", "Zmieniaj je na bieżąco"),
         ("No bar", "Bez paska"),
         ("Your bars use \u{201C}%1\u{201D}. Ctrl + Z takes it back.", "Twoje paski używają motywu \u{201E}%1\u{201D}. Ctrl + Z to cofa."),
@@ -167,9 +168,9 @@ static POLISH: &[(&str, &str)] = &[
         ("Your settings", "Twoje ustawienia"), ("Keep a copy", "Zachowaj kopię"),
         ("Designs of all monitors, your pictures, behaviour and the rules for apps, in one file.", "Motywy, obrazy, zachowanie i reguły dla aplikacji w jednym pliku."),
         ("Save a copy\u{2026}", "Zapisz kopię\u{2026}"), ("Saved.", "Zapisano."), ("The file could not be saved.", "Nie udało się zapisać pliku."),
-        ("My settings.multibarset", "Moje ustawienia.multibarset"), ("My design.multibar", "Mój motyw.multibar"),
+        ("My settings.rustybarset", "Moje ustawienia.rustybarset"), ("My design.rustybar", "Mój motyw.rustybar"),
         ("Use a copy", "Użyj kopii"), ("Replaces what is set now. Ctrl + Z takes the designs back.", "Zastępuje obecne ustawienia. Ctrl + Z cofa motywy."), ("Open a copy\u{2026}", "Otwórz kopię\u{2026}"),
-        ("That file is not a copy of Multi-bar settings.", "Ten plik nie jest kopią ustawień Multi-bar."),
+        ("That file is not a copy of RustyBar settings.", "Ten plik nie jest kopią ustawień RustyBar."),
         ("This copy has buttons that open programs or addresses. Use it only if it is your own.", "Ta kopia ma przyciski, które otwierają programy lub adresy. Użyj jej tylko, jeśli jest Twoja."),
         ("Your bars use these settings now.", "Twoje paski używają teraz tych ustawień."),
         ("Back to the standard", "Powrót do standardu"), ("The design and behaviour of every bar. Saved designs, pins and rules for apps stay.", "Motyw i zachowanie każdego paska. Zapisane motywy, przypięcia i reguły zostają."),
@@ -178,7 +179,7 @@ static POLISH: &[(&str, &str)] = &[
         ("Folder with the settings", "Folder z ustawieniami"), ("Also has the log, with program names but no window titles.", "Jest tam też dziennik: nazwy programów, bez tytułów okien."), ("Open", "Otwórz"),
         ("Windows key", "Klawisz Windows"), ("Start, on the monitor of the window in use", "Start na monitorze używanego okna"),
         ("Windows key + 1 to 9", "Klawisz Windows + 1 do 9"), ("The first nine apps on that bar; with Shift a new window", "Pierwsze dziewięć aplikacji paska; z Shift nowe okno"),
-        ("Ends Multi-bar and brings the Windows taskbar back", "Zamyka Multi-bar i przywraca pasek zadań Windows"),
+        ("Ends RustyBar and brings the Windows taskbar back", "Zamyka RustyBar i przywraca pasek zadań Windows"),
         ("Ctrl + Alt + Shift + 1 to 3", "Ctrl + Alt + Shift + 1 do 3"), ("What you choose on the page Behaviour", "To, co wybierzesz na stronie Zachowanie"),
         ("Finds a setting in this window", "Szuka ustawienia w tym oknie"), ("Undo and redo in this window", "Cofanie i ponawianie w tym oknie"),
 
@@ -193,14 +194,14 @@ static POLISH: &[(&str, &str)] = &[
         ("Where the app likes|On the monitor with the mouse|On the monitor of the window in use|On the main monitor|With the other windows of that app|Where the app was last",
          "Gdzie chce aplikacja|Na monitorze z myszą|Na monitorze używanego okna|Na głównym monitorze|Przy innych oknach tej aplikacji|Tam, gdzie była ostatnio"),
         ("A window that is brought to its monitor", "Okno przeniesione na swój monitor"), ("Keeps its size and place|Goes to the middle|Fills the monitor", "Zachowuje rozmiar i miejsce|Trafia na środek|Wypełnia monitor"),
-        ("Apps that jump back", "Aplikacje, które wracają"), ("Some apps move back to where they were while they start. Multi-bar can bring them here again.", "Niektóre przy starcie wracają na dawne miejsce. Multi-bar może je znów przenieść."),
+        ("Apps that jump back", "Aplikacje, które wracają"), ("Some apps move back to where they were while they start. RustyBar can bring them here again.", "Niektóre przy starcie wracają na dawne miejsce. RustyBar może je znów przenieść."),
         ("For a moment|For 10 seconds|Leave them", "Przez chwilę|Przez 10 sekund|Zostaw je"),
         ("As the app likes|In the middle|Fills the monitor|Left half|Right half|Upper half|Lower half", "Jak chce aplikacja|Na środku|Cały monitor|Lewa połowa|Prawa połowa|Górna połowa|Dolna połowa"),
 
         // ---- the designer
         ("The design could not be saved.", "Nie udało się zapisać motywu."), ("The settings could not be saved.", "Nie udało się zapisać ustawień."),
         ("Saved. Your bars show the design of the day or night now, see Behaviour.", "Zapisano. Paski mają teraz motyw dnia lub nocy, zobacz Zachowanie."),
-        ("Your bars now look like this.", "Twoje paski tak teraz wyglądają."), ("Saved. Multi-bar uses it the next time it starts.", "Zapisano. Multi-bar użyje tego przy następnym uruchomieniu."),
+        ("Your bars now look like this.", "Twoje paski tak teraz wyglądają."), ("Saved. RustyBar uses it the next time it starts.", "Zapisano. RustyBar użyje tego przy następnym uruchomieniu."),
         ("Keep the changes to your bars?", "Zachować zmiany pasków?"),
         ("Files", "Pliki"), ("Browser", "Przeglądarka"), ("Mail", "Poczta"), ("Chat", "Czat"), ("Music", "Muzyka"), ("Photos", "Zdjęcia"), ("Code", "Kod"), ("Game", "Gra"),
         ("Documents", "Dokumenty"), ("Downloads", "Pobrane"), ("%1 - second window", "%1 - drugie okno"), ("%1 - third window", "%1 - trzecie okno"), ("%1 (other monitor)", "%1 (drugi monitor)"),
@@ -232,9 +233,9 @@ static POLISH: &[(&str, &str)] = &[
         ("Its buttons open nothing until you say what, on the Own parts page.", "Jego przyciski nic nie otwierają, dopóki nie ustawisz tego na stronie Własne elementy."),
         ("Name for this design", "Nazwa tego motywu"), ("Save as my own", "Zapisz jako własny"), ("Saved as \u{201C}%1\u{201D}.", "Zapisano jako \u{201E}%1\u{201D}."), ("That name does not work for a file.", "Ta nazwa nie nadaje się na nazwę pliku."),
         ("Surprise me", "Zaskocz mnie"), ("Colours from my wallpaper", "Kolory z mojej tapety"), ("There is no wallpaper picture to take colours from.", "Nie ma tapety, z której można wziąć kolory."),
-        ("Copy", "Kopiuj"), ("Copied as text. Anyone with Multi-bar can paste it.", "Skopiowano jako tekst. Każdy, kto ma Multi-bar, może go wkleić."),
-        ("Paste", "Wklej"), ("Pasted.", "Wklejono."), ("There is no Multi-bar design on the clipboard.", "W schowku nie ma motywu Multi-bar."),
-        ("Open file\u{2026}", "Otwórz plik\u{2026}"), ("That file is not a Multi-bar design.", "Ten plik nie jest motywem Multi-bar."), ("Save file\u{2026}", "Zapisz plik\u{2026}"),
+        ("Copy", "Kopiuj"), ("Copied as text. Anyone with RustyBar can paste it.", "Skopiowano jako tekst. Każdy, kto ma RustyBar, może go wkleić."),
+        ("Paste", "Wklej"), ("Pasted.", "Wklejono."), ("There is no RustyBar design on the clipboard.", "W schowku nie ma motywu RustyBar."),
+        ("Open file\u{2026}", "Otwórz plik\u{2026}"), ("That file is not a RustyBar design.", "Ten plik nie jest motywem RustyBar."), ("Save file\u{2026}", "Zapisz plik\u{2026}"),
         ("Yours", "Twój"), ("Delete your design \u{201C}%1\u{201D}?", "Usunąć Twój motyw \u{201E}%1\u{201D}?"),
         ("Follows the mouse on the bar", "Podąża za myszą na pasku"), ("Costs nothing while the mouse is elsewhere. Try it on the preview above.", "Nic nie kosztuje, gdy mysz jest gdzie indziej. Wypróbuj na podglądzie powyżej."),
         ("Left", "Z lewej"), ("Centre", "Środek"), ("Right", "Z prawej"), ("Top", "U góry"), ("Middle", "Środek"), ("Bottom", "U dołu"),
@@ -249,7 +250,7 @@ static POLISH: &[(&str, &str)] = &[
         ("Own part 1", "Własny element 1"), ("Own part 2", "Własny element 2"), ("Own part 3", "Własny element 3"), ("Space", "Odstęp"), ("Line", "Linia"),
         // files
         ("Pictures, icons and programs", "Obrazy, ikony i programy"), ("All files", "Wszystkie pliki"), ("Pictures, animations and videos", "Obrazy, animacje i filmy"), ("Programs", "Programy"),
-        ("Programs and shortcuts", "Programy i skróty"), ("Multi-bar designs", "Motywy Multi-bar"),
+        ("Programs and shortcuts", "Programy i skróty"), ("RustyBar designs", "Motywy RustyBar"),
 
         // ---- own pictures and drawing
         ("An animation with %1 picture.|An animation with %1 pictures.", "Animacja: %1 obraz.|Animacja: %1 obrazy.|Animacja: %1 obrazów."), ("Here it is.", "Gotowe."),
@@ -259,8 +260,8 @@ static POLISH: &[(&str, &str)] = &[
         ("A design uses it, so it stays."  , "Używa go motyw, więc zostaje."), ("Delete \u{201C}%1\u{201D}? The original file is not touched.", "Usunąć \u{201E}%1\u{201D}? Oryginalny plik pozostanie nietknięty."),
         ("Show fewer", "Pokaż mniej"), ("Show all %1", "Pokaż wszystkie (%1)"), ("Picture", "Obraz"), ("Pasted", "Wklejony"), ("Drawing", "Rysunek"),
         ("Your own picture or animation", "Twój obraz lub animacja"),
-        ("A photo, a pattern, a GIF, or a video (its first 20 seconds, without sound). You can also drop a file on this window. Multi-bar keeps its own copy.",
-         "Zdjęcie, wzór, GIF lub film (pierwsze 20 sekund, bez dźwięku). Plik można też upuścić na to okno. Multi-bar robi własną kopię."),
+        ("A photo, a pattern, a GIF, or a video (its first 20 seconds, without sound). You can also drop a file on this window. RustyBar keeps its own copy.",
+         "Zdjęcie, wzór, GIF lub film (pierwsze 20 sekund, bez dźwięku). Plik można też upuścić na to okno. RustyBar robi własną kopię."),
         ("Choose a picture or animation\u{2026}", "Wybierz obraz lub animację\u{2026}"), ("Paste a picture", "Wklej obraz"), ("Take the colours of the picture", "Weź kolory z obrazu"), ("Remove it", "Usuń"),
         ("Draw on the bar", "Rysuj po pasku"), ("Shift keeps it straight. A right click takes the colour under the mouse.", "Shift prostuje linię. Prawy przycisk pobiera kolor spod myszy."),
         ("Pencil", "Ołówek"), ("Soft brush", "Pędzel"), ("Neon", "Neon"), ("Spray", "Spray"), ("Eraser", "Gumka"), ("Box", "Prostokąt"), ("Circle", "Koło"), ("Fill", "Wypełnij"), ("Stamp", "Pieczątka"), ("Text", "Tekst"),
@@ -274,7 +275,7 @@ static POLISH: &[(&str, &str)] = &[
         ("Each", "Każdy"), ("See the one before", "Pokaż poprzedni"), ("Or let the drawing move by itself:", "Albo niech rysunek sam się rusza:"),
         ("Wave", "Fala"), ("Pulse", "Pulsowanie"), ("Bounce", "Podskoki"), ("Twinkle", "Migotanie"), ("Change colours", "Zmiana kolorów"),
         ("That picture could not be read.", "Nie udało się odczytać tego obrazu."), ("There is too little room left on the disk.", "Na dysku jest za mało miejsca."), ("That file is too large. 200 MB is the most.", "Ten plik jest za duży. Limit to 200 MB."),
-        ("This kind of file is not a picture Multi-bar can read.", "Multi-bar nie potrafi odczytać tego rodzaju pliku."), ("That picture is too large.", "Ten obraz jest za duży."), ("That video is too large. 4K is the most: 4096 x 2160.", "Ten film jest za duży. Limit to 4K: 4096 x 2160."),
+        ("This kind of file is not a picture RustyBar can read.", "RustyBar nie potrafi odczytać tego rodzaju pliku."), ("That picture is too large.", "Ten obraz jest za duży."), ("That video is too large. 4K is the most: 4096 x 2160.", "Ten film jest za duży. Limit to 4K: 4096 x 2160."),
 
         // ---- settings of a design, by page
         ("Screen edge", "Krawędź ekranu"), ("Bottom|Top|Left|Right", "Dół|Góra|Lewa|Prawa"), ("Thickness", "Grubość"), ("Only as long as its contents", "Tylko tak długi, jak zawartość"), ("Length", "Długość"),
@@ -389,7 +390,7 @@ pub fn languageLoad() { // from language.txt, or else the language of Windows
     let chosen = if t == "pl" { 2 } else if t == "en" { 1 } else { 0 };
     g_chosen.store(chosen, Relaxed);
     // Tests look for English texts, so with their own folder of settings only a choice counts.
-    let polishNow = chosen == 2 || (chosen == 0 && unsafe { (GetUserDefaultUILanguage() & 0x3ff) as u32 == LANG_POLISH && GetEnvironmentVariableW(windows::core::w!("MULTIBAR_HOME"), None) == 0 });
+    let polishNow = chosen == 2 || (chosen == 0 && unsafe { (GetUserDefaultUILanguage() & 0x3ff) as u32 == LANG_POLISH && GetEnvironmentVariableW(windows::core::w!("RUSTYBAR_HOME"), None) == 0 });
     g_polish.store(polishNow, Relaxed);
     if polishNow { polish(); }
 }

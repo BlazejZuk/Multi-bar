@@ -1,7 +1,7 @@
 //! Port of test/icons.cpp
 //! Saves what the icon code produces, plain and scaled, to look at.
 #![allow(non_snake_case, non_upper_case_globals)]
-use mb::common::*;
+use rb::common::*;
 use windows::Win32::System::Com::CoInitialize;
 const InterpolationModeBilinear: i32 = 3; // gdip.rs has only what the program uses
 fn main() {

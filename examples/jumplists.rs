@@ -3,7 +3,7 @@
 //!   jumplists self          known file names, and a file in the real layout written and read back
 //!   jumplists real          reads this PC's own lists; prints counts only, never names
 #![allow(non_snake_case, non_upper_case_globals)]
-use mb::common::*;
+use rb::common::*;
 use std::ffi::c_void;
 use windows::Win32::Storage::FileSystem::*;
 use windows::Win32::System::Com::StructuredStorage::{CreateStreamOnHGlobal, GetHGlobalFromStream};

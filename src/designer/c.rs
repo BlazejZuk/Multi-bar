@@ -57,7 +57,7 @@ fn cards(r: &RECT, y: &mut i32, gap: i32, v: &[NamedDesign], own: bool) {   // t
 }
 fn designsPage(r: &RECT, mut y: i32) -> i32 {
     static name: G<WString> = G::new(WString::new());
-    const kinds: &str = "Multi-bar designs\0*.multibar\0All files\0*.*\0";
+    const kinds: &str = "RustyBar designs\0*.rustybar;*.multibar\0All files\0*.*\0";
     let (gap, top, mut x) = (px(10), y, r.left);
     let box__ = rect(x, y, px(190), px(32));
     textBox("name", &box__, name.get(), true, "Name for this design", 0);
@@ -90,7 +90,7 @@ fn designsPage(r: &RECT, mut y: i32) -> i32 {
                     let _ = SetClipboardData(CF_UNICODETEXT.0 as u32, Some(HANDLE(m.0)));
                 }
                 let _ = CloseClipboard();
-                note("Copied as text. Anyone with Multi-bar can paste it.");
+                note("Copied as text. Anyone with RustyBar can paste it.");
             }
         }
     }
@@ -104,23 +104,23 @@ fn designsPage(r: &RECT, mut y: i32) -> i32 {
         }
         let mut n = Design::default();
         if readDesign(&t, &mut n) { note("Pasted."); useDesign(&safe(n)); }
-        else { note("There is no Multi-bar design on the clipboard."); }
+        else { note("There is no RustyBar design on the clipboard."); }
     }
     if button("Open file\u{2026}", &place("Open file\u{2026}"), false, true) {
         g_later.set(Some(Box::new(|| {
             let mut p = WString::new();
-            if !pickFile(g_wnd.v(), false, kinds, "multibar", &mut p) { return; }
+            if !pickFile(g_wnd.v(), false, kinds, "rustybar", &mut p) { return; }
             bringPackage(&p, Box::new(|good, t| {
                 let mut n = Design::default();
                 if good && readDesign(t, &mut n) { useDesign(&safe(n)); commit(); }
-                else { note("That file is not a Multi-bar design."); }
+                else { note("That file is not a RustyBar design."); }
             }));
         })));
     }
     if button("Save file\u{2026}", &place("Save file\u{2026}"), false, true) {
         g_later.set(Some(Box::new(|| {
-            let mut p = tr("My design.multibar");
-            if pickFile(g_wnd.v(), true, kinds, "multibar", &mut p) { note(if savePackage(&p, &designText(g_d.get()), &picturesOf(g_d.get())) { "Saved." } else { "The file could not be saved." }); }
+            let mut p = tr("My design.rustybar");
+            if pickFile(g_wnd.v(), true, kinds, "rustybar", &mut p) { note(if savePackage(&p, &designText(g_d.get()), &picturesOf(g_d.get())) { "Saved." } else { "The file could not be saved." }); }
         })));
     }
     y += px(46);
@@ -562,7 +562,7 @@ pub(super) fn frame() {
     if button(go, &rect(x - w, y, w, h), true, changed || g_live.v()) { putDesign(); apply(false); }
     x -= w + px(10);
     if !running {
-        let t = "Start Multi-bar";
+        let t = "Start RustyBar";
         w = widthOf(t, 13.0, false) + px(26);
         if button(t, &rect(x - w, y, w, h), false, true) {
             g_later.set(Some(Box::new(|| {
@@ -839,7 +839,7 @@ fn moveMouse(p: POINT) {
 
 pub fn changeLanguage(n: i32) {
     if !languageChoose(n) { note("The language could not be saved."); return; }
-    unsafe { let _ = SetWindowTextW(g_wnd.v(), &tr("Multi-bar settings").h()); }
+    unsafe { let _ = SetWindowTextW(g_wnd.v(), &tr("RustyBar settings").h()); }
     findMonitors();   // their names
     loadApps();
     fillDesktop();
@@ -1001,7 +1001,7 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
 pub fn runDesigner(inst: HINSTANCE, monitor: &WString, settings: bool) -> i32 {
     let section = if settings { Section::Home } else { Section::Designer };
     unsafe {
-        let open = FindWindowW(wide!("MultiBar.Designer"), PCWSTR::null()).unwrap_or_default();
+        let open = FindWindowW(wide!("RustyBar.Designer"), PCWSTR::null()).unwrap_or_default();
         if !open.0.is_null() {   // one is enough
             let mut at = 0;
             findMonitors();
@@ -1030,7 +1030,7 @@ pub fn runDesigner(inst: HINSTANCE, monitor: &WString, settings: bool) -> i32 {
         loadApps();
         fillDesktop();
 
-        let class = wide!("MultiBar.Designer");
+        let class = wide!("RustyBar.Designer");
         let mut wc = WNDCLASSEXW { cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32, ..Default::default() };
         wc.lpfnWndProc = Some(proc);
         wc.hInstance = inst;
@@ -1048,7 +1048,7 @@ pub fn runDesigner(inst: HINSTANCE, monitor: &WString, settings: bool) -> i32 {
         let _ = GetMonitorInfoW(m, &mut mi);
         g_dpi.set(dpiOf(m));
         let (W, H) = (min(mi.rcWork.right - mi.rcWork.left - px(20), px(1280)), min(mi.rcWork.bottom - mi.rcWork.top - px(20), px(860)));
-        g_wnd.set(CreateWindowExW(WINDOW_EX_STYLE(0), class, &tr("Multi-bar settings").h(), WS_OVERLAPPEDWINDOW, (mi.rcWork.left + mi.rcWork.right - W) / 2,
+        g_wnd.set(CreateWindowExW(WINDOW_EX_STYLE(0), class, &tr("RustyBar settings").h(), WS_OVERLAPPEDWINDOW, (mi.rcWork.left + mi.rcWork.right - W) / 2,
                                   (mi.rcWork.top + mi.rcWork.bottom - H) / 2, W, H, None, None, Some(inst), None).unwrap_or_default());
         if g_wnd.v().0.is_null() { return 1; }
         DragAcceptFiles(g_wnd.v(), true);

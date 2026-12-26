@@ -119,7 +119,7 @@ pub fn panelToggle(kind: &'static PanelKind, mon: HMONITOR, dpi: u32, anchor: &R
     static reg: G<bool> = G::new(false);
     unsafe {
         let inst: HINSTANCE = GetModuleHandleW(None).unwrap_or_default().into();
-        let class = w("MultiBar.Panel").z();
+        let class = w("RustyBar.Panel").z();
         if !reg.v() {
             let wc = WNDCLASSW {
                 lpfnWndProc: Some(proc),

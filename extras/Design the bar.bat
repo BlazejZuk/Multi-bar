@@ -1,1 +1,1 @@
-@start "" "%~dp0MultiBar.exe" --design
+@start "" "%~dp0RustyBar.exe" --design

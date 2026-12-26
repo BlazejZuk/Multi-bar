@@ -182,49 +182,52 @@ pub fn wWinMain(inst: HINSTANCE, _: PWSTR) -> i32 { // main.rs calls it
         if cmd == "--watch" && argc > 2 { return runWatchdog(wcstoll(&arg(2), 10).0.min(u32::MAX as i64) as u32); }
         if cmd == "--picture" && argc > 3 { ExitProcess(runPictureHelper(HANDLE(wcstoll(&arg(2), 10).0 as usize as *mut _), HANDLE(wcstoll(&arg(3), 10).0 as usize as *mut _)) as u32); }
         if cmd == "--restore" { showWindowsTaskbars(); return 0; }
-        languageLoad();
-        if cmd == "--design" || cmd == "--settings" { return runDesigner(inst, &arg(2), cmd == "--settings"); }
+        if cmd == "--design" || cmd == "--settings" { languageLoad(); return runDesigner(inst, &arg(2), cmd == "--settings"); }
 
         // The handle stays open until the program ends: the watchdog looks for this mutex.
-        let mutex = CreateMutexW(None, false, wz!("MultiBar.Running"));
+        let mutex = CreateMutexW(None, false, wz!("RustyBar.Running"));
         if mutex.is_err() || GetLastError() == ERROR_ALREADY_EXISTS {
+            languageLoad();
             return runDesigner(inst, &WString::new(), true); // started again while the bars are up: most likely to change something
         }
+        let alone = oldVersionClose(); // first: what it saves last comes along with its folder
+        languageLoad();
+        if !alone { logf!("MultiBar does not end"); MessageBoxW(None, &tr("MultiBar, the old version, is still running. Close it first, then start RustyBar again.").h(), wz!("RustyBar"), MB_OK | MB_ICONINFORMATION); return 0; }
         let _ = OleInitialize(None); // plain COM would not allow dropping things on a bar
         gdip::startup();
         let ic = INITCOMMONCONTROLSEX { dwSize: size_of::<INITCOMMONCONTROLSEX>() as u32, dwICC: ICC_BAR_CLASSES };
         let _ = InitCommonControlsEx(&ic);
 
-        g_cfg.get().importFromDualBar();
         g_cfg.get().load();
         rulesLoad();
         g_designs.get().load();
         if g_cfg.get().firstRun && cmd != "--quiet" {
             let r = MessageBoxW(None,
-                &tr("Multi-bar will hide the Windows taskbar and show its own bar on every monitor.\n\n\
+                &tr("RustyBar will hide the Windows taskbar and show its own bar on every monitor.\n\n\
                 It does not change any Windows settings. To get the normal taskbar back at any time:\n\
                 \x20 \u{2022}  right-click an empty part of the bar and choose Exit, or\n\
-                \x20 \u{2022}  press Ctrl + Alt + Shift + Q.\n\nStart Multi-bar?").h(), wz!("Multi-bar"), MB_OKCANCEL | MB_ICONINFORMATION);
+                \x20 \u{2022}  press Ctrl + Alt + Shift + Q.\n\nStart RustyBar?").h(), wz!("RustyBar"), MB_OKCANCEL | MB_ICONINFORMATION);
             if r != IDOK { return 0; }
         }
         logf!("---- {} {} started", APP_NAME, APP_VERSION);
 
-        let class = wz!("MultiBar.Main");
+        let class = wz!("RustyBar.Main");
         let wc = WNDCLASSW { lpfnWndProc: Some(mainProc), hInstance: inst, lpszClassName: class, ..Default::default() };
         RegisterClassW(&wc);
         // A hidden normal window, since message-only windows miss broadcasts.
-        g_mainWnd.set(CreateWindowExW(WS_EX_TOOLWINDOW, class, wz!("MultiBar"), WS_POPUP, 0, 0, 0, 0, None, None, Some(inst), None).unwrap_or_default());
+        g_mainWnd.set(CreateWindowExW(WS_EX_TOOLWINDOW, class, wz!("RustyBar"), WS_POPUP, 0, 0, 0, 0, None, None, Some(inst), None).unwrap_or_default());
         let main = g_mainWnd.v();
         g_msgTaskbarCreated.set(RegisterWindowMessageW(wz!("TaskbarCreated")));
         g_msgShellHook.set(RegisterWindowMessageW(wz!("SHELLHOOK")));
-        g_msgDesign.set(RegisterWindowMessageW(wz!("MultiBar.DesignChanged")));
-        g_msgReport.set(RegisterWindowMessageW(wz!("MultiBar.Report")));
+        g_msgDesign.set(RegisterWindowMessageW(wz!("RustyBar.DesignChanged")));
+        g_msgReport.set(RegisterWindowMessageW(wz!("RustyBar.Report")));
         if !g_cfg.get().firstRun { g_designs.get().save(); } // takes over the choices made before 0.8
         let _ = RegisterShellHookWindow(main);
         if RegisterHotKey(Some(main), HOTKEY_EXIT, MOD_CONTROL | MOD_ALT | MOD_SHIFT | MOD_NOREPEAT, b'Q' as u32).is_err() { logf!("exit hotkey is taken"); }
 
+        oldStartupTakeOver();
         // A new version often sits in a new folder. Windows should start the one that is in use.
-        if startsWithWindows() && GetEnvironmentVariableW(wz!("MULTIBAR_HOME"), None) == 0 { setStartsWithWindows(true); }
+        if startsWithWindows() && GetEnvironmentVariableW(wz!("RUSTYBAR_HOME"), None) == 0 { setStartsWithWindows(true); }
 
         startWatchdog();
         framesTell(main);
@@ -249,7 +252,7 @@ pub fn wWinMain(inst: HINSTANCE, _: PWSTR) -> i32 { // main.rs calls it
         SetTimer(Some(main), T_TICK, 500, None);
         SetTimer(Some(main), T_FAST, 150, None);
 
-        let trace = GetEnvironmentVariableW(wz!("MULTIBAR_HOME"), None) > 0; // the tests want to know what holds us up
+        let trace = GetEnvironmentVariableW(wz!("RUSTYBAR_HOME"), None) > 0; // the tests want to know what holds us up
         let mut took: BTreeMap<u32, Took> = BTreeMap::new(); // by message; timers of the main window by their number
         let mut m = MSG::default();
         while GetMessageW(&mut m, None, 0, 0).0 > 0 {

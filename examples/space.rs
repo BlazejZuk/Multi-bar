@@ -1,11 +1,11 @@
 //! Port of test/space.cpp
-// Asks real Windows two questions that its documentation leaves open. Run it while Multi-bar runs
+// Asks real Windows two questions that its documentation leaves open. Run it while RustyBar runs
 // with its standard design:   space <testapp.exe> [space] [quick]
 //   space  how long a changed work area lasts, with and without telling other programs
 //   quick  whether quick settings can be moved to the other monitor
 // Everything is put back at the end; nothing is saved anywhere.
 #![allow(non_snake_case, non_upper_case_globals)]
-use mb::common::*;
+use rb::common::*;
 use std::ffi::c_void;
 use std::io::Write;
 use std::os::windows::ffi::OsStrExt;
