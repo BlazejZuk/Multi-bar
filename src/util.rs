@@ -24,7 +24,12 @@ pub fn ofAnyLength(ask: impl Fn(&mut [u16]) -> u32) -> WString {
     }
 }
 /// this program's own file
-pub fn exePath() -> WString { ofAnyLength(|b| unsafe { GetModuleFileNameW(None, b) }) }
+pub fn exePath() -> WString {
+    let p = ofAnyLength(|b| unsafe { GetModuleFileNameW(None, b) });
+    if p.starts("\\\\?\\") && p.get(5) == Some(&(b':' as u16)) { p.substr(4) } else { p }
+}
+/// A program as CreateProcess wants it: a long path only with this in front
+pub fn toStart(exe: &WString) -> WString { if exe.size() > 240 && !exe.starts("\\\\") { w("\\\\?\\") + exe } else { exe.clone() } }
 pub fn windowsDir() -> WString { ofAnyLength(|b| unsafe { GetWindowsDirectoryW(Some(b)) }) }
 pub fn systemDir() -> WString { ofAnyLength(|b| unsafe { GetSystemDirectoryW(Some(b)) }) }
 pub fn environment(name: impl Ws) -> WString { let name = name.ws().h(); ofAnyLength(|b| unsafe { GetEnvironmentVariableW(&name, Some(b)) }) }

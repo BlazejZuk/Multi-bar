@@ -1032,7 +1032,7 @@ fn readOutside(path: &WString, icon: bool, problem: &mut WString) -> Option<Side
         let flags = CREATE_SUSPENDED | CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT;
         let low = lowToken();
         // An empty token would mean our own rights, so it has to be there before Windows is asked
-        let runs = limited && only && !low.0.is_null() && CreateProcessAsUserW(Some(low), &exe.h(), Some(PWSTR(line.as_mut_ptr())), None, None, true, flags, None, PCWSTR::null(), &si.StartupInfo, &mut pi).is_ok();
+        let runs = limited && only && !low.0.is_null() && CreateProcessAsUserW(Some(low), &toStart(&exe).h(), Some(PWSTR(line.as_mut_ptr())), None, None, true, flags, None, PCWSTR::null(), &si.StartupInfo, &mut pi).is_ok();
         if !runs { let e = GetLastError().0; logf!("pictures: the helper with low trust does not start ({})", e); } // and then nothing is read at all
         let mut code = kBroken as u32;
         if runs {

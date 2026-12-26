@@ -124,7 +124,7 @@ unsafe fn another(args: &str) -> Option<HANDLE> { // this program once more
     let mut cmd = (w("\"") + &exe + "\" " + args).z();
     let si = STARTUPINFOW { cb: size_of::<STARTUPINFOW>() as u32, ..Default::default() };
     let mut pi = PROCESS_INFORMATION::default();
-    if let Err(e) = CreateProcessW(&exe.h(), Some(PWSTR(cmd.as_mut_ptr())), None, None, false, PROCESS_CREATION_FLAGS(0), None, PCWSTR::null(), &si, &mut pi) {
+    if let Err(e) = CreateProcessW(&toStart(&exe).h(), Some(PWSTR(cmd.as_mut_ptr())), None, None, false, PROCESS_CREATION_FLAGS(0), None, PCWSTR::null(), &si, &mut pi) {
         logf!("a second copy does not start: {}", lastError(&e));
         return None;
     }
