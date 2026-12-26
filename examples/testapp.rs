@@ -1,6 +1,7 @@
-// A stand-in app for tests. testapp <title> <x> <y> [delay=ms] [jump=ms] [single] [max] [cls=Name] [w=..] [h=..] [blankicon] [goneicon] [cover] [lazy=ms] [late=ms] [stays]
+// A stand-in app for tests. testapp <title> <x> <y> [delay=ms] [jump=ms] [single] [max] [cls=Name] [w=..] [h=..] [blankicon] [goneicon] [cover] [lazy=ms] [late=ms] [stays] [hold=path]
 //   lazy: answers nothing for that long after it is minimized; late: makes itself small that long after it was taken out of the maximized state
 //   stays: cannot be minimized, as programs with administrator rights cannot by us
+//   hold: nobody else can read or write that file for three seconds, as when a virus scanner has it
 //   jump: moves itself back to x,y after that long, like apps that restore their old position
 //   single: a second copy only brings the first one's window forward
 #![windows_subsystem = "windows"]
@@ -88,6 +89,11 @@ unsafe fn wWinMain() -> i32 {
         if a.isAt(0, 2, "h=") { ht = wtoi(&a[2..]); }
         if a.isAt(0, 4, "cls=") { cls = a.substr(4); }
         if a.isAt(0, 5, "file=") { dragged.set(a.substr(5)); }
+        if a.isAt(0, 5, "hold=") {
+            use windows::Win32::Storage::FileSystem::*;
+            if let Ok(f) = CreateFileW(&a.substr(5).h(), 0x80000000, FILE_SHARE_NONE, None, OPEN_EXISTING, FILE_FLAGS_AND_ATTRIBUTES(0), None) { Sleep(3000); CloseHandle(f); }
+            return 0;
+        }
         if *a == "single" { single = true; }
         if *a == "max" { mx = true; }
     }

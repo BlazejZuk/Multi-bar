@@ -149,10 +149,10 @@ pub struct Config {
     pub labels: bool, pub group: bool, pub centre: bool, pub autoHide: bool,
     pub search: bool, pub taskView: bool, pub widgets: bool, pub bell: bool,
     pub seen: u64, // when the notification centre was last open
-    pub firstRun: bool,
+    pub firstRun: bool, pub unread: bool, // unread: the file is there, but could not be read
     pub pins: Vec<Pins>,
 }
-impl Config { pub const fn new() -> Self { Config { labels: true, group: false, centre: false, autoHide: false, search: false, taskView: false, widgets: false, bell: true, seen: 0, firstRun: false, pins: Vec::new() } } }
+impl Config { pub const fn new() -> Self { Config { labels: true, group: false, centre: false, autoHide: false, search: false, taskView: false, widgets: false, bell: true, seen: 0, firstRun: false, unread: false, pins: Vec::new() } } }
 impl Default for Config { fn default() -> Self { Self::new() } }
 
 // ---- bar.cpp

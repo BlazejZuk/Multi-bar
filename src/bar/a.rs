@@ -524,7 +524,13 @@ fn moveAll(b: &mut Bar) {
     let to = g_bars.get()[(at + 1) % g_bars.get().len()].mon;
     let mut v: Vec<HWND> = Vec::new();
     for w in g_windows.get().iter() { if w.mon == b.mon { v.push(w.hwnd); } }
-    if to != b.mon { for h in v { launchForget(h); moveToMonitor(h, to); } }
+    if to == b.mon { return; }
+    for h in v {
+        let low = unsafe { IsIconic(h) }.as_bool(); // moving brings it up, and nobody asked to see it
+        launchForget(h);
+        moveToMonitor(h, to);
+        if low { let _ = unsafe { ShowWindowAsync(h, SW_SHOWMINNOACTIVE) }; }
+    }
 }
 pub(super) fn clickItem(b: &mut Bar, it: &Item) {
     if it.kind != Kind::Tray { trayPopupClose(); }

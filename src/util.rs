@@ -6,6 +6,7 @@ use windows::Win32::Globalization::{MultiByteToWideChar, WideCharToMultiByte, CP
 use windows::Win32::Storage::FileSystem::*;
 use windows::Win32::System::Environment::GetEnvironmentVariableW;
 use windows::Win32::System::SystemInformation::GetLocalTime;
+use windows::Win32::System::Threading::Sleep;
 use windows::Win32::UI::Shell::{SHGetFolderPathW, CSIDL_APPDATA};
 
 pub fn dataDir() -> WString {
@@ -23,9 +24,21 @@ pub fn dataDir() -> WString {
 }
 
 // ---- files -----------------------------------------------------------------------
+/// A file of ours to read. A virus scanner or a backup can have it for a moment; what is there must not be taken for missing then.
+pub fn openToRead(file: &WString) -> Option<HANDLE> {
+    for n in 0..20 {
+        unsafe {
+            if let Ok(f) = CreateFileW(&file.h(), GENERIC_READ.0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, None, OPEN_EXISTING, FILE_FLAGS_AND_ATTRIBUTES(0), None) { return Some(f); }
+            if GetLastError() != ERROR_SHARING_VIOLATION { break; }
+            if n < 19 { Sleep(25); }
+        }
+    }
+    None
+}
+pub fn fileIsThere(file: &WString) -> bool { unsafe { GetFileAttributesW(&file.h()) != INVALID_FILE_ATTRIBUTES } }
 pub fn readText(file: impl Ws) -> WString {
     unsafe {
-        let Ok(f) = CreateFileW(&file.ws().h(), GENERIC_READ.0, FILE_SHARE_READ | FILE_SHARE_WRITE, None, OPEN_EXISTING, FILE_FLAGS_AND_ATTRIBUTES(0), None) else { return WString::new(); };
+        let Some(f) = openToRead(&file.ws()) else { return WString::new(); };
         let (size, mut got) = (GetFileSize(f, None), 0u32);
         let mut raw = vec![0u8; if size < 1024 * 1024 { size as usize } else { 0 }];
         if !raw.is_empty() { let _ = ReadFile(f, Some(&mut raw), Some(&mut got), None); }

@@ -73,7 +73,7 @@ impl Config {
 
     pub fn load(&mut self) {
         let txt = unsafe {
-            let Ok(f) = CreateFileW(&path().h(), GENERIC_READ.0, FILE_SHARE_READ, None, OPEN_EXISTING, FILE_FLAGS_AND_ATTRIBUTES(0), None) else { self.firstRun = true; return; };
+            let Some(f) = openToRead(&path()) else { self.firstRun = !fileIsThere(&path()); self.unread = !self.firstRun; return; };
             let mut raw = vec![0u8; GetFileSize(f, None) as usize];
             let mut got = 0u32;
             if !raw.is_empty() { let _ = ReadFile(f, Some(&mut raw), Some(&mut got), None); }
@@ -108,6 +108,7 @@ impl Config {
     }
 
     pub fn save(&self) {
+        if self.unread { return; } // the pins in it are better than what we have
         let mut t = WString::new();
         t += w("seen=") + self.seen.to_string() + "\r\n";
         for m in &self.pins {

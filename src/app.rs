@@ -225,7 +225,7 @@ pub fn wWinMain(inst: HINSTANCE, _: PWSTR) -> i32 { // main.rs calls it
         g_msgShellHook.set(RegisterWindowMessageW(wz!("SHELLHOOK")));
         g_msgDesign.set(RegisterWindowMessageW(wz!("RustyBar.DesignChanged")));
         g_msgReport.set(RegisterWindowMessageW(wz!("RustyBar.Report")));
-        if !g_cfg.get().firstRun { g_designs.get().save(); } // takes over the choices made before 0.8
+        if !g_cfg.get().firstRun && !fileIsThere(&(dataDir() + "\\design.txt")) { g_designs.get().save(); } // takes over the choices made before 0.8
         let _ = RegisterShellHookWindow(main);
         if RegisterHotKey(Some(main), HOTKEY_EXIT, MOD_CONTROL | MOD_ALT | MOD_SHIFT | MOD_NOREPEAT, b'Q' as u32).is_err() { logf!("exit hotkey is taken"); }
 

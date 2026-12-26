@@ -66,10 +66,13 @@ fn measureOf(t: &WString, font: &WString, px: f32, bold: bool) -> SizeF {
     z
 }
 pub fn drawText(g: &Graphics, t: impl Ws, r: &RECT, font: impl Ws, px: f32, bold: bool, c: Color, align: i32, wrap: bool) { textAt(g, &t.ws(), r, &font.ws(), px, bold, c, align, wrap) } // align: 0 left, 1 centre, 2 right
-fn textAt(g: &Graphics, t: &WString, r: &RECT, font: &WString, px: f32, bold: bool, c: Color, align: i32, wrap: bool) {
+/// As many whole lines as fit. With drawText the upper part of one more can show.
+pub fn drawLines(g: &Graphics, t: &WString, r: &RECT, font: &WString, px: f32, bold: bool, c: Color) { textWith(g, t, r, font, px, bold, c, 0, true, StringFormatFlagsLineLimit) }
+fn textAt(g: &Graphics, t: &WString, r: &RECT, font: &WString, px: f32, bold: bool, c: Color, align: i32, wrap: bool) { textWith(g, t, r, font, px, bold, c, align, wrap, 0) }
+fn textWith(g: &Graphics, t: &WString, r: &RECT, font: &WString, px: f32, bold: bool, c: Color, align: i32, wrap: bool, more: i32) {
     if r.right <= r.left || t.empty() { return; }
     let f = StringFormat::GenericTypographic();
-    f.SetFormatFlags(if wrap { 0 } else { StringFormatFlagsNoWrap | StringFormatFlagsNoFitBlackBox });
+    f.SetFormatFlags(more | if wrap { 0 } else { StringFormatFlagsNoWrap | StringFormatFlagsNoFitBlackBox });
     f.SetTrimming(StringTrimmingEllipsisCharacter);
     f.SetAlignment(if align == 1 { StringAlignmentCenter } else if align == 2 { StringAlignmentFar } else { StringAlignmentNear });
     let b = SolidBrush::new(c);
