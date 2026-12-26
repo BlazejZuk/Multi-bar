@@ -48,6 +48,7 @@ Windows is the only target. Linux is just where Claude compiles and tests it.
   one that is away keeps its own. `test/every.sh` tries it.
 - The apps of a bar are one row (`Pins::row` in `src/config.rs`): pins, and between or before them apps that are not pinned (`placed`). Up to the last pin the row
   is saved; behind it the order of `g_windows` decides. `dropItem` in `src/bar/b.rs` moves things in it, `test/order.sh` tries it.
+- A web app (`webAppIds` in `src/apps.rs`) gets its picture by its ID, never from its window or its program: both can show the logo of the browser. The test build knows one, `webapp.exe`.
 - `src/rules.rs` has the rules for the monitor and size of windows (`rules.txt`, and `monitors.txt` per app), `launch.rs` acts
   on them. Windows gets place and size of a window without scaling of its own wrong when one `SetWindowPos` sets both.
 - Bring a minimized window back only through `activateWindow` in `launch.rs`: SW_RESTORE asked twice takes a maximized window out of that state.

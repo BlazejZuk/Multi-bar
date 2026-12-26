@@ -102,8 +102,9 @@ fn lookOf(it: &Item, px: i32) -> ItemLook {
     }
     let Some(w) = findWin(it.hwnd) else { return k };
     k.icon = w.icon.clone();
-    // Windows' own picture of the app when the window's is too small for this design.
-    if k.icon.as_ref().map_or(true, |i| i.GetWidth() * 5 < px * 4) {
+    // Windows' own picture of the app when the window's is too small for this design. For a web app always the one that its pin has.
+    if let Some(b) = webAppIcon(&w.app, px) { k.icon = Some(b); }
+    else if k.icon.is_none() || (k.icon.as_ref().is_some_and(|i| i.GetWidth() * 5 < px * 4) && !isBrowsersApp(&w.app)) {
         if let Some(big) = appIcon(&w.app, px) { if k.icon.as_ref().map_or(true, |i| big.GetWidth() > i.GetWidth()) { k.icon = Some(big); } }
     }
     k.title = w.title.clone();

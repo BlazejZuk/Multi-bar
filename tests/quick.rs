@@ -251,3 +251,18 @@ fn aWindowThatIsNotShownYetMovesUnseen() {
         }
     }
 }
+
+#[test]
+fn aWebAppIsNotItsBrowser() {
+    let app = |target: &str, args: &str, id: &str| App { target: w(target), args: w(args), aumid: w(id), ..App::default() };
+    let ids = |a: &App, pins: Vec<App>| webAppIds(a, &[Pins { apps: pins, ..Pins::default() }]).map(|v| v.iter().map(|t| t.to_string()).collect::<Vec<_>>().join(" "));
+    let (proxy, chrome, args) = ("C:\\Chrome\\chrome_proxy.exe", "C:\\Chrome\\chrome.exe", "--profile-directory=Default --app-id=abc");
+    let music = app(proxy, args, "Chrome._crx_abc");
+    assert_eq!(ids(&music, vec![]), Some("Chrome._crx_abc".into()));
+    assert_eq!(ids(&music, vec![app(chrome, "", ""), music.clone()]), Some("Chrome._crx_abc".into()));
+    assert_eq!(ids(&app(chrome, "", "Chrome._crx_abc"), vec![music.clone()]), Some("Chrome._crx_abc".into()), "a window that has only its ID yet");
+    assert_eq!(ids(&app(proxy, args, "Chrome.Other"), vec![music.clone()]), Some("Chrome._crx_abc".into()), "found by how it starts");
+    assert_eq!(ids(&app(proxy, args, "Chrome"), vec![]), Some("".into()), "the ID of the browser has the picture of the browser");
+    assert_eq!(ids(&app(chrome, "", "Chrome"), vec![music, app(chrome, "", "Chrome")]), None, "the browser itself");
+    assert_eq!(ids(&app("C:\\t\\left.exe", "", ""), vec![app("C:\\t\\left.exe", "", "")]), None);
+}

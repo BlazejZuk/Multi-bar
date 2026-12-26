@@ -102,6 +102,7 @@ pub fn appOf(h: HWND) -> App {
             }
         }
     }
+    #[cfg(RUSTYBAR_TEST)] if baseName(&a.target) == "webapp.exe" { a.aumid = w("Chrome._crx_test"); }
     a.dir = dirName(&a.target);
     a.name = baseName(&a.target);
     let dot = a.name.rfindc('.');
@@ -112,6 +113,19 @@ pub fn appOf(h: HWND) -> App {
 fn isWebApp(a: &App) -> bool { a.aumid.find("_crx_", 0) != NPOS || a.args.find("--app-id=", 0) != NPOS }
 pub fn isStoreApp(a: &App) -> bool { a.aumid.findc('!', 0) != NPOS }
 
+/// Under which names Windows knows the picture of a browser's web app, the ones of its pins first; None for any other app. Its window can
+/// come with the logo of the browser, and its program is the browser itself, so neither of them says what it is.
+pub fn webAppIds(a: &App, pins: &[Pins]) -> Option<Vec<WString>> {
+    let web = isWebApp(a);
+    let mut ids: Vec<WString> = vec![];
+    let mut pinned = pins.iter().flat_map(|m| m.apps.iter()).filter(|p| (web || isWebApp(p)) && sameApp(p, a)).peekable();
+    let web = web || pinned.peek().is_some();
+    for p in pinned {
+        if !p.aumid.empty() && !ids.contains(&p.aumid) { ids.push(p.aumid.clone()); }
+    }
+    if a.aumid.find("_crx_", 0) != NPOS && !ids.contains(&a.aumid) { ids.push(a.aumid.clone()); }
+    web.then_some(ids)
+}
 pub fn sameApp(pin: &App, run: &App) -> bool {
     if !pin.aumid.empty() && lower(&pin.aumid) == lower(&run.aumid) { return true; }
     if isWebApp(pin) || isWebApp(run) { return isWebApp(pin) && isWebApp(run) && pin.args == run.args && !pin.args.empty(); }
@@ -473,26 +487,46 @@ pub fn appName(a: &App) -> WString {
     out
 }
 static g_icons: G<BTreeMap<WString, (BitmapPtr, u64)>> = G::new(BTreeMap::new()); // the cache of appIcon, and when it was asked
+/// Windows does not always know an icon at once, so one that was not there is asked for again.
+fn iconKept(key: &WString) -> Option<BitmapPtr> {
+    let all = g_icons.get();
+    let (b, at) = all.get(key)?;
+    (b.is_some() || unsafe { GetTickCount64() }.wrapping_sub(*at) < 20000).then(|| b.clone())
+}
+fn shellIcon(path: &WString, px: i32) -> BitmapPtr {
+    unsafe {
+        let f: IShellItemImageFactory = SHCreateItemFromParsingName(&path.h(), None).ok()?;
+        let hb = f.GetImage(sz(px, px), SIIGBF_ICONONLY).ok().filter(|hb| !hb.0.is_null())?;
+        let out = fromHBitmap(hb);
+        let _ = DeleteObject(hb.into());
+        out
+    }
+}
+/// The picture of a web app itself, never that of its browser. None for other apps, and when Windows has none.
+pub fn webAppIcon(a: &App, px: i32) -> BitmapPtr {
+    let ids = webAppIds(a, &g_cfg.get().pins)?;
+    if let Some(own) = ownIcon(a, px) { return Some(own); }
+    ids.iter().find_map(|id| {
+        let key = w("|") + id + "|" + ws!("{}", px);
+        if let Some(b) = iconKept(&key) { return b; }
+        #[cfg(not(RUSTYBAR_TEST))] let b = shellIcon(&(w("shell:AppsFolder\\") + id), px);
+        #[cfg(RUSTYBAR_TEST)] let b = bitmapOf(&vec![0xFFFF0033; (px * px) as usize], px, px); // Wine knows no installed apps
+        g_icons.get().insert(key, (b.clone(), unsafe { GetTickCount64() }));
+        b
+    })
+}
+pub fn isBrowsersApp(a: &App) -> bool { webAppIds(a, &g_cfg.get().pins).is_some() }
 pub fn appIcon(a: &App, px: i32) -> BitmapPtr {
     if let Some(own) = ownIcon(a, px) { return Some(own); }
+    if let Some(b) = webAppIcon(a, px) { return Some(b); }
     let key = &a.target + "|" + &a.aumid + "|" + ws!("{}", px);
-    let now = unsafe { GetTickCount64() };
-    // Windows does not always know an icon at once, so one that was not there is asked for again.
-    if let Some((b, at)) = g_icons.get().get(&key) { if b.is_some() || now.wrapping_sub(*at) < 20000 { return b.clone(); } }
+    if let Some(b) = iconKept(&key) { return b; }
     let mut out: BitmapPtr = None;
     // Installed apps are looked up by app ID first, which gives the right icon
     // for store apps, web apps and apps started through an updater.
     for p in [if a.aumid.empty() { WString::new() } else { w("shell:AppsFolder\\") + &a.aumid }, a.target.clone()] {
         if p.empty() || out.is_some() { continue; }
-        unsafe {
-            let f: IShellItemImageFactory = match SHCreateItemFromParsingName(&p.h(), None) { Ok(f) => f, Err(_) => continue };
-            if let Ok(hb) = f.GetImage(sz(px, px), SIIGBF_ICONONLY) {
-                if !hb.0.is_null() {
-                    out = fromHBitmap(hb);
-                    let _ = DeleteObject(hb.into());
-                }
-            }
-        }
+        out = shellIcon(&p, px);
     }
     if out.is_none() && !a.target.empty() {
         unsafe {
@@ -503,7 +537,7 @@ pub fn appIcon(a: &App, px: i32) -> BitmapPtr {
             }
         }
     }
-    g_icons.get().insert(key, (out.clone(), now));
+    g_icons.get().insert(key, (out.clone(), unsafe { GetTickCount64() }));
     out
 }
 
@@ -511,6 +545,7 @@ fn windowIcon(h: HWND, a: &App, now: &BitmapPtr, is: &mut usize) -> BitmapPtr { 
     let was = *is;
     *is = 0;
     if let Some(own) = ownIcon(a, 256) { return Some(own); }
+    if let Some(b) = webAppIcon(a, 64) { return Some(b); }
     if !isStoreApp(a) {
         // Web apps of a browser sometimes name an icon with nothing in it, so each is tried until one shows something.
         for from in 0..4 {

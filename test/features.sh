@@ -109,6 +109,12 @@ check "in our own format" "$(ls "$CFG/icons" | grep -c 'mbpic$') $(tr -d '\r' < 
 endbar; cp $PFX/drive_c/t/pic.png "$CFG/icons/7.png"; sed -i 's/[^\\]*mbpic/7.png/' "$CFG/icons.txt"; bar; sleep 1; shot $PFX/f_icon.png # as it was kept up to 0.15
 check "an older one is taken over" "$(colour $PFX/f_icon.png 1354 776) $(ls "$CFG/icons" | grep -c 'mbpic$') $(ls "$CFG/icons" | grep -c png)" "FF3366 1 0"
 closeall; endbar; rm -rf "$CFG/icons.txt" "$CFG/icons"
+# a web app of a browser: its window comes with the icon of the browser. The test build gives webapp.exe an ID like Chrome's, whose picture is plain red.
+cp test/testapp.exe $PFX/drive_c/t/webapp.exe; settings; printf 'pin=Music\t%swebapp.exe\t\tChrome._crx_test\tC:\\t\n' "$B" >> "$CFG/settings.txt"; bar; shot $PFX/f_web0.png
+app 'C:\t\webapp.exe' Music 1500 200; p move 1546 776; sleep 1.2; shot $PFX/f_web.png; IFS=, read l t r b < <(pv)
+check "a web app keeps its icon while it is open" "$(colour $PFX/f_web0.png 1546 776) $(colour $PFX/f_web.png 1546 776)" "FF0033 FF0033"
+check "also in the preview" "$(convert $PFX/f_web.png -crop 60x40+$l+$t +repage txt: | grep -c '#FF0033')" 256
+p move 900 300; for i in 1 2 3; do w taskkill /f /im webapp.exe >/dev/null; done; endbar
 # apps with a monitor of their own
 settings; rm -f "$CFG/design.txt" "$CFG/monitors.txt"; bar
 app 'C:\t\left.exe' Old 100 400; p click 1354 776 r; sleep .8; p click 1440 693; sleep .5
