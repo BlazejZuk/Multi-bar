@@ -1,2 +1,8 @@
 [build]
 rustflags = ["-C", "target-feature=+crt-static"]
+
+[target.x86_64-pc-windows-gnu] # replaces the flags above; mingw needs lucrt named
+rustflags = ["-C", "target-feature=+crt-static", "-C", "link-arg=-lucrt"]
+
+[env]
+RUST_TEST_THREADS = "1" # the program has global values, so its tests run one after the other

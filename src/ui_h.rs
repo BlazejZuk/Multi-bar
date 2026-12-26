@@ -1,7 +1,6 @@
 //! ui.h: the window with the settings and the designer (designer.cpp): what its pages are made of. A page is a function that draws from y down,
 //! inside r, and returns how high it is. It runs once for the input and for every picture, so "if button(...)" is all there is to a button.
 pub use crate::common::*;
-pub use crate::designer::*;
 pub use crate::settings::*;
 
 #[derive(Clone)]

@@ -101,7 +101,7 @@ fn cost(dir: &WString) {
 }
 // looks.exe follow <folder> [number of only one]: every effect that follows the mouse, while it moves, when it rests, after it left; and the cost
 fn follow(dir: &WString, only: i32) {
-    let f = designFields().iter().filter(|o| o.num == Some(num!(follow))).last().unwrap();
+    let f = designFields().iter().filter(|o| o.num == Some(num!(follow))).next_back().unwrap();
     let (n, W, H, rows) = (f.hi, 1700i32, 72i32, 4i32);
     let mut px = vec![0xFF000000u32; W as usize * (H + 4) as usize * n as usize * rows as usize];
     for k in 1..=n {
@@ -168,7 +168,7 @@ fn main() {
     let (what, dir) = (&argv[1], &argv[2]);
     rb::show::g_pretendSound.set(true);
     if *what == "shows" {
-        let f = designFields().iter().filter(|o| o.num == Some(num!(show))).last().unwrap();
+        let f = designFields().iter().filter(|o| o.num == Some(num!(show))).next_back().unwrap();
         let (n, W, H, each, only) = (f.hi, 1700i32, 72i32, 2i32, if argc > 3 { argv[3].toi() } else { 0 });
         let mut px = vec![0xFF000000u32; W as usize * (H + 6) as usize * n as usize * each as usize];
         for k in 1..=n {

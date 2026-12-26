@@ -6,18 +6,22 @@ use crate::brush::*;
 use crate::common::*;
 use windows::Win32::System::SystemInformation::GetTickCount;
 
-const kRipple: i32 = 1;
-const kSparks: i32 = 2;
-const kConfetti: i32 = 3;
-const kWave: i32 = 4;
-const kLightning: i32 = 5;
-const kSplash: i32 = 6;
-const kBalls: i32 = 7;
-const kPixels: i32 = 8;
-const kHearts: i32 = 9;
-const kInk: i32 = 10;
-const kWhirl: i32 = 11;
-const kAnother: i32 = 12;
+#[allow(dead_code)] // the whole list, also those that are only told apart by their number
+mod kinds {
+    pub const kRipple: i32 = 1;
+    pub const kSparks: i32 = 2;
+    pub const kConfetti: i32 = 3;
+    pub const kWave: i32 = 4;
+    pub const kLightning: i32 = 5;
+    pub const kSplash: i32 = 6;
+    pub const kBalls: i32 = 7;
+    pub const kPixels: i32 = 8;
+    pub const kHearts: i32 = 9;
+    pub const kInk: i32 = 10;
+    pub const kWhirl: i32 = 11;
+    pub const kAnother: i32 = 12;
+}
+use kinds::*;
 // How long each takes, and how far it reaches along a bar and, on a bar at the side, up and down; in 1/96 inch
 struct Reach { time: f64, along: f32, up: f32, down: f32 }
 const fn reach(time: f64, along: f32, up: f32, down: f32) -> Reach { Reach { time, along, up, down } }
