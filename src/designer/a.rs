@@ -468,10 +468,12 @@ pub fn replaceDesigns(d: &Designs) {
     g_again.set(true);
 }
 // Everything at once, also over a design that is still being tried out
+static g_tried: G<Vec<Designs>> = G::new(Vec::new()); // those: undo brings them back into the designer, but not onto the bars
 pub fn loadDesigns(d: &Designs) {
     putDesign();
     if !sameAll(g_edit.get(), g_saved.get()) { // that one gets an undo step of its own, below what the bars have
         g_undo.get().push(g_edit.get().clone());
+        g_tried.get().push(g_edit.get().clone());
         g_done.set(g_saved.get().clone());
         g_edit.set(g_saved.get().clone());
     }
@@ -483,7 +485,7 @@ pub fn loadDesigns(d: &Designs) {
 pub(super) fn step(from: &mut Vec<Designs>, to: &mut Vec<Designs>) {
     let Some(back) = from.last() else { return };
     to.push(g_edit.get().clone());
-    if g_section.v() != Section::Designer { carry(g_edit.get(), back); }
+    if g_section.v() != Section::Designer && !g_tried.get().iter().any(|t| sameAll(t, back)) { carry(g_edit.get(), back); }
     g_done.set(back.clone());
     g_edit.set(back.clone());
     from.pop();
