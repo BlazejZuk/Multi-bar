@@ -532,7 +532,9 @@ pub fn showPause(d: &Design, mouse: bool) -> f64 {
     // Of the first two, a picture differs from the one before by three steps of 255 at most, even at 20 a second.
     let calm = max(12, min(32, d.showSpeed / 5));
     let each = [0, calm, calm, 41, 41, 48, 62, 41, 32, 48, 41, 62, 41, 41];
-    let mut n = max(each[max(0, min(d.show, 13)) as usize], if d.rim == 1 { 62 } else if d.rim != 0 { 32 } else { 0 });
+    // The light along the edge goes 11 units with each picture, less than half of its soft front. The rainbow moves half as fast, without any edge.
+    let light = match d.rim { 1 => max(20, min(62, 41 * d.showSpeed / 100)), 2 => 20, 3 => max(12, min(32, 24 * d.showSpeed / 100)), _ => 0 };
+    let mut n = max(each[max(0, min(d.show, 13)) as usize], light);
     if mouse && d.touch != 0 && d.show != 0 { n = max(n, 62); }
     if picture != 0 { min(1.0 / n as f64, max(picture, 33) as f64 / 1000.0) } else { 1.0 / n as f64 }
 }
@@ -645,46 +647,158 @@ pub fn paintShow(b: &BarView, a: &ShowArea, now: f64) {
     unsafe { keep(a, &q, line, r, band, true); }
 }
 
-fn openRim(d: &Design) -> bool { d.corner == 0 && d.away == 0 && d.fit == 0 && d.length == 100 } // from one end of the monitor to the other: only the edge towards the desktop
-fn rimBand(u: f32) -> i32 { int((max(1.0, 1.6 * u) + 9.0 * u).ceil()) }
-pub fn rimArea(b: &BarView, w: i32, h: i32) -> RECT {
-    let band = rimBand(b.dpi as f32 / 96.0);
-    if !openRim(&b.d) || band >= min(w, h) { return rc(0, 0, w, h); }
-    match b.d.edge {
-        0 => rc(0, 0, w, band),
-        1 => rc(0, h - band, w, h),
-        2 => rc(w - band, 0, w, h),
-        _ => rc(0, 0, band, h),
-    }
+/// What the light along the edge keeps of one bar. Its way round is counted from the top left, after the curve there, clockwise.
+#[derive(Default)]
+pub struct RimKeep {
+    size: [u32; 5],        // what dots was made for
+    dots: [Vec<RimDot>; 2], // the pixels near the two ends of the bar, where the way round has its curves: too much to work out for each picture
+    pub(crate) lit: Vec<RECT>, // where there is light in the picture now
 }
-pub fn paintRim(b: &BarView, a: &ShowArea, now: f64) {
-    let d = &b.d;
-    let u = b.dpi as f32 / 96.0;
-    let r = min(b.px(d.corner), min(a.w, a.h) / 2) as f32;
-    let (w, h) = (a.w as f32, a.h as f32);
-    let open = openRim(d);
+struct RimDot { x: i32, y: i32, along: i32, k: f32 } // k: how much of the light reaches it
+/// A straight piece of the way: from..to along the bar, first the line of pixels at the edge, step the way to the next one
+#[derive(Clone, Copy)]
+struct RimSide { from: i32, to: i32, first: i32, step: i32, deep: i32, start: f32, back: bool } // start: the place on the way round at pixel 0
+struct RimWay {
+    u: f32, r: f32, corner: f32, round: f32, n: i32, open: bool, long: i32, thick: i32,
+    curve: i32, // how much of each end of the bar belongs to the dots
+    sides: Vec<RimSide>,
+    lights: f32, at: f32, // several on a long bar; where the first one is, 0 to 1
+}
+fn rimWay(b: &BarView, w: i32, h: i32, now: f64) -> RimWay {
+    let (d, u) = (&b.d, b.dpi as f32 / 96.0);
+    // From one end of the monitor to the other there is only the edge towards the desktop
+    let open = d.corner == 0 && d.away == 0 && d.fit == 0 && d.length == 100;
+    let r = min(b.px(d.corner), min(w, h) / 2) as f32;
     let corner = 1.5707963 * r;
-    let round = if open { if b.side() { h } else { w } } else { 2.0 * (w - 2.0 * r) + 2.0 * (h - 2.0 * r) + 4.0 * corner };
+    let (long, thick) = if b.side() { (h, w) } else { (w, h) };
+    let (W, H) = (w as f32 - 2.0 * r, h as f32 - 2.0 * r);
+    let round = if open { long as f32 } else { 2.0 * W + 2.0 * H + 4.0 * corner };
+    let band = int((max(1.0, 1.6 * u) + 9.0 * u).ceil());
+    let curve = if open { 0 } else { min(max(band, int(r.ceil())), (long + 1) / 2) };
+    let mut sides = Vec::new();
+    if open {
+        let near = d.edge == 0 || d.edge == 3;
+        sides.push(RimSide { from: 0, to: long, first: if near { 0 } else { thick - 1 }, step: if near { 1 } else { -1 }, deep: min(band, thick), start: 0.0, back: false });
+    } else if long > 2 * curve {
+        let (near, far) = if b.side() { ((round - corner + r, true), (W + corner - r, false)) } else { ((-r, false), (W + corner + H + corner + W + r, true)) };
+        sides.push(RimSide { from: curve, to: long - curve, first: 0, step: 1, deep: min(band, (thick + 1) / 2), start: near.0, back: near.1 });
+        sides.push(RimSide { from: curve, to: long - curve, first: thick - 1, step: -1, deep: min(band, thick / 2), start: far.0, back: far.1 });
+    }
+    let at = (now * d.showSpeed as f64 / 100.0 * 460.0 * u as f64 / round.max(1.0) as f64 % 1.0) as f32;
+    RimWay { u, r, corner, round, n: max(1, int(round)), open, long, thick, curve, sides, lights: max(1, int(round / (1900.0 * u))) as f32, at }
+}
+impl RimSide {
+    fn along(&self, i: i32, half: f32) -> f32 { let x = i as f32 + half; self.start + if self.back { -x } else { x } }
+}
+impl RimWay {
+    /// The stretches of the way that have light, within 0..=n
+    fn lit(&self, d: &Design) -> Vec<(i32, i32)> {
+        if d.rim != 1 { return vec![(0, self.n)]; }
+        let (behind, ahead) = (396.0 * self.u, 27.0 * self.u); // paintRim leaves out what is weaker than 0.004
+        if (behind + ahead) * self.lights >= self.round { return vec![(0, self.n)]; }
+        let mut v = Vec::new();
+        for i in 0..self.lights as i32 {
+            let front = (self.at + i as f32 / self.lights) % 1.0 * self.round;
+            for turn in [-self.round, 0.0, self.round] {
+                let (lo, hi) = (max(0, int((front + turn - behind).floor())), min(self.n, int((front + turn + ahead).ceil())));
+                if lo < hi { v.push((lo, hi)); }
+            }
+        }
+        v
+    }
+    /// The pixels of a side that a stretch of the way lies on
+    fn part(&self, s: &RimSide, lit: (i32, i32)) -> Option<(i32, i32)> {
+        let (mut lo, mut hi) = (lit.0 as f32 - s.start, lit.1 as f32 - s.start);
+        if s.back { (lo, hi) = (-hi, -lo); }
+        let (lo, hi) = (max(s.from, int(lo.floor()) - 1), min(s.to, int(hi.ceil()) + 1));
+        (lo < hi).then_some((lo, hi))
+    }
+    /// Whether one end of the bar has light: 0 the left or upper one, 1 the other
+    fn endLit(&self, side: bool, end: usize, lit: &[(i32, i32)]) -> bool {
+        let Some([near, far]) = self.sides.get(0..2).map(|s| [s[0], s[1]]) else { return !self.open };
+        // the way round leads into the end on one side and out of it on the other
+        let (in_, out) = if (end == 1) != side { (near, far) } else { (far, near) };
+        let at = |s: &RimSide| s.along(if end == 0 { s.from } else { s.to }, 0.0);
+        let (from, to) = (at(&in_) - 2.0, at(&out) + 2.0);
+        lit.iter().any(|&(lo, hi)| { let (lo, hi) = (lo as f32, hi as f32); if from <= to { lo <= to && hi >= from } else { hi >= from || lo <= to } })
+    }
+    fn rect(&self, side: bool, from: i32, to: i32, top: i32, bottom: i32) -> RECT { if side { rc(top, from, bottom, to) } else { rc(from, top, to, bottom) } }
+}
+/// Where paintRim draws at that time. Pieces that touch are one
+pub fn rimAreas(b: &BarView, w: i32, h: i32, now: f64) -> Vec<RECT> {
+    let (way, side) = (rimWay(b, w, h, now), b.side());
+    let lit = way.lit(&b.d);
+    let mut v = Vec::new();
+    for s in &way.sides {
+        let (top, bottom) = if s.step > 0 { (s.first, s.first + s.deep) } else { (s.first + 1 - s.deep, s.first + 1) };
+        for &l in &lit { if let Some((from, to)) = way.part(s, l) { joinRect(&mut v, way.rect(side, from, to, top, bottom)); } }
+    }
+    for end in 0..2 {
+        if way.curve > 0 && way.endLit(side, end, &lit) { let from = if end == 0 { 0 } else { way.long - way.curve }; v.push(way.rect(side, from, from + way.curve, 0, way.thick)); }
+    }
+    v
+}
+/// Adds a rectangle; one that it overlaps on the same side of the bar grows instead
+pub fn joinRect(v: &mut Vec<RECT>, r: RECT) {
+    for o in v.iter_mut() {
+        let (across, down) = (o.top == r.top && o.bottom == r.bottom && o.left <= r.right && r.left <= o.right, o.left == r.left && o.right == r.right && o.top <= r.bottom && r.top <= o.bottom);
+        if across || down { *o = union(o, &r); return; }
+    }
+    v.push(r);
+}
+fn rimDots(way: &RimWay, w: i32, h: i32, side: bool, end: usize) -> Vec<RimDot> {
+    let (W, H, r, corner, round) = (w as f32, h as f32, way.r, way.corner, way.round);
+    let (sharp, wide) = (max(1.0, 1.6 * way.u), 9.0 * way.u);
+    let from = if end == 0 { 0 } else { way.long - way.curve };
+    let area = way.rect(side, from, from + way.curve, 0, way.thick);
+    let mut v = Vec::new();
+    for y in area.top..area.bottom {
+        for x in area.left..area.right {
+            let (X, Y) = (x as f32 + 0.5, y as f32 + 0.5);
+            let (dx, dy) = (depth(X, W, r), depth(Y, H, r));
+            let (in_, at) = if dx > 0.0 && dy > 0.0 { // a corner
+                let in_ = r - (dx * dx + dy * dy).sqrt();
+                if in_ <= -1.0 { continue; }
+                let turn = dy.atan2(dx) / 1.5707963; // 0 at the side, 1 at the top or bottom
+                let (left, top) = (X < W / 2.0, Y < H / 2.0);
+                (max(0.0, in_), if top { if left { round - corner * (1.0 - turn) } else { W - 2.0 * r + corner * (1.0 - turn) } }
+                    else if left { round - corner - (H - 2.0 * r) - corner * turn } else { W - 2.0 * r + corner + H - 2.0 * r + corner * turn })
+            } else {
+                let (up, down, l, e) = (Y, H - Y, X, W - X);
+                let least = min(min(up, down), min(l, e));
+                (least, if least == up { X - r } else if least == e { W - 2.0 * r + corner + Y - r } else if least == down { W - 2.0 * r + corner + H - 2.0 * r + corner + (W - r - X) } else { round - corner - (Y - r) })
+            };
+            let f = max(0.0, 1.0 - (in_ - sharp) / wide);
+            let k = if in_ < sharp { 1.0 } else { 0.5 * f * f };
+            if k > 0.002 { v.push(RimDot { x, y, along: max(0, min(way.n, int(at))), k }); }
+        }
+    }
+    v
+}
+pub fn paintRim(b: &BarView, a: &ShowArea, now: f64, kept: &mut RimKeep) {
+    let (d, side) = (&b.d, b.side());
+    let way = rimWay(b, a.w, a.h, now);
+    let (u, round, n) = (way.u, way.round, way.n);
     let white = rgb(1.0, 1.0, 1.0);
     let one = tone(if d.rimColour != 0 { colourOf(d.rimColour) } else { b.theme.accent });
     let two = if d.rimColour != 0 { mix(one, white, 0.4) } else { turned(one, 0.18) };
     let t = now * d.showSpeed as f64 / 100.0;
-    let n = max(1, int(round));
     static COLOUR: G<Vec<Tone>> = G::new(Vec::new());
     static LIGHT: G<Vec<f32>> = G::new(Vec::new());
     COLOUR.get().resize(n as usize + 1, Tone::default());
+    LIGHT.get().clear();
     LIGHT.get().resize(n as usize + 1, 0.0);
     let (colour, light) = (COLOUR.get().as_mut_ptr(), LIGHT.get().as_mut_ptr());
-    let where_ = (t * 460.0 * u as f64 / round as f64 % 1.0) as f32;
     let beat = 0.3 + 0.7 * (0.5 + 0.5 * (t * 1.7).sin() as f32);
     let mut turns = max(1.0, round / (1400.0 * u)); // how often all colours come
-    if !open { turns = (turns + 0.5).floor(); } // the end of the way round is its start
-    let lights = max(1, int(round / (1900.0 * u))) as f32; // a long bar gets several
+    if !way.open { turns = (turns + 0.5).floor(); } // the end of the way round is its start
+    let lights = way.lights;
+    let lit = way.lit(d);
     unsafe {
         let spotAt = |i: i32| {
             let x = i as f32 / n as f32;
             let (l, c) = if d.rim == 1 {
-                let mut behind = where_ * lights - x * lights;
+                let mut behind = way.at * lights - x * lights;
                 behind = (behind - behind.floor()) * round / lights / u; // in units
                 let k = max(0.0, 1.0 - behind / 420.0);
                 let ahead = round / lights / u - behind; // its front is short, but not cut off
@@ -694,83 +808,71 @@ pub fn paintRim(b: &BarView, a: &ShowArea, now: f64) {
             *light.offset(i as isize) = l;
             *colour.offset(i as isize) = c;
         };
-        let mut i = 0;
-        while i <= n { // four at a time: straight pieces, too short to see
-            spotAt(i);
-            if i != 0 {
-                let (from, to) = (*colour.offset(i as isize - 4), *colour.offset(i as isize));
-                let (dim, lit) = (*light.offset(i as isize - 4), *light.offset(i as isize));
-                let jump = (to.r - from.r).abs() + (to.g - from.g).abs() + (to.b - from.b).abs() > 0.15; // the front of a light
-                for k in 1..4 {
-                    if jump { spotAt(i - 4 + k); continue; }
-                    *colour.offset((i - 4 + k) as isize) = mix(from, to, k as f32 / 4.0);
-                    *light.offset((i - 4 + k) as isize) = dim + (lit - dim) * k as f32 / 4.0;
+        for &(lo, hi) in &lit {
+            let first = max(0, lo - 4) & !3;
+            let mut i = first;
+            while i <= hi { // four at a time: straight pieces, too short to see
+                spotAt(i);
+                if i != first {
+                    let (from, to) = (*colour.offset(i as isize - 4), *colour.offset(i as isize));
+                    let (dim, lit) = (*light.offset(i as isize - 4), *light.offset(i as isize));
+                    let jump = (to.r - from.r).abs() + (to.g - from.g).abs() + (to.b - from.b).abs() > 0.15; // the front of a light
+                    for k in 1..4 {
+                        if jump { spotAt(i - 4 + k); continue; }
+                        *colour.offset((i - 4 + k) as isize) = mix(from, to, k as f32 / 4.0);
+                        *light.offset((i - 4 + k) as isize) = dim + (lit - dim) * k as f32 / 4.0;
+                    }
                 }
+                i += 4;
             }
-            i += 4;
+            for i in i - 3..=hi { spotAt(i); }
         }
-        for i in n / 4 * 4 + 1..=n { spotAt(i); }
         let (sharp, wide) = (max(1.0, 1.6 * u), 9.0 * u);
-        let spot = |x: i32, y: i32, in_: f32, along: f32| {
-            if in_ < 0.0 { return; }
-            let i = max(0, min(n, int(along))) as isize;
-            if *light.offset(i) <= 0.004 { return; }
-            let k = if in_ < sharp { 1.0 } else { max(0.0, 1.0 - (in_ - sharp) / wide) };
-            put(&mut *a.px.offset(y as isize * a.stride as isize + x as isize), *colour.offset(i), *light.offset(i) * (if in_ < sharp { 1.0 } else { 0.5 * k * k }));
-        };
-        let band = min(rimBand(u), min(a.w, a.h));
-        if open {
-            let L = if b.side() { a.h } else { a.w };
-            static FULL: G<Vec<u32>> = G::new(Vec::new());
-            static SOFT: G<Vec<u32>> = G::new(Vec::new());
-            FULL.get().resize(L as usize, 0);
-            SOFT.get().resize(L as usize, 0);
-            let (full, soft) = (FULL.get().as_mut_ptr(), SOFT.get().as_mut_ptr());
-            for i in 0..L { let to = &mut *full.offset(i as isize); *to = 0; put(to, *colour.offset(min(i, n) as isize), *light.offset(min(i, n) as isize)); }
-            for k in 0..band {
-                let in_ = k as f32;
-                let f = max(0.0, 1.0 - (in_ - sharp) / wide);
-                let mut line = full as *const u32;
-                if in_ >= sharp {
-                    let q = int(128.0 * f * f + 0.5) as u32;
-                    if q == 0 { continue; }
-                    for i in 0..L as isize { let v = *full.offset(i); *soft.offset(i) = ((v & 0xFF00FF).wrapping_mul(q) >> 8 & 0xFF00FF) | ((v >> 8 & 0xFF00FF).wrapping_mul(q) & 0xFF00FF00); }
-                    line = soft;
+        let half = if way.open { 0.0 } else { 0.5 };
+        static FULL: G<Vec<u32>> = G::new(Vec::new());
+        static SOFT: G<Vec<u32>> = G::new(Vec::new());
+        FULL.get().resize(way.long as usize, 0);
+        SOFT.get().resize(way.long as usize, 0);
+        let (full, soft) = (FULL.get().as_mut_ptr(), SOFT.get().as_mut_ptr());
+        let mut parts = Vec::new(); // stretches that meet are drawn once
+        for s in &way.sides {
+            parts.clear();
+            for &l in &lit { if let Some((from, to)) = way.part(s, l) { joinRect(&mut parts, rc(from, 0, to, 1)); } }
+            for p in &parts {
+                for i in p.left..p.right {
+                    let at = max(0, min(n, int(s.along(i, half)))) as isize;
+                    let to = &mut *full.offset(i as isize);
+                    *to = 0;
+                    if *light.offset(at) > 0.004 { put(to, *colour.offset(at), *light.offset(at)); }
                 }
-                if !b.side() {
-                    let p = a.px.offset((if d.edge == 0 { k } else { a.h - 1 - k }) as isize * a.stride as isize);
-                    blendOver(p, p, line, L);
-                } else {
-                    let p = a.px.offset((if d.edge == 2 { a.w - 1 - k } else { k }) as isize);
-                    for i in 0..L as isize { let to = p.offset(i * a.stride as isize); blendOver(to, to, line.offset(i), 1); }
+                for k in 0..s.deep {
+                    let in_ = k as f32 + half;
+                    let f = max(0.0, 1.0 - (in_ - sharp) / wide);
+                    let mut line = full as *const u32;
+                    if in_ >= sharp {
+                        let q = int(128.0 * f * f + 0.5) as u32;
+                        if q == 0 { continue; }
+                        for i in p.left as isize..p.right as isize { let v = *full.offset(i); *soft.offset(i) = ((v & 0xFF00FF).wrapping_mul(q) >> 8 & 0xFF00FF) | ((v >> 8 & 0xFF00FF).wrapping_mul(q) & 0xFF00FF00); }
+                        line = soft;
+                    }
+                    let at = s.first + s.step * k;
+                    if !side {
+                        let to = a.px.offset(at as isize * a.stride as isize + p.left as isize);
+                        blendOver(to, to, line.offset(p.left as isize), p.right - p.left);
+                    } else {
+                        for i in p.left as isize..p.right as isize { let to = a.px.offset(i * a.stride as isize + at as isize); blendOver(to, to, line.offset(i), 1); }
+                    }
                 }
             }
-            return;
         }
-        let R = max(band, int(r.ceil()));
-        for y in 0..a.h {
-            let ends = y >= R && y < a.h - R && 2 * R < a.w;
-            let mut x = -1;
-            loop { // C++: for (x = 0; x < a.w; x++), with x moved on inside
-                x += 1;
-                if x >= a.w { break; }
-                if ends && x == band { x = a.w - band; }
-                let (X, Y) = (x as f32 + 0.5, y as f32 + 0.5);
-                let (dx, dy) = (depth(X, w, r), depth(Y, h, r));
-                if dx > 0.0 && dy > 0.0 { // a corner; the way round starts at the top left, after its curve
-                    let in_ = r - (dx * dx + dy * dy).sqrt();
-                    let turn = dy.atan2(dx) / 1.5707963; // 0 at the side, 1 at the top or bottom
-                    let (left, top) = (X < w / 2.0, Y < h / 2.0);
-                    let at = if top { if left { round - corner * (1.0 - turn) } else { w - 2.0 * r + corner * (1.0 - turn) } }
-                        else if left { round - corner - (h - 2.0 * r) - corner * turn } else { w - 2.0 * r + corner + h - 2.0 * r + corner * turn };
-                    if in_ > -1.0 { spot(x, y, max(0.0, in_), at); }
-                    continue;
-                }
-                let (up, down, l, e) = (Y, h - Y, X, w - X);
-                let least = min(min(up, down), min(l, e));
-                if least > band as f32 { if y >= band && y < a.h - band && x < a.w - band { x = max(x, a.w - band - 1); } continue; }
-                let at = if least == up { X - r } else if least == e { w - 2.0 * r + corner + Y - r } else if least == down { w - 2.0 * r + corner + h - 2.0 * r + corner + (w - r - X) } else { round - corner - (Y - r) };
-                spot(x, y, least, at);
+        if way.curve == 0 { return; }
+        let size = [a.w as u32, a.h as u32, way.r.to_bits(), u.to_bits(), side as u32];
+        if kept.size != size { kept.dots = [0, 1].map(|end| rimDots(&way, a.w, a.h, side, end)); kept.size = size; }
+        for end in 0..2 {
+            if !way.endLit(side, end, &lit) { continue; }
+            for p in &kept.dots[end] {
+                let l = *light.offset(p.along as isize);
+                if l > 0.004 { put(&mut *a.px.offset(p.y as isize * a.stride as isize + p.x as isize), *colour.offset(p.along as isize), l * p.k); }
             }
         }
     }

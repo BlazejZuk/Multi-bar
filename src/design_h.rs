@@ -452,8 +452,9 @@ pub struct BarCanvas {
     pub(crate) real_: i32,
     pub(crate) dropTarget_: bool, pub(crate) shown_: bool,
     pub(crate) mark_: [f32; 3],
+    pub(crate) rim_: RimKeep,
 }
-impl Default for BarCanvas { fn default() -> Self { BarCanvas { dc_: HDC::default(), bmp_: HBITMAP::default(), old_: HGDIOBJ::default(), out_: std::ptr::null_mut(), w_: 0, h_: 0, back_: vec![], mix_: vec![], front_: vec![], layer_: vec![], fx_: vec![], fxAt_: RECT::default(), image_: PictureLayer::new(), drawing_: PictureLayer::new(), bar_: RECT::default(), design_: Design::default(), theme_: Theme::new(), dpi_: 0, real_: 0, dropTarget_: false, shown_: false, mark_: [0.0; 3] } } }
+impl Default for BarCanvas { fn default() -> Self { BarCanvas { dc_: HDC::default(), bmp_: HBITMAP::default(), old_: HGDIOBJ::default(), out_: std::ptr::null_mut(), w_: 0, h_: 0, back_: vec![], mix_: vec![], front_: vec![], layer_: vec![], fx_: vec![], fxAt_: RECT::default(), image_: PictureLayer::new(), drawing_: PictureLayer::new(), bar_: RECT::default(), design_: Design::default(), theme_: Theme::new(), dpi_: 0, real_: 0, dropTarget_: false, shown_: false, mark_: [0.0; 3], rim_: RimKeep::default() } } }
 impl BarCanvas {
     pub fn dc(&self) -> HDC { self.dc_ }
     pub fn pixels(&self) -> *const u32 { self.out_ }
