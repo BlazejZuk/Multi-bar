@@ -4,12 +4,18 @@
 // probe post CLASS MESSAGE WPARAM LPARAM: a message from a stranger to the first window of that class, and to message-only ones
 // probe crash CLASS     lets the program of that window run into memory that is not there, as a real fault does
 // probe during X Y TITLE A B: a click while that window comes to the front (below)
+// probe keys CODE ...    presses keys one after the other, by their number; s, c, w, a before it for Shift, Ctrl, Windows, Alt
 // probe pid CLASS       the number of the program that window belongs to
+// probe access CLASS [N]  what a screen reader gets to know about the first window of that class, or the Nth from 0: number|role|state|name|value|about|rect
+// probe press CLASS N NAME  presses the button with that name there, as a screen reader does;  probe reach ... brings the keyboard to it
 #![allow(non_snake_case)]
 use rb::common::*;
 use std::io::Write;
 use std::os::windows::ffi::OsStrExt;
-use windows::core::{w as wz, BOOL};
+use windows::core::{w as wz, Interface, BOOL, BSTR};
+use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
+use windows::Win32::System::Variant::VARIANT;
+use windows::Win32::UI::Accessibility::{AccessibleObjectFromWindow, IAccessible, SELFLAG_TAKEFOCUS};
 use windows::Win32::System::Threading::{CreateRemoteThread, OpenProcess, Sleep, PROCESS_ALL_ACCESS};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
@@ -40,6 +46,52 @@ unsafe extern "system" fn mons(h: HMONITOR, _: HDC, _: *mut RECT, _: LPARAM) -> 
     Line::new().t(&format!("{},{},{},{} work bottom {}\r\n", i.rcMonitor.left, i.rcMonitor.top, i.rcMonitor.right, i.rcMonitor.bottom, i.rcWork.bottom)).print();
     BOOL(1)
 }
+/// The window a screen reader would ask, among all of that class
+unsafe fn speaker(class: &WString, nth: i32) -> Option<(HWND, IAccessible)> {
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let mut h = HWND::default();
+        let mut left = nth;
+        loop {
+            h = FindWindowExW(None, Some(h), &class.h(), PCWSTR::null()).ok()?;
+            if IsWindowVisible(h).as_bool() { if left == 0 { break; } left -= 1; }
+        }
+        let mut p = std::ptr::null_mut();
+        if let Err(e) = AccessibleObjectFromWindow(h, OBJID_CLIENT.0 as u32, &IAccessible::IID, &mut p) { Line::new().t(&format!("no object: {e}\r\n")).print(); return None; }
+        if p.is_null() { None } else { Some((h, IAccessible::from_raw(p))) }
+    }
+}
+unsafe fn access(v: &[WString]) {
+    unsafe {
+        let Some((_, a)) = speaker(&v[2], v.get(3).map_or(0, |n| n.toi())) else { return };
+        let text = |t: windows::core::Result<BSTR>| WString(t.map(|t| t.to_vec()).unwrap_or_default());
+        let count = a.accChildCount().unwrap_or(-1);
+        let on = a.accFocus().ok().and_then(|f| wholeOf(&f)).unwrap_or(0);
+        Line::new().ls(&text(a.get_accName(&VARIANT::from(0)))).t(&format!(" has {count}, the keyboard is at {on}\r\n")).print();
+        for i in 1..=count {
+            let c = VARIANT::from(i);
+            let n = |t: windows::core::Result<VARIANT>| t.ok().and_then(|t| wholeOf(&t)).unwrap_or(-1);
+            let (mut x, mut y, mut w, mut h) = (0, 0, 0, 0);
+            let _ = a.accLocation(&mut x, &mut y, &mut w, &mut h, &c);
+            let clean = |t: WString| WString(t.iter().map(|&c| if c < 32 { b' ' as u16 } else { c }).collect());
+            Line::new().t(&format!("{i}|{}|{:x}|", n(a.get_accRole(&c)), n(a.get_accState(&c)))).ls(&clean(text(a.get_accName(&c)))).t("|").ls(&clean(text(a.get_accValue(&c)))).t("|").ls(&clean(text(a.get_accDescription(&c))))
+                .t(&format!("|{x},{y},{w},{h}\r\n")).print();
+        }
+    }
+}
+unsafe fn ask(v: &[WString], press: bool) {
+    unsafe {
+        let Some((_, a)) = speaker(&v[2], v[3].toi()) else { return };
+        for i in 1..=a.accChildCount().unwrap_or(0) {
+            let c = VARIANT::from(i);
+            if !a.get_accName(&c).is_ok_and(|n| n.to_vec() == *v[4]) { continue; }
+            let done = if press { a.accDoDefaultAction(&c) } else { a.accSelect(SELFLAG_TAKEFOCUS as i32, &c) };
+            Line::new().t(&match done { Ok(()) => "done\r\n".to_string(), Err(e) => format!("refused: {e}\r\n") }).print();
+            return;
+        }
+        Line::new().t("not there\r\n").print();
+    }
+}
 fn main() {
     let v: Vec<WString> = std::env::args_os().map(|a| WString(a.encode_wide().collect())).collect();
     let c = v.len();
@@ -47,6 +99,8 @@ fn main() {
     let n = |i: usize| v[i].toi();
     unsafe {
         if *m == "list" { let _ = EnumWindows(Some(list), LPARAM(0)); }
+        if *m == "access" { access(&v); }
+        if *m == "press" || *m == "reach" { ask(&v, *m == "press"); }
         if *m == "mons" { let _ = EnumDisplayMonitors(None, None, Some(mons), LPARAM(0)); }
         if *m == "put" { // put <title> <x> <y> <1 normal, 3 maximized, 6 minimized>: moves a window as Windows does when a monitor goes
             let h = FindWindowW(wz!("TestApp"), &v[2].h()).unwrap_or_default();
@@ -67,6 +121,18 @@ fn main() {
                     let _ = CreateRemoteThread(p, None, 0, Some(nowhere), None, 0, None);
                     let _ = CloseHandle(p);
                 }
+            }
+        }
+        if *m == "keys" { // keys CODE ...: to the window in front, also where the display gives them to another. s, c, w or a before the number: with Shift, Ctrl, Windows, Alt
+            for t in &v[2..] {
+                let held: Vec<u8> = t.iter().take_while(|&&c| c >= b'a' as u16).map(|&c| match c as u8 { b's' => VK_SHIFT.0, b'c' => VK_CONTROL.0, b'w' => VK_LWIN.0, _ => VK_MENU.0 } as u8).collect();
+                let k = t.substr(held.len()).toi() as u8;
+                for &h in &held { keybd_event(h, 0, KEYBD_EVENT_FLAGS(0), 0); }
+                keybd_event(k, 0, KEYBD_EVENT_FLAGS(0), 0);
+                Sleep(30);
+                keybd_event(k, 0, KEYEVENTF_KEYUP, 0);
+                for &h in held.iter().rev() { keybd_event(h, 0, KEYEVENTF_KEYUP, 0); }
+                Sleep(250);
             }
         }
         if *m == "wheel" { to(n(2), n(3)); mouse_event(MOUSEEVENTF_WHEEL, 0, 0, n(4), 0); Sleep(100); } // wheel X Y <120 is one step up>

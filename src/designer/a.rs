@@ -9,7 +9,7 @@ use std::ffi::c_void;
 use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWINDOWATTRIBUTE};
 use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
 use windows::Win32::System::SystemInformation::{GetLocalTime, GetTickCount64};
-use windows::Win32::UI::Input::KeyboardAndMouse::{VK_BACK, VK_DELETE, VK_END, VK_ESCAPE, VK_HOME, VK_LEFT, VK_RETURN, VK_RIGHT};
+use windows::Win32::UI::Input::KeyboardAndMouse::{VIRTUAL_KEY, VK_BACK, VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_LEFT, VK_NEXT, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_UP};
 
 // ---- input and drawing basics -------------------------------------------------------
 fn pxd(v: f64) -> i32 { lround(v * g_dpi.v() as f64 / 96.0) }
@@ -35,6 +35,12 @@ pub(super) fn loadLook() {
         g_look.set(Look { bg: c(24, 25, 29), side: c(31, 32, 37), card: c(39, 40, 46), cardHot: c(49, 51, 59), line: c(57, 59, 68), text: c(240, 241, 245),
                           dim: c(154, 157, 168), accent: c(96, 150, 255), onAccent: c(12, 16, 28), field: c(29, 30, 35), light: false });
     }
+    let k = contrastNow();
+    if let Some(k) = k { // everything is drawn in the colours that somebody chose for high contrast, and the cards get a line around them
+        g_look.set(Look { bg: k.back, side: k.back, card: k.back, cardHot: k.tint(), line: k.text, text: k.text, dim: k.text, accent: k.mark, onAccent: k.onMark, field: k.back, light: contrastOf(k.back, c(0, 0, 0)) > 4.5 });
+        light = g_look.v().light as u32;
+    }
+    g_plain.set(k.is_some());
     let dark = windows::core::BOOL((light == 0) as i32);
     unsafe { let _ = DwmSetWindowAttribute(g_wnd.v(), DWMWINDOWATTRIBUTE(20) /* dark title bar */, &dark as *const _ as *const c_void, std::mem::size_of_val(&dark) as u32); }
 }
@@ -46,7 +52,13 @@ pub fn inside(r: &RECT) -> bool {
     ptIn(r, p) && ptIn(&g_clip.v(), p)
 }
 pub fn drawn(r: &RECT) -> bool { intersect(r, &g_paint.v()).is_some() }
-pub fn clicked(r: &RECT) -> bool { g_in.get().pressed && inside(r) }
+/// The mouse was pressed on it. For what the keyboard has no use for, such as a scroll bar; all else asks `clicked`.
+pub fn hit(r: &RECT) -> bool { g_in.get().pressed && inside(r) }
+pub fn clicked(r: &RECT) -> bool {
+    stop(r, Role::Button, "", "", false); // unless it has said already what it is
+    if hit(r) { hold(r, false); return true; }
+    pushed(r)
+}
 /// What of r may be drawn: inside g_clip, g_paint and the picture
 fn mayDraw(r: &RECT) -> Option<RECT> {
     let c = intersect(&g_clip.v(), &g_paint.v())?;
@@ -190,17 +202,22 @@ fn blendOf(a: Color, b: Color, k: f32) -> Color {
 pub fn button(t: impl Ws, r: &RECT, strong: bool, enabled: bool) -> bool {
     let hot = enabled && inside(r);
     let l = g_look.v();
+    let t = t.ws();
+    let was = restingStops(!enabled || restingNow());
+    stop(r, Role::Button, &t, "", false);
+    restingStops(was);
     box_(r, 6.0, if !enabled { l.side }
                  else if strong { if hot { Color::argb(255, min(255, l.accent.GetR() + 18), min(255, l.accent.GetG() + 18), 255) } else { l.accent } }
                  else if hot { l.cardHot } else { l.card });
     if !strong { outline(r, 6.0, l.line, 1.0); }
-    say(t, r, if !enabled { l.dim } else if strong { l.onAccent } else { l.text }, 1, 13.0, strong, false);
+    say(&t, r, if !enabled { l.dim } else if strong { l.onAccent } else { l.text }, 1, 13.0, strong, false);
     enabled && clicked(r)
 }
 pub fn toggle(r: &RECT, on: bool) -> bool { // draws at the right end of r, all of r reacts
     let (w, h) = (px(38), px(20));
     let (x, y) = (r.right - w, (r.top + r.bottom - h) / 2);
     let l = g_look.v();
+    stop(r, Role::Switch, "", "", on);
     let way = eased(&rect(x, y, w, h), if on { 1.0 } else { 0.0 });
     box_(&rect(x, y, w, h), 10.0, blendOf(l.field, l.accent, way));
     if way < 0.5 { outline(&rect(x, y, w, h), 10.0, l.dim, 1.0); }
@@ -218,6 +235,8 @@ pub fn segments(names: &[WString], r: &RECT, on: i32) -> i32 { // the one that w
     for t in names { need = max(need, widthOf(t, size, false) + px(10)); }
     if need * n > r.right - r.left { size = 11.0; }
     box_(r, 6.0, l.field);
+    if g_plain.v() { outline(r, 6.0, l.line, 1.0); }
+    let _all = together();
     if on >= 0 && on < n {
         let at = eased(r, on as f32);
         let mut q = rc(r.left + ((r.right - r.left) as f32 * at / n as f32) as i32, r.top, r.left + ((r.right - r.left) as f32 * (at + 1.0) / n as f32) as i32, r.bottom);
@@ -229,6 +248,7 @@ pub fn segments(names: &[WString], r: &RECT, on: i32) -> i32 { // the one that w
         inflate(&mut q, -px(2), -px(2));
         if i == on {}
         else if inside(&q) { box_(&q, 5.0, l.cardHot); }
+        stop(&q, Role::Choice, &names[i as usize], "", i == on);
         say(&names[i as usize], &q, if i == on { l.onAccent } else { l.text }, 1, size, i == on, false);
         if clicked(&q) { hit = i; }
     }
@@ -236,74 +256,134 @@ pub fn segments(names: &[WString], r: &RECT, on: i32) -> i32 { // the one that w
 }
 
 // Text box. Returns true when Enter was pressed or the box was left with a new text.
-static g_replaceAll: G<bool> = G::new(false); // the next key replaces what is there, as after a click in an address bar
+static g_anchor: G<usize> = G::new(0); // what is selected goes from there to g_caret
+static g_cut: G<bool> = G::new(false); // the next picture takes it out
+fn selection() -> (usize, usize) { let n = g_typed.get().size(); (min(n, min(g_anchor.v(), g_caret.v())), min(n, max(g_anchor.v(), g_caret.v()))) }
+fn dropSelected() -> bool {
+    let (from, to) = selection();
+    if from == to { return false; }
+    g_typed.get().erase(from, to - from);
+    g_caret.set(from);
+    g_anchor.set(from);
+    true
+}
+/// What is selected in the text box; cut: and takes it out
+pub(super) fn selectedText(cut: bool) -> WString {
+    let (from, to) = selection();
+    let t = g_typed.get().substrn(from, to - from);
+    if cut { g_cut.set(true); }
+    t
+}
+/// The keyboard goes into a text box with that text. all: the next key replaces it, as after a click in an address bar
+pub(super) fn typeIn(id: &str, text: &WString, all: bool) {
+    g_focus.set(id.ws());
+    g_typed.set(text.clone());
+    g_caret.set(text.size());
+    g_anchor.set(if all { 0 } else { text.size() });
+    g_cut.set(false);
+}
+fn wordEdge(t: &WString, at: usize, by: i32) -> usize { // the start of the word before, or of the one after
+    let gap = |i: usize| t[i] == b' ' as u16;
+    let mut i = at;
+    if by < 0 { while i > 0 && gap(i - 1) { i -= 1; } while i > 0 && !gap(i - 1) { i -= 1; } }
+    else { while i < t.size() && !gap(i) { i += 1; } while i < t.size() && gap(i) { i += 1; } }
+    i
+}
 pub fn textBox(id: impl Ws, r: &RECT, value: &mut WString, live: bool, hint: impl Ws, align: i32) -> bool {
     let id = id.ws();
+    let hint = hint.ws();
     let mut align = align;
     let mut mine = *g_focus.get() == id;
     let mut done = false;
-    if clicked(r) && !mine {
-        g_focus.set(id);
-        g_typed.set(value.clone());
-        g_caret.set(g_typed.get().size());
-        g_replaceAll.set(!live);
+    stop(r, Role::Edit, &hint, if mine { g_typed.get().clone() } else { value.clone() }, false);
+    let first = hit(r) && !mine;
+    let begins = !mine && holds(r) && (g_enter.v() || (g_focus.get().empty() && g_in.get().chars.iter().any(|&c| c > 32)));
+    if first || begins {
+        typeIn(&id.text(), value, !live || begins);
+        hold(r, false);
         mine = true;
         g_again.set(true);
-    } else if g_in.get().pressed && mine && !inside(r) {
+    } else if mine && (g_leave.v() || (g_in.get().pressed && !inside(r))) {
         done = *value != *g_typed.get();
         *value = g_typed.get().clone();
         g_focus.get().clear();
         mine = false;
     }
     if mine {
-        let (mut typed, mut caret) = (g_typed.get(), g_caret.get());
-        let was = typed.clone();
-        for &c in g_in.get().chars.iter() {
+        hold(r, false);
+        let was = g_typed.copy();
+        if g_cut.take() { dropSelected(); }
+        let chars = g_in.get().chars.clone();
+        for &c in chars.iter() {
             if c < 32 { continue; }
-            if g_replaceAll.v() { typed.clear(); *caret = 0; g_replaceAll.set(false); }
-            if typed.size() < 300 { typed.0.insert(*caret, c); *caret += 1; }
+            dropSelected();
+            let at = g_caret.v();
+            if g_typed.get().size() < 300 { g_typed.get().0.insert(at, c); g_caret.set(at + 1); g_anchor.set(at + 1); }
         }
-        let key = g_in.get().key;
-        if key != 0 {
-            let is = |k: windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY| key == k.0 as i32;
-            if is(VK_BACK) && g_replaceAll.v() { typed.clear(); *caret = 0; }
-            else if is(VK_BACK) && *caret != 0 { *caret -= 1; typed.erase(*caret, 1); }
-            if is(VK_DELETE) && *caret < typed.size() { typed.erase(*caret, 1); }
-            if is(VK_LEFT) && *caret != 0 { *caret -= 1; }
-            if is(VK_RIGHT) && *caret < typed.size() { *caret += 1; }
-            if is(VK_HOME) { *caret = 0; }
-            if is(VK_END) { *caret = typed.size(); }
-            g_replaceAll.set(false);
-            if is(VK_ESCAPE) { g_focus.get().clear(); return false; }
-            if is(VK_RETURN) { *value = typed.clone(); g_focus.get().clear(); done = true; }
+        let key = VIRTUAL_KEY(g_in.get().key as u16);
+        if key != VIRTUAL_KEY(0) {
+            let (ctrl, shift) = (g_in.get().ctrl, g_in.get().shift);
+            let (typed, caret) = (g_typed.copy(), g_caret.v());
+            let (from, to) = selection();
+            let back = |at: usize| if ctrl { wordEdge(&typed, at, -1) } else { at.saturating_sub(1) };
+            let on = |at: usize| if ctrl { wordEdge(&typed, at, 1) } else { min(at + 1, typed.size()) };
+            let some = from != to;
+            let goes = match key {
+                VK_LEFT => Some(if some && !shift { from } else { back(caret) }),
+                VK_RIGHT => Some(if some && !shift { to } else { on(caret) }),
+                VK_HOME => Some(0),
+                VK_END => Some(typed.size()),
+                _ => None,
+            };
+            if key == VIRTUAL_KEY(b'A' as u16) && ctrl { g_anchor.set(0); g_caret.set(typed.size()); }
+            if let Some(to) = goes { g_caret.set(to); if !shift { g_anchor.set(to); } }
+            if key == VK_BACK && !dropSelected() { g_anchor.set(back(caret)); dropSelected(); }
+            if key == VK_DELETE && !dropSelected() { g_anchor.set(on(caret)); dropSelected(); }
+            if key == VK_ESCAPE { g_focus.get().clear(); return false; }
+            if key == VK_RETURN { *value = typed; g_focus.get().clear(); done = true; }
         }
-        if live && was != *typed { *value = typed.clone(); done = true; }
+        let typed = g_typed.copy();
+        if live && was != typed { *value = typed.clone(); done = true; }
+        if was != typed { stopSays(r, &typed); }
     }
     let l = g_look.v();
     box_(r, 5.0, l.field);
     outline(r, 5.0, if mine { l.accent } else if inside(r) { l.dim } else { l.line }, 1.0);
     let q = rc(r.left + px(8), r.top, r.right - px(8), r.bottom);
     let shown: WString = if mine { g_typed.get().clone() } else { value.clone() };
-    if shown.empty() && !mine { say(hint, &q, l.dim, align, 12.0, false, false); }
+    if shown.empty() && !mine { say(&hint, &q, l.dim, align, 12.0, false, false); }
     let w = widthAsIs(&shown, 12.0, false);
-    let over = if mine { max(0, w - (q.right - q.left)) } else { 0 };
+    let upTo = |n: usize| widthAsIs(shown.substrn(0, n), 12.0, false);
+    // A long text moves along with the place where one types
+    let over = if mine && w > q.right - q.left { max(0, min(w - (q.right - q.left), upTo(g_caret.v()) - (q.right - q.left) * 3 / 4)) } else { 0 };
+    let long = mine && w > q.right - q.left;
+    let mut t = q;
+    if long { t.left -= over; align = 0; t.right = t.left + w + px(20); }
+    let x = if align == 1 { (q.left + q.right - w) / 2 } else { t.left };
+    if mine { // the mouse selects as well
+        if hit(r) && (live || !first) { g_active.set(&id + "|text"); }
+        if *g_active.get() == &id + "|text" && (g_in.get().down || g_in.get().pressed) {
+            let p = g_in.get().p.x;
+            let mut at = 0;
+            while at < shown.size() && x + (upTo(at) + upTo(at + 1)) / 2 < p { at += 1; }
+            if g_in.get().pressed && !g_in.get().shift { g_anchor.set(at); }
+            g_caret.set(at);
+        }
+    }
     let Some(g) = gg() else { return done }; // C++ has no picture without it either
     let old = Region::new();
     g.GetClip(&old);
     g.IntersectClip(Rect::new(q.left, q.top, q.right - q.left, q.bottom - q.top));
-    let mut t = q;
-    if over != 0 { t.left -= over; align = 0; t.right = t.left + w + px(20); }
-    let x = if align == 1 { (q.left + q.right - w) / 2 } else { t.left };
-    if mine && g_replaceAll.v() {
-        let sel = rc(x, q.top + px(5), x + w, q.bottom - px(5));
+    let (from, to) = if mine { selection() } else { (0, 0) };
+    if from != to {
+        let (from, to) = (x + upTo(from), x + upTo(to));
         let b = SolidBrush::new(Color::argb(90, l.accent.GetR(), l.accent.GetG(), l.accent.GetB()));
-        g.FillRectangle(&b, sel.left, sel.top, sel.right - sel.left, sel.bottom - sel.top);
+        g.FillRectangle(&b, from, q.top + px(5), to - from, q.bottom - q.top - px(10));
     }
     sayAsIs(&shown, &t, l.text, align, 12.0, false, false);
     if mine {
-        let c = x + widthAsIs(g_typed.get().substrn(0, g_caret.v()), 12.0, false);
         let b = SolidBrush::new(l.text);
-        g.FillRectangle(&b, c, q.top + px(6), max(1, px(1)), (q.bottom - q.top) - px(12));
+        g.FillRectangle(&b, x + upTo(g_caret.v()), q.top + px(6), max(1, px(1)), (q.bottom - q.top) - px(12));
     }
     g.SetClipRegion(&old);
     done
@@ -311,10 +391,26 @@ pub fn textBox(id: impl Ws, r: &RECT, value: &mut WString, live: bool, hint: imp
 
 pub fn slider(id: impl Ws, r: &RECT, v: &mut i32, lo: i32, hi: i32) -> bool {
     let id = id.ws();
-    if clicked(r) { g_active.set(id.clone()); }
+    stop(r, Role::Slider, "", ws!("{}", *v), false);
+    if hit(r) { hold(r, false); g_active.set(id.clone()); }
     let (a, b, was) = (r.left + px(7), r.right - px(7), *v);
     let mine = *g_active.get() == id;
-    if mine && (g_in.get().down || g_in.get().released) {
+    let key = keyOn(r);
+    let to = match key { // a tenth at a time with the page keys
+        VK_LEFT | VK_DOWN => *v - 1,
+        VK_RIGHT | VK_UP => *v + 1,
+        VK_PRIOR => *v + max(1, (hi - lo) / 10),
+        VK_NEXT => *v - max(1, (hi - lo) / 10),
+        VK_HOME => lo,
+        VK_END => hi,
+        _ => *v,
+    };
+    if key != VIRTUAL_KEY(0) && (to != *v || key == VK_HOME || key == VK_END) { // one step for undo, until the key comes up
+        *v = max(lo, min(hi, to));
+        g_active.set(id.clone());
+        g_sliding.set(true);
+        keyDone();
+    } else if mine && !g_sliding.v() && (g_in.get().down || g_in.get().released) {
         *v = max(lo, min(hi, lo + lround((g_in.get().p.x - a) as f64 / max(1, b - a) as f64 * (hi - lo) as f64)));
     }
     let l = g_look.v();

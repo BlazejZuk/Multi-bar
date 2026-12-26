@@ -471,10 +471,11 @@ fn allPictures(r: &RECT, mut y: i32) -> i32 {
     let (w, h, n) = ((r.right - r.left - gap * (cols - 1)) / cols, px(78), all.get().len() as i32);
     y += heading(r, y, "Your pictures", "Click one to use it again. A drawing goes over the picture, so both can be on the bar.");
     let show = if more.v() { n } else { min(n, cols * 2) };
+    let row = together();
     for i in 0..show {
         let name = all.get()[i as usize].name.clone();
         let q = rect(r.left + i % cols * (w + gap), y + i / cols * (h + gap), w, h);
-        if q.bottom < g_clip.v().top || q.top > g_clip.v().bottom { continue; }
+        if away(&q) { continue; }
         let use_ = if isDrawing(&name) { txt!(drawing) } else { txt!(image) };
         let (on, hot) = (*g_d.get().txt(use_) == name, inside(&q));
         let x = rc(q.right - px(24), q.top + px(4), q.right - px(4), q.top + px(24));
@@ -492,6 +493,10 @@ fn allPictures(r: &RECT, mut y: i32) -> i32 {
             say(tr(pictureTitle(&name)) + (if d != 0 { " \u{25B8}" } else { "" }), &rc(q.left + px(8), q.top + px(55), q.right - px(6), q.bottom - px(3)), look.text, 0, 11.0, false, false);
             if hot { box_(&x, 4.0, if inside(&x) { Color::rgb(196, 43, 28) } else { look.side }); say("\u{00D7}", &x, if inside(&x) { Color::rgb(255, 255, 255) } else { look.text }, 1, 14.0, false, false); }
         }
+        let title = tr(pictureTitle(&name));
+        label("Your pictures", "");
+        stop(&q, Role::Tile, &title, "", on);
+        called(tr1("%1: delete", &title));
         if clicked(&x) {
             g_later.set(Some(Box::new(move || {
                 let mut used = false;
@@ -507,6 +512,8 @@ fn allPictures(r: &RECT, mut y: i32) -> i32 {
             })));
         } else if clicked(&q) { *g_d.get().txtMut(use_) = if on { WString::new() } else { name }; }
     }
+    drop(row);
+    label("", "");
     y += (show + cols - 1) / cols * (h + gap);
     if n > cols * 2 {
         let t = if more.v() { tr("Show fewer") } else { tr1("Show all %1", ws!("{}", n)) };
@@ -522,6 +529,7 @@ fn toolOf(n: i32) -> Tool { [Tool::Pen, Tool::Soft, Tool::Neon, Tool::Spray, Too
 fn flip(x: &mut i32, y: i32, line: i32, t: &str, v: bool) -> bool {
     let q = rect(*x, y, widthOf(t, 12.0, false) + px(48), line);
     say(t, &q, g_look.v().text, 0, 12.0, false, false);
+    called(t);
     let now = if toggle(&q, v) { !v } else { v };
     *x = q.right + px(14);
     now
@@ -530,7 +538,10 @@ fn flip(x: &mut i32, y: i32, line: i32, t: &str, v: bool) -> bool {
 fn slide(x: &mut i32, y: i32, line: i32, t: &str, id: &str, v: &mut i32, lo: i32, hi: i32, unit: &str) {
     let w = widthOf(t, 12.0, false) + px(6);
     say(t, &rect(*x, y, w, line), g_look.v().dim, 0, 12.0, false, false);
-    slider(id, &rect(*x + w, y, px(120), line), v, lo, hi);
+    let q = rect(*x + w, y, px(120), line);
+    called(t);
+    stop(&q, Role::Slider, "", ws!("{}{}", *v, unit), false);
+    slider(id, &q, v, lo, hi);
     say(ws!("{}{}", *v, unit), &rect(*x + w + px(126), y, px(52), line), g_look.v().text, 0, 12.0, false, false);
     *x += w + px(182);
 }
@@ -541,6 +552,7 @@ fn swatch(x: &mut i32, y: i32, line: i32, d: i32, c: u32, on: bool) -> bool {
     box_(&q, 13.0, solid(c));
     outline(&q, 13.0, if on { look.accent } else if inside(&q) { look.dim } else { look.line }, if on { 3.0 } else { 1.0 });
     *x += d + px(5);
+    stop(&q, Role::Tile, colourName(solid(c)), "", on);
     clicked(&q)
 }
 pub fn customPage(r: &RECT, mut y: i32) -> i32 {
@@ -571,6 +583,7 @@ pub fn customPage(r: &RECT, mut y: i32) -> i32 {
 
     // Tools
     static tools: L<Vec<WString>> = L::new(|| ["Pencil", "Soft brush", "Neon", "Spray", "Eraser", "Line", "Box", "Circle", "Fill", "Stamp", "Text"].iter().map(|t| w(t)).collect());
+    label("Tool", "");
     let hit = segments(&tools.get(), &rect(r.left, y, min(wide, px(880)), line), g_ink.get().tool as i32);
     static other: G<f32> = G::new(28.0); // stamps and text have a size of their own
     let prints = |t: Tool| t == Tool::Stamp || t == Tool::Text;
@@ -586,12 +599,15 @@ pub fn customPage(r: &RECT, mut y: i32) -> i32 {
     const colours: [u32; 13] = [0xFFFFFF, 0x9AA0A6, 0x202124, 0xFF3B30, 0xFF7A1A, 0xFFC400, 0x7ED321, 0x10B981, 0x00D5FF, 0x2F6BFF, 0x7C4DFF, 0xFF4FD8, 0x8B5A2B];
     let (mut x, d) = (r.left, px(26));
     let mut known = false;
+    label("Colour", "");
+    let all = together();
     for c in colours {
         let on = !g_ink.get().rainbow && c == g_ink.get().colour;
         known |= on;
         if swatch(&mut x, y, line, d, c, on) { let mut ink = g_ink.get(); ink.colour = c; ink.rainbow = false; if ink.tool == Tool::Eraser { ink.tool = Tool::Pen; } }
     }
     if !known && !g_ink.get().rainbow { swatch(&mut x, y, line, d, g_ink.get().colour, true); }
+    drop(all);
     if button("Other\u{2026}", &rect(x, y, px(68), line), false, true) { g_later.set(Some(Box::new(|| {
         static own: G<[COLORREF; 16]> = G::new([COLORREF(0); 16]);
         let colour = g_ink.get().colour;
@@ -612,6 +628,7 @@ pub fn customPage(r: &RECT, mut y: i32) -> i32 {
     g_ink.get().mirror = v;
     y += line + gap;
 
+    label("Draw on the bar", "");
     // What only some tools have. The line is always there, so that the paper stays in its place.
     x = r.left;
     let tool = g_ink.get().tool;
@@ -653,8 +670,10 @@ pub fn customPage(r: &RECT, mut y: i32) -> i32 {
     x += px(40);
     let middle = g_from.v() + wide as f32 / g_zoomed.v() as f32 / 2.0;
     let (most, was) = (max(1, px(300) / max(1, across())), g_zoomed.v());
+    called("Zoom out");
     if button("\u{2212}", &rect(x, y, line, line), false, g_zoomed.v() > 1) { g_zoomed.set(g_zoomed.v() - 1); }
     x += line + px(4);
+    called("Zoom in");
     if button("+", &rect(x, y, line, line), false, g_zoomed.v() < most) { g_zoomed.set(g_zoomed.v() + 1); }
     x += line + px(16);
     g_zoomed.set(max(1, min(most, g_zoomed.v())));
@@ -682,7 +701,8 @@ pub fn customPage(r: &RECT, mut y: i32) -> i32 {
         ink.colour = min(255u32, (c >> 16 & 255) * 255 / a) << 16 | min(255u32, (c >> 8 & 255) * 255 / a) << 8 | min(255u32, (c & 255) * 255 / a);
         ink.rainbow = false;
     }
-    if clicked(&sheet) {
+    words(&sheet, "Your drawing", "It needs the mouse. A picture can be chosen above without one.");
+    if crate::designer::hit(&sheet) {
         g_active.set(w("paper"));
         let p = onPaper(g_in.get().p);
         g_paper.get().down(&g_ink.get(), p);
@@ -697,7 +717,7 @@ pub fn customPage(r: &RECT, mut y: i32) -> i32 {
     if shows < along() * zoomed { // all of the bar, and which part of it shows above
         let h = max(px(12), min(px(28), across() * wide / along()));
         let all = rect(r.left, y, wide, h);
-        if clicked(&all) { g_active.set(w("paperPart")); }
+        if crate::designer::hit(&all) { g_active.set(w("paperPart")); }
         if *g_active.get() == "paperPart" {
             g_from.set((g_in.get().p.x - all.left) as f32 / wide as f32 * along() as f32 - shows as f32 / zoomed as f32 / 2.0);
             g_from.set(max(0.0f32, min(g_from.v(), along() as f32 - shows as f32 / zoomed as f32)));
@@ -730,8 +750,10 @@ pub fn customPage(r: &RECT, mut y: i32) -> i32 {
     x += if n > 1 { px(90) } else { px(236) };
     let mut changed = false;
     if n > 1 {
+        called("The picture before");
         if button("\u{2039}", &rect(x, y, line, line), false, true) { let mut paper = g_paper.get(); paper.at = (paper.at + n - 1) % n; }
         x += line + px(4);
+        called("The next picture");
         if button("\u{203A}", &rect(x, y, line, line), false, true) { let mut paper = g_paper.get(); paper.at = (paper.at + 1) % n; }
         x += line + gap;
     }

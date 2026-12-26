@@ -48,6 +48,8 @@ fn deskPicture(r: &RECT, y: i32, high: i32) -> i32 {
     box_(&rect(r.left, y, r.right - r.left, high), 10.0, lk().card);
     let mut stacked = false; // then the names go into the pictures
     for m in &monitors { for o in &monitors { stacked |= o.rc.top >= m.rc.bottom; } }
+    let _all = together();
+    label("Monitor", "");
     for m in &monitors {
         let q = rc(left + ((m.rc.left - all.left) as f64 * k) as i32 + px(3), y + px(14) + ((m.rc.top - all.top) as f64 * k) as i32 + px(3),
                    left + ((m.rc.right - all.left) as f64 * k) as i32 - px(3), y + px(14) + ((m.rc.bottom - all.top) as f64 * k) as i32 - px(3));
@@ -63,6 +65,7 @@ fn deskPicture(r: &RECT, y: i32, high: i32) -> i32 {
             box_(&rc(mid - nw / 2, at - px(11), mid + nw / 2, at + px(11)), 11.0, Color::argb(190, 20, 22, 28));
             say(&name, &rc(mid - nw / 2 + px(6), at - px(11), mid + nw / 2 - px(6), at + px(11)), Color::rgb(255, 255, 255), 1, 12.0, on, false);
         } else { say(&name, &rc(q.left, q.bottom + px(4), q.right, q.bottom + px(26)), if on { lk().text } else { lk().dim }, 1, 12.0, on, false); }
+        stop(&q, Role::Tile, if d.none != 0 { &name + ", " + tr("No bar") } else { name }, "", on);
         if clicked(&q) { if g_section.v() != Section::Monitors { openSection(Section::Monitors); } if !alone() { pickMonitor(&m.id); } }
     }
     high + px(8)
@@ -74,16 +77,19 @@ fn looksRows(r: &RECT, y: i32, from: i32, rows: i32) -> i32 { // designs to clic
     let wide = r.right - r.left;
     let cols = if wide > px(840) { 4 } else { 3 };
     let w = (wide - gap * (cols - 1)) / cols;
+    let _all = together();
     for i in 0..cols * rows {
         let k = &ready[(from + i) as usize % ready.len()];
         let q = rect(r.left + i % cols * (w + gap), y + i / cols * (px(96) + gap), w, px(96));
-        if q.bottom < g_clip.v().top || q.top > g_clip.v().bottom { continue; }
+        if away(&q) { continue; }
         let has = g_saved.get().of(&g_target.get()).clone(); // of("") is the shared one. Looked up each time, since useNow below can replace all of them
         let on = same(&dressed(&k.d, &has), &has);
         box_(&q, 8.0, if inside(&q) { lk().cardHot } else { lk().card });
         drawCard(&k.d, &rect(q.left + px(4), q.top + px(4), w - px(8), px(62)));
         outline(&q, 8.0, if on { lk().accent } else if inside(&q) { lk().dim } else { lk().line }, if on { 2.0 } else { 1.0 });
         say(&k.name, &rc(q.left + px(12), q.top + px(68), q.right - px(8), q.bottom - px(3)), lk().text, 0, 12.0, true, false);
+        label(&k.about, "");
+        stop(&q, Role::Tile, &k.name, "", on);
         if !clicked(&q) { continue; }
         let now = dressed(&k.d, &g_d.get());
         useNow(&now);
@@ -106,7 +112,8 @@ pub fn homePage(r: &RECT, y: i32) -> i32 {
     let on = barsRun();
     say(APP_TITLE, &rect(r.left + px(2), y, px(300), px(34)), lk().text, 0, 22.0, true, false);
     let state = if !on { w("The bars are not running.") } else if g_monitors.get().len() == 1 { w("Your bar is running.") } else { tr1("Running on %1 monitors.", ws!("{}", g_monitors.get().len())) };
-    say(state, &rect(r.left + px(2), y + px(32), wide, px(22)), lk().dim, 0, 13.0, false, false);
+    words(&rect(r.left, y, wide, px(54)), APP_TITLE, &state);
+    say(&state, &rect(r.left + px(2), y + px(32), wide, px(22)), lk().dim, 0, 13.0, false, false);
     if !on && button("Start the bars", &rect(r.right - px(140), y + px(8), px(140), px(34)), true, true) { startBars(); }
     y += px(64);
     y += deskPicture(r, y, px(230));
@@ -130,8 +137,11 @@ pub fn homePage(r: &RECT, y: i32) -> i32 {
             box_(&s, 8.0, if inside(&s) { lk().cardHot } else { lk().field });
             say(what, &rc(s.left + px(12), s.top + px(12), s.right - px(8), s.top + px(38)), lk().text, 0, 13.0, true, false);
             say(about, &rc(s.left + px(12), s.top + px(38), s.right - px(8), s.top + px(60)), lk().dim, 0, 11.0, false, false);
+            label(what, about);
             if clicked(&s) { if let Some(go) = go { openDesignerPage(go); } else { openSection(Section::Apps); } }
         }
+        label("First steps", "");
+        called("Close");
         if clicked(&x) { welcome.set(false); writeText(&*seen.get(), "seen"); g_again.set(true); }
         y += px(132) + gap;
     }
@@ -142,15 +152,19 @@ pub fn homePage(r: &RECT, y: i32) -> i32 {
     let cols = if wide > px(840) { 4 } else { 2 };
     let (each, h) = ((wide - gap * (cols - 1)) / cols, px(62));
     let mut n = 0;
+    let all = together();
     for (name, about, s) in ways {
         let q = rect(r.left + n % cols * (each + gap), y + n / cols * (h + gap), each, h);
         box_(&q, 8.0, if inside(&q) { lk().cardHot } else { lk().card });
         outline(&q, 8.0, if inside(&q) { lk().accent } else { lk().line }, 1.0);
         say(name, &rc(q.left + px(14), q.top + px(9), q.right - px(8), q.top + px(32)), lk().text, 0, 14.0, true, false);
         say(about, &rc(q.left + px(14), q.top + px(32), q.right - px(8), q.top + px(53)), lk().dim, 0, 11.0, false, false);
+        label(name, about);
         if clicked(&q) { openSection(s); }
         n += 1;
     }
+    label("", "");
+    drop(all);
     y += (n + cols - 1) / cols * (h + gap);
 
     // A few looks to try, others every day
@@ -279,7 +293,7 @@ pub fn iconsPage(r: &RECT, y: i32) -> i32 {
     for at in 0..g_known.get().len() {
         let q = rect(r.left + n % cols * (each + gap), y + n / cols * (h + gap), each, h);
         n += 1;
-        if q.bottom < g_clip.v().top || q.top > g_clip.v().bottom { continue; }
+        if away(&q) { continue; }
         let a = g_known.get()[at].clone();
         let own = hasOwnIcon(&a);
         let back = rc(q.right - px(38), q.top + px(9), q.right - px(10), q.bottom - px(9));
@@ -287,6 +301,9 @@ pub fn iconsPage(r: &RECT, y: i32) -> i32 {
         if own { box_(&rect(q.left + px(5), q.top + h / 2 - px(3), px(6), px(6)), 3.0, lk().accent); }
         if let Some(i) = if drawn(&q) { iconOf(&a, &q) } else { None } { if let Some(g) = gg() { g.DrawImage(&i, q.left + px(15), q.top + px(9), px(28), px(28)); } }
         sayAsIs(&a.name, &rc(q.left + px(53), q.top, if own { back.left - px(4) } else { q.right - px(10) }, q.bottom), lk().text, 0, 13.0, false, false);
+        label("Icons of your apps", "");
+        stop(&q, Role::Button, tr1("%1: choose another icon", &a.name), "", false);
+        if own { called(tr1("%1: its own icon again", &a.name)); }
         if own && button("\u{D7}", &back, false, true) { plainIcon(&a); iconsChanged(); }
         else if clicked(&q) && !(own && inside(&back)) {
             g_later.set(Some(Box::new(move || {
@@ -363,6 +380,7 @@ fn appLookRows(r: &RECT, y: i32) -> i32 {
         c.right = x.left - px(8);
         let (h, ns) = (have.clone(), names.clone());
         chooser(&c, &all, at as i32, Box::new(move |n| { let mut v = h.clone(); if n < ns.len() as i32 { v[i].1 = ns[n as usize].clone(); setAppLooks(v); } }));
+        called(tr1("%1: remove", title(&have[i].0)));
         if button("\u{D7}", &x, false, true) { let mut v = have.clone(); v.remove(i); setAppLooks(v); break; }
     }
     let (mut apps, mut exes) = (vec![w("Choose an app\u{2026}")], vec![WString::new()]);
@@ -397,7 +415,7 @@ pub fn appsPage(r: &RECT, y: i32) -> i32 {
     for one in 0..g_known.get().len() {
         let q = rect(r.left, y, r.right - r.left, h);
         y += h + px(6);
-        if q.bottom < g_clip.v().top || q.top > g_clip.v().bottom { continue; }
+        if away(&q) { continue; }
         let a = g_known.get()[one].clone();
         let now = ruleOf(&a);
         let mut at = 0;
@@ -412,18 +430,22 @@ pub fn appsPage(r: &RECT, y: i32) -> i32 {
         let p = rc(s.left - px(168), q.top + px(12), s.left - px(12), q.bottom - px(12));
         let m = rc(p.left - px(208), p.top, p.left - px(8), p.bottom);
         sayAsIs(&a.name, &rc(q.left + px(53), q.top, m.left - px(8), q.bottom), lk().text, 0, 13.0, false, false);
+        label(&a.name, "");
+        called(tr1("%1: monitor", &a.name));
         let (app, was, to) = (a.clone(), now.clone(), ids.clone());
         let pick: Box<dyn Fn(i32)> = Box::new(move |i| { let mut n = was.clone(); if i < to.len() as i32 { n.monitor = to[i as usize].clone(); setAppRule(&app, &n); } });
         if alone() { resting(&m, || chooser(&m, &all, at, pick)); } else { chooser(&m, &all, at, pick); }
         let (app, was) = (a.clone(), now.clone());
+        called(tr1("%1: size", &a.name));
         chooser(&p, &places, now.place, Box::new(move |i| { let mut n = was.clone(); n.place = i; setAppRule(&app, &n); }));
         let exe = lower(baseName(&a.target));
         if !exe.empty() {
             say("On the bars", &v, lk().dim, 0, 12.0, false, false);
+            called(tr1("%1: on the bars", &a.name));
             if toggle(&v, !isHidden(&exe)) { hide(&exe, !isHidden(&exe)); }
         }
         if at == 0 { continue; }
-        let also = || { say("Also from other bars", &s, lk().dim, 0, 12.0, false, false); toggle(&s, now.strict) };
+        let also = || { say("Also from other bars", &s, lk().dim, 0, 12.0, false, false); called(tr1("%1: also from other bars", &a.name)); toggle(&s, now.strict) };
         if alone() { resting(&rc(s.left - px(6), p.top, s.right + px(2), p.bottom), || { also(); }); }
         else if also() { let mut n = now.clone(); n.strict = !n.strict; setAppRule(&a, &n); }
     }
@@ -566,14 +588,17 @@ pub fn generalPage(r: &RECT, y: i32) -> i32 {
 
     y += heading(r, y, "Keys", "");
     let keys = [("Windows key", "Start, on the monitor of the window in use"), ("Windows key + 1 to 9", "The first nine apps on that bar; with Shift a new window"),
-                ("Ctrl + Alt + Shift + Q", "Ends RustyBar and brings the Windows taskbar back"), ("Ctrl + Alt + Shift + 1 to 3", "What you choose on the page Behaviour"), ("Ctrl + F", "Finds a setting in this window"), ("Ctrl + Z, Ctrl + Y", "Undo and redo in this window")];
+                ("Windows key + T", "The apps on the bar: arrow keys, Enter, Shift + F10 for the menu, Esc to leave"), ("Windows key + B", "The same from the icons at the end of the bar"), ("F6", "From there to the bar of the next monitor"),
+                ("Ctrl + Alt + Shift + Q", "Ends RustyBar and brings the Windows taskbar back"), ("Ctrl + Alt + Shift + 1 to 3", "What you choose on the page Behaviour"), ("Tab, arrow keys, Enter", "Everything in this window; Ctrl + Tab for the next section"), ("Ctrl + F", "Finds a setting in this window"), ("Ctrl + Z, Ctrl + Y", "Undo and redo in this window")];
     for (key, about) in keys {
         let q = rect(r.left, y, r.right - r.left, px(36));
         box_(&q, 8.0, lk().card);
+        words(&q, key, about);
         say(key, &rc(q.left + px(14), q.top, q.left + px(220), q.bottom), lk().text, 0, 13.0, true, false);
         say(about, &rc(q.left + px(224), q.top, q.right, q.bottom), lk().dim, 0, 13.0, false, false);
         y += px(40);
     }
+    words(&rect(r.left, y, px(300), px(24)), ws!("{} {}", APP_TITLE, APP_VERSION), "");
     say(ws!("{} {}", APP_TITLE, APP_VERSION), &rect(r.left + px(2), y + px(4), px(300), px(24)), lk().dim, 0, 12.0, false, false);
     y + px(32) - top
 }

@@ -358,7 +358,9 @@ pub fn openSearch(mon: HMONITOR) {
 // and the same shortcut is registered as ours, which also gives us the right to put a window
 // in front. Every other shortcut, such as Win+E, is left alone. While a program that runs as
 // administrator is in front, Windows hides keys from us and its own behaviour stays.
-static g_digits: Mutex<VecDeque<i32>> = Mutex::new(VecDeque::new()); // numbers pressed and not handled yet
+const kKeyT: u32 = b'T' as u32;
+const kKeyB: u32 = b'B' as u32;
+static g_digits: Mutex<VecDeque<i32>> = Mutex::new(VecDeque::new()); // numbers pressed and not handled yet, and those two
 
 fn press(keys: &[(u16, KEYBD_EVENT_FLAGS)]) -> bool {
     let in_: Vec<INPUT> = keys.iter().map(|k| keyInput(k.0, k.1)).collect();
@@ -408,6 +410,14 @@ unsafe extern "system" fn keyHook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT 
             press(&[(kMask, DOWN), (kMask, KEYEVENTF_KEYUP)]);
             return LRESULT(1);
         }
+        // To the bar by keyboard: Windows would bring it to its own taskbar, which is hidden.
+        if (k.vkCode == kKeyT || k.vkCode == kKeyB) && (isDown(LWIN) || isDown(RWIN)) && !isDown(CONTROL) && !isDown(MENU) && !isDown(SHIFT) {
+            if digit.v() == k.vkCode { return LRESULT(1); }
+            digit.set(k.vkCode);
+            g_digits.lock().unwrap().push_back(k.vkCode as i32);
+            press(&[(kMask, DOWN), (kMask, KEYEVENTF_KEYUP)]);
+            return LRESULT(1);
+        }
     }
     CallNextHookEx(None, code, wp, lp)
 }
@@ -451,6 +461,11 @@ pub fn onWinNumber(newWindow: bool) {
     loop {
         let Some(n) = g_digits.lock().unwrap().pop_front() else { return };
         let mon = monitorInUse();
+        if n == kKeyT as i32 || n == kKeyB as i32 {
+            logf!("windows key + {} on {}", n as u8 as char, deviceOf(mon));
+            barsKeys(n == kKeyT as i32, mon);
+            continue;
+        }
         logf!("windows key + {} on {}", n % 10, deviceOf(mon));
         barsNumber(n, newWindow, mon);
     }

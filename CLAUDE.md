@@ -49,6 +49,10 @@ Windows is the only target. Linux is just where Claude compiles and tests it.
   on them. Windows gets place and size of a window without scaling of its own wrong when one `SetWindowPos` sets both.
 - Bring a minimized window back only through `activateWindow` in `launch.rs`: SW_RESTORE asked twice takes a maximized window out of that state.
   `test/states.sh` tries that with slow apps, and "show desktop" at the outermost pixel. Wine does not tell other programs whether a minimized window was maximized.
+- Without a mouse: in the settings window every control is a stop (`src/designer/stops.rs`): `clicked` makes one, `stop`, `called` and `label` name it, `together` makes a group
+  for the arrow keys, `hit` is for what only the mouse needs. On the bars it is `src/bar/keys.rs`, in the windows beside them `src/small.rs` (a new panel lists its `parts`).
+  `src/access.rs` tells screen readers (one IAccessible for each window) and has the colours of high contrast (`contrastNow`, `plainDesign`). `test/keys.sh` tries all of it;
+  `test/probe.exe access RustyBar.Bar` lists what a screen reader gets, `probe keys` presses keys on a bar, `RUSTYBAR_FAKE_CONTRAST=1` pretends high contrast in the test build.
 - `src/settings.rs` has the sections of the settings window beside the designer, `src/ui_h.rs` what they draw with.
 - `src/shell.rs` has the second copy (`runWatchdog`): after a crash it shows the taskbar and starts the bars again (`--again`), at most as often as
   `kReturns` says; the bars start a new one if it ends itself. Exit (code 0) and Task Manager (1) end RustyBar for good. `test/crash.sh` tries all of that.

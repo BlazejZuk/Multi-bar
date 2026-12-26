@@ -388,7 +388,7 @@ pub fn layoutBar(b: &mut BarView, s: &Scene, maxLength: i32) {
     }
     b.items = v;
     let most = b.items.len() as i32;
-    for n in [&mut b.hot, &mut b.down, &mut b.over] { if *n >= most { *n = -1; } }
+    for n in [&mut b.hot, &mut b.key, &mut b.down, &mut b.over] { if *n >= most { *n = -1; } }
 }
 
 pub fn hitItem(b: &BarView, p: POINT) -> i32 {
@@ -414,7 +414,7 @@ pub fn hitItem(b: &BarView, p: POINT) -> i32 {
 }
 
 // ---- drawing ---------------------------------------------------------------------
-fn roundPath(p: &GraphicsPath, x: f32, y: f32, w: f32, h: f32, rad: f32) {
+pub fn roundPath(p: &GraphicsPath, x: f32, y: f32, w: f32, h: f32, rad: f32) {
     let d = min(rad * 2.0, min(w, h));
     if d <= 0.5 { p.AddRectangle(RectF::new(x, y, w, h)); return; }
     p.AddArc(x, y, d, d, 180, 90);
@@ -909,7 +909,7 @@ pub fn pictureOf(b: &BarView, a: &Act, n: i32, lo: &mut i32, hi: &mut i32) -> u6
     if a.item.kind == Kind::Start && b.d.startStyle == 5 { put!(p; frameNow(&b.d.startImage, b.now)); }
     if (a.item.kind == Kind::Pin || a.item.kind == Kind::Window) && !b.d.buttonPicture.empty() && (b.d.buttonPictureOn != 0 || a.on > 0.0) { put!(p; frameNow(&b.d.buttonPicture, b.now)); }
     if ownIndex(a.item.kind) >= 0 { put!(p; frameNow(b.d.txt(ownPart(ownIndex(a.item.kind)).picture), b.now)); }
-    put!(p; n == b.down && b.carriedOver >= 0);
+    put!(p; n == b.down && b.carriedOver >= 0, n == b.key && !smallHas());
     if n > 0 && n < b.items.len() as i32 && b.d.plates != 0 { put!(p; b.items[n as usize - 1].kind == Kind::Icon); }
     let far_ = (a.at + a.len / 2.0 - b.mouse).abs() - a.len / 2.0;
     if b.d.hoverStyle == 5 && b.near_ > 0.0 && far_ < b.px(90) as f32 { part(&mut p, b.near_, 255.0); part(&mut p, b.mouse, 1.0); part(&mut p, b.mouseAcross, 1.0); }
@@ -1326,6 +1326,16 @@ pub fn drawItems(g: &Graphics, b: &mut BarView, s: &Scene, lo: i32, hi: i32) {
         } else { fillMark(g, b, &strip(d, &r, thick, b.markLen, b.markAt), fade(on, b.markIn)); }
     }
     one(last);
+    if b.key >= 0 && b.key < b.items.len() as i32 && b.key < n && !smallHas() { // where the keyboard is
+        let a = &b.acts[b.key as usize];
+        if a.hi > lo && a.lo < hi {
+            let mut r = a.item.rc;
+            let from = lround((a.at + a.push) as f64);
+            let to = from + lround((a.len + if d.fit != 0 { (a.size - 1.0) * a.toLen } else { 0.0 }) as f64);
+            if b.side() { r.top = from; r.bottom = to; } else { r.left = from; r.right = to; }
+            keyRing(g, &r, d.buttonCorner as f32 * u, b.dpi, b.theme.text, edgeColour(b.theme.text));
+        }
+    }
     if b.dropTarget {
         let edge = Pen::new(b.theme.accent, b.px(3) as f32);
         let p = GraphicsPath::new();

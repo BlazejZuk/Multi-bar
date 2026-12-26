@@ -40,6 +40,7 @@ pub fn panelPlace() {
             softPlace(h, &rc(at.x, at.y, at.x + z.cx, at.y + z.cy), g_edge.v());
         }
     }
+    if smallIn(h) { smallLook(); }
 }
 
 fn paint(dc: HDC, c: &RECT) {
@@ -49,9 +50,10 @@ fn paint(dc: HDC, c: &RECT) {
     g.SetTextRenderingHint(TextRenderingHintClearTypeGridFit);
     let bg = SolidBrush::new(g_theme.get().bg);
     g.FillRectangle(&bg, 0, 0, c.right, c.bottom);
-    let edge = Pen::new(Color::argb(90, 128, 128, 128), 1.0);
+    let edge = Pen::new(g_theme.v().line, 1.0);
     g.DrawRectangle(&edge, 0, 0, c.right - 1, c.bottom - 1);
     if let Some(f) = g_kind.v().and_then(|k| k.paint) { f(&g, c); }
+    smallRing(&g, g_wnd.v(), g_dpi.v());
 }
 
 unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -60,6 +62,7 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
     match msg {
         WM_PAINT => { softPaint(h, paint); return LRESULT(0); }
         WM_ERASEBKGND => return LRESULT(1),
+        WM_GETOBJECT => if let Some(a) = accessAnswer(h, wp, lp, &kSmallTeller) { return a; },
         WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
         WM_SOUND_CHANGED => { if softMoves(h) { SetTimer(Some(h), 1, 60, None); } else if GetCapture() != h { panelPlace(); } return LRESULT(0); } // it takes a while: not while it fades in
         WM_TIMER => { let _ = KillTimer(Some(h), wp.0); let _ = PostMessageW(Some(h), WM_SOUND_CHANGED, WPARAM(0), LPARAM(0)); return LRESULT(0); }
@@ -98,6 +101,7 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
 
 pub fn panelClose() {
     if wnd().is_none() { return; }
+    smallLeave();
     if let Some(f) = g_kind.v().and_then(|k| k.close) { f(); }
     let h = g_wnd.v();
     clicksForget(h);
@@ -105,6 +109,20 @@ pub fn panelClose() {
     g_tracking.set(false);
     softClose(h, &[]);
 }
+fn parts() -> Vec<Told> { g_kind.v().map_or(vec![], |k| (k.parts)()) }
+fn go(i: i32) { // the mouse is there, as far as the panel knows
+    let Some(r) = parts().get(max(0, i) as usize).map(|t| t.rc) else { return };
+    g_mouse.set(pt((r.left + r.right) / 2, (r.top + r.bottom) / 2));
+    panelPaint();
+}
+fn press(i: i32, menu: bool) {
+    if menu { return; }
+    go(i);
+    let (Some(k), p) = (g_kind.v(), g_mouse.v()) else { return };
+    if let Some(f) = k.down { f(p); }
+    if let Some(f) = k.up { f(p); }
+}
+pub static kSmallPanel: Small = Small { wnd: || g_wnd.v(), name: || g_kind.v().map_or(WString::new(), |k| tr(k.name)), parts, go, key: |i, key| g_kind.v().is_some_and(|k| (k.key)(i, key)), press };
 pub fn panelNotes() { // our list of notifications in place of what is open, if it opens there
     let (mon, dpi, anchor, edge) = (g_mon.v(), g_dpi.v(), g_anchor.v(), g_edge.v());
     notesOpen(false, mon, dpi, &anchor, edge);

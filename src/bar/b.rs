@@ -9,7 +9,7 @@ use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
 use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows::Win32::UI::Controls::{TOOLTIPS_CLASSW, TTF_ABSOLUTE, TTF_TRACK, TTM_ADDTOOLW, TTM_DELTOOLW, TTM_SETMAXTIPWIDTH, TTM_TRACKACTIVATE, TTM_TRACKPOSITION, TTS_ALWAYSTIP, TTS_NOPREFIX, TTTOOLINFOW, WM_MOUSELEAVE};
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, GetDoubleClickTime, ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VK_LBUTTON, VK_RBUTTON};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, GetDoubleClickTime, ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VIRTUAL_KEY, VK_LBUTTON, VK_RBUTTON};
 use windows::Win32::UI::Shell::{SHAppBarMessage, ShellExecuteW, ABE_BOTTOM, ABE_LEFT, ABE_RIGHT, ABE_TOP, ABM_NEW, ABM_QUERYPOS, ABM_REMOVE, ABM_SETPOS, ABN_POSCHANGED, APPBARDATA};
 
 // Dropping on the other bar moves (windows) or copies (pins); on the same bar it reorders.
@@ -102,47 +102,25 @@ pub fn barsNumber(n: i32, newWindow: bool, mon: HMONITOR) {
 }
 
 // ---- window procedure ----------------------------------------------------
-fn longDate() -> WString {
+pub(super) fn longDate() -> WString {
     let mut d = [0u16; 96];
     let locale = dateLocale().map(HSTRING::from);
     let name = locale.as_ref().map_or(PCWSTR::null(), |l| PCWSTR(l.as_ptr()));
     unsafe { GetDateFormatEx(name, DATE_LONGDATE, None, PCWSTR::null(), Some(&mut d), PCWSTR::null()); }
     WString::upTo0(&d)
 }
-fn tipText(b: &Bar) -> WString {
-    if b.hot < 0 || b.hot >= b.items.len() as i32 || b.dragging || b.d.tips == 0 { return WString::new(); }
-    let it = &b.items[b.hot as usize];
-    match it.kind {
-        Kind::Start => tr("Start"),
-        Kind::Search => tr("Search"),
-        Kind::TaskView => tr("Task view"),
-        Kind::Widgets => tr("Widgets"),
-        Kind::Bell => {
-            let n = notifyState().fresh;
-            if n != 0 { trCount(n, "%1 new notification|%1 new notifications") } else { tr("Notifications") }
-        }
-        Kind::Pin => it.app.name.clone(),
-        Kind::Window => { // usually has a preview instead
-            let w = if b.d.preview != 0 { None } else { findWin(it.hwnd) };
-            match w {
-                None => WString::new(),
-                Some(w) => if it.all.len() > 1 { trCount(it.all.len() as i32, "%1 window|%1 windows") } else { w.title.clone() },
-            }
-        }
-        Kind::Tray => tr("Show hidden tray icons"),
-        Kind::Icon => trayTip(it.hwnd, it.id),
-        Kind::Quick => quickText(&quickStatus()),
-        Kind::Clock => longDate(),
-        Kind::Desktop => tr("Show desktop"),
-        Kind::Music => tr(if it.id == 0 { "Previous" } else if it.id == 1 { if mediaNow().playing { "Pause" } else { "Play" } } else { "Next" }),
-        Kind::Own1 | Kind::Own2 | Kind::Own3 => {
-            let open = b.d.txt(ownPart(ownIndex(it.kind)).open);
-            if open.empty() { WString::new() }
-            else { tr1("Open %1", if open.find("://", 0) == NPOS && open[0] != '"' as u16 { baseName(open) } else { open.clone() }) }
-        }
-        Kind::Load => { let l = loadNow(); tr2("Processor %1%, memory %2%", ws!("{}", l.cpu), ws!("{}", l.memory)) }
-        _ => WString::new(),
+fn tipText(bar: &BarRef, n: i32) -> WString {
+    let (it, on, previews) = {
+        let b = bar.get();
+        let Some(it) = b.items.get(max(0, n) as usize) else { return WString::new() };
+        if b.dragging || b.d.tips == 0 { return WString::new(); }
+        (it.clone(), b.key, b.d.preview != 0)
+    };
+    if n != on { // under the mouse
+        if it.kind == Kind::Window && previews { return WString::new(); } // has a preview instead
+        if it.kind == Kind::Icon { return trayTip(it.hwnd, it.id); } // without a text its program can draw one
     }
+    nameOf(bar, &it)
 }
 
 // The preview and the name of what is under the mouse, exactly when they are due
@@ -232,6 +210,7 @@ pub fn barsTipTick() {
     for b in bars() {
         let b = b.get();
         if b.hot >= 0 && b.down < 0 && !g_menuOpen.v() && panelMonitor() != b.mon && trayPopupMonitor() != b.mon { w = b.wnd; n = b.hot; }
+        if b.key >= 0 && !g_menuOpen.v() && !smallHas() { w = b.wnd; n = b.key; break; }
     }
     let now = unsafe { GetTickCount64() };
     if w != s_wnd.v() || n != s_item.v() {
@@ -242,7 +221,8 @@ pub fn barsTipTick() {
         s_since.set(unsafe { GetTickCount64() });
     } else if !w.0.is_null() && !s_shown.v() && now - s_since.v() >= 400 {
         let Some(b) = barOf(w) else { return };
-        let (over, dpi, t, edge) = { let b = b.get(); if n >= b.items.len() as i32 { return; } (buttonOnScreen(&b, n as usize), b.dpi, tipText(&b), b.d.edge) };
+        let t = tipText(&b, n);
+        let (over, dpi, edge) = { let b = b.get(); if n >= b.items.len() as i32 { return; } (buttonOnScreen(&b, n as usize), b.dpi, b.d.edge) };
         if t.empty() { return; }
         showTip(&over, dpi, t, edge);
         s_shown.set(true);
@@ -416,10 +396,10 @@ pub fn barsAutoHide() {
         let b = &mut *lent;
         if b.d.autoHide == 0 || b.d.none != 0 { continue; }
         let mut busy = b.down >= 0 || b.mon == start || (g_menuOpen.v() && g_menuMon.v() == b.mon) || previewMonitor() == b.mon ||
-            trayPopupMonitor() == b.mon || panelMonitor() == b.mon;
+            trayPopupMonitor() == b.mon || panelMonitor() == b.mon || b.key >= 0;
         if b.d.hideWhen != 0 && !b.blocked { busy = true; } // nothing is in its way
         for w in g_windows.all() { busy |= w.flash && w.mon == b.mon; } // an app asks for attention
-        if b.lowered && b.mon != start { busy = false; } // but not over a full-screen app
+        if b.lowered && b.mon != start && b.key < 0 { busy = false; } // but not over a full-screen app
         let mut edge = b.monRc;
         if b.d.edge == 0 { edge.top = edge.bottom - 2; }
         if b.d.edge == 1 { edge.bottom = edge.top + 2; }
@@ -460,6 +440,11 @@ unsafe extern "system" fn barProc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
     let isAppButton = |k: Kind| k == Kind::Window || k == Kind::Pin;
     match msg {
         WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
+        WM_ACTIVATE => { let r = DefWindowProcW(h, msg, wp, lp); keysActive(h, wp.0 & 0xFFFF != WA_INACTIVE as usize, HWND(lp.0 as *mut c_void)); return r; }
+        WM_KEYDOWN => if keysDown(&bar, VIRTUAL_KEY(wp.0 as u16)) { return DONE; },
+        WM_CONTEXTMENU => { if lp.0 as i32 == -1 { keysMenu(&bar); } return DONE; }
+        WM_SYSCOMMAND | WM_CLOSE => return DONE, // Alt + F4 and the like: a bar does not close
+        WM_GETOBJECT => if let Some(a) = accessAnswer(h, wp, lp, &kBarTeller) { return a; },
         WM_MOUSEMOVE => {
             if !{ let b = bar.get(); b.tracking } {
                 paceCheck();
@@ -664,6 +649,7 @@ unsafe extern "system" fn wantedOn(m: HMONITOR, _: HDC, _: *mut RECT, p: LPARAM)
     let device = WString::upTo0(&mi.szDevice);
     let id = stableId(&device);
     let mut d = g_designs.get().now(&id, &exeOn(m));
+    if contrastNow().is_some() { plainDesign(&mut d); }
     if d.solid != 0 && d.opacity < 100 && *g_fullOn.get().entry(id.clone()).or_insert(false) { d.opacity = if blurs(&d) { 99 } else { 100 }; } // without blur Windows would have to make another window
     (*(p.0 as *mut Vec<Spec>)).push(Spec { mon: m, device, id, monRc: mi.monitorInfo.rcMonitor, strip: RECT::default(), dpi: dpiOf(m), primary: mi.monitorInfo.dwFlags & MONITORINFOF_PRIMARY != 0,
         space: Space::AppBar, d });
@@ -920,7 +906,7 @@ unsafe extern "system" fn lookBelow(h: HWND, p: LPARAM) -> BOOL { // front to ba
 }
 fn barsBelow(start: HMONITOR) {
     let mut c = Ctx { all: vec![], left: 0 };
-    for b in bars() { let b = b.get(); if b.mon != start { c.all.push(Below { wnd: b.wnd, mon: b.mon, monRc: b.monRc, full: false, done: false }); } } // the bar comes back while Start is open over a game
+    for b in bars() { let b = b.get(); if b.mon != start && b.key < 0 { c.all.push(Below { wnd: b.wnd, mon: b.mon, monRc: b.monRc, full: false, done: false }); } } // the bar comes back while Start is open over a game, or for the keyboard
     c.left = c.all.len();
     if c.left != 0 { unsafe { let _ = EnumWindows(Some(lookBelow), LPARAM(&raw mut c as isize)); } }
     let mut i = 0;

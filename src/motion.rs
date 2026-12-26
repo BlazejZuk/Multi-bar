@@ -44,7 +44,7 @@ fn line(v: &mut f32, to: f32, dt: f64, up: f32, down: f32) -> bool { // evenly; 
 }
 
 // ---- finding out what changed ---------------------------------------------------
-fn keyOf(i: &Item) -> WString {
+pub fn keyOf(i: &Item) -> WString {
     let n = ws!("{} {:016X} {} ", i.kind as i32, (if i.all.is_empty() { i.hwnd } else { i.all[0] }).0 as usize, i.id);
     let own = i.kind != Kind::Pin && i.kind != Kind::Window && i.kind != Kind::Icon;
     if i.kind == Kind::Pin { n + &i.app.target + &i.app.aumid + &i.app.args }

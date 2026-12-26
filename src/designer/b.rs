@@ -3,7 +3,7 @@ use super::*;
 use crate::ui_h::*;
 use windows::Win32::System::SystemInformation::{GetLocalTime, GetTickCount64};
 use windows::Win32::UI::Controls::Dialogs::{GetOpenFileNameW, GetSaveFileNameW, OFN_FILEMUSTEXIST, OFN_NOCHANGEDIR, OFN_OVERWRITEPROMPT, OPENFILENAMEW};
-use windows::Win32::UI::Input::KeyboardAndMouse::VK_RETURN;
+use windows::Win32::UI::Input::KeyboardAndMouse::{VK_DOWN, VK_LEFT, VK_RETURN, VK_RIGHT, VK_UP};
 
 /// g_g-> where C++ does not ask whether it is there: a picture is being drawn
 fn gfx() -> &'static Graphics { gg().unwrap() }
@@ -27,7 +27,7 @@ impl Drop for HatchBrush { fn drop(&mut self) { unsafe { if !self.p.is_null() { 
 static g_popField: G<Option<&'static Field>> = G::new(None);
 static g_popList: G<Vec<WString>> = G::new(Vec::new());
 static g_popPick: G<Option<Box<dyn Fn(i32)>>> = G::new(None);
-static g_popScroll: G<i32> = G::new(0);
+pub(super) static g_popScroll: G<i32> = G::new(0);
 static g_popOn: G<i32> = G::new(0); // the entry that is chosen now
 static g_hue: G<f64> = G::new(0.0);
 static g_sat: G<f64> = G::new(0.0);
@@ -105,6 +105,19 @@ fn setColour(c: Color) {
         *g_d.get().numMut(n) = ((max(c.GetA(), 1) as u32) << 24 | (c.GetR() as u32) << 16 | (c.GetG() as u32) << 8 | c.GetB() as u32) as i32;
     }
 }
+/// What somebody who can't see it would call it
+pub fn colourName(c: Color) -> WString {
+    let (r, g, b) = (c.GetR() as f64, c.GetG() as f64, c.GetB() as f64);
+    let (hi, lo) = (max(max(r, g), b), min(min(r, g), b));
+    if hi - lo < 28.0 { return tr(if hi > 235.0 { "White" } else if hi > 165.0 { "Light grey" } else if hi > 75.0 { "Grey" } else if hi > 20.0 { "Dark grey" } else { "Black" }); }
+    let d = hi - lo;
+    let h = 60.0 * if hi == r { (g - b) / d } else if hi == g { 2.0 + (b - r) / d } else { 4.0 + (r - g) / d };
+    let h = if h < 0.0 { h + 360.0 } else { h };
+    if hi < 90.0 { return tr(if h > 180.0 && h < 290.0 { "Dark blue" } else { "Dark colour" }); }
+    if d / hi < 0.5 && hi < 190.0 && (h < 45.0 || h > 340.0) { return tr("Brown"); }
+    tr(if h < 14.0 { "Red" } else if h < 38.0 { "Orange" } else if h < 65.0 { "Yellow" } else if h < 160.0 { "Green" } else if h < 190.0 { "Turquoise" } else if h < 215.0 { "Light blue" }
+       else if h < 245.0 { "Blue" } else if h < 290.0 { "Violet" } else if h < 345.0 { "Pink" } else { "Red" })
+}
 fn chequer(r: &RECT) {
     let b = HatchBrush::new(HatchStyleLargeCheckerBoard, Color::rgb(190, 190, 190), Color::rgb(240, 240, 240));
     gfx().FillRectangle(&b, r.left, r.top, r.right - r.left, r.bottom - r.top);
@@ -119,7 +132,19 @@ fn colourPop(r: &RECT) {
     let mut y = r.top + pad;
     let held = || g_in.get().down || g_in.get().released;
     let sv = rect(x, y, w, px(120));
-    if clicked(&sv) { g_active.set("sv".ws()); }
+    let percent = |v: f64| lround(v * 100.0);
+    label(f.label, "");
+    called("Strength of the colour and how bright it is");
+    stop(&sv, Role::Area, "", ws!("{}%, {}%", percent(g_sat.v()), percent(g_val.v())), false);
+    if hit(&sv) { hold(&sv, false); g_active.set("sv".ws()); }
+    let step = if g_in.get().shift { 0.1 } else { 0.02 };
+    let (dx, dy) = match keyOn(&sv) { VK_LEFT => (-step, 0.0), VK_RIGHT => (step, 0.0), VK_UP => (0.0, step), VK_DOWN => (0.0, -step), _ => (0.0, 0.0) };
+    if dx != 0.0 || dy != 0.0 {
+        g_sat.set(min(1.0, max(0.0, g_sat.v() + dx)));
+        g_val.set(min(1.0, max(0.0, g_val.v() + dy)));
+        setColour(fromHsv(g_hue.v(), g_sat.v(), g_val.v(), g_alpha.v()));
+        keyDone();
+    }
     if *g_active.get() == "sv" && held() {
         g_sat.set(min(1.0, max(0.0, (g_in.get().p.x - sv.left) as f64 / w as f64)));
         g_val.set(1.0 - min(1.0, max(0.0, (g_in.get().p.y - sv.top) as f64 / px(120) as f64)));
@@ -140,9 +165,13 @@ fn colourPop(r: &RECT) {
     gfx().DrawEllipse(&ring2, cx - px(7) as f32, cy - px(7) as f32, px(14), px(14));
     y += px(130);
     let hr = rect(x, y, w, px(14));
-    if clicked(&hr) { g_active.set("hue".ws()); }
-    if *g_active.get() == "hue" && held() {
-        g_hue.set(min(0.9999, max(0.0, (g_in.get().p.x - hr.left) as f64 / w as f64)));
+    called("Hue");
+    stop(&hr, Role::Area, "", ws!("{}\u{B0}", lround(g_hue.v() * 360.0)), false);
+    if hit(&hr) { hold(&hr, false); g_active.set("hue".ws()); }
+    let turn = match keyOn(&hr) { VK_LEFT | VK_DOWN => -1.0, VK_RIGHT | VK_UP => 1.0, _ => 0.0 } * if g_in.get().shift { 10.0 } else { 1.0 } / 360.0;
+    if turn != 0.0 { keyDone(); }
+    if turn != 0.0 || (*g_active.get() == "hue" && held()) {
+        g_hue.set(min(0.9999, max(0.0, if turn != 0.0 { g_hue.v() + turn } else { (g_in.get().p.x - hr.left) as f64 / w as f64 })));
         if g_sat.v() < 0.02 { g_sat.set(0.7); } // on grey the hue would seem to do nothing
         if g_val.v() < 0.05 { g_val.set(0.7); }
         setColour(fromHsv(g_hue.v(), g_sat.v(), g_val.v(), g_alpha.v()));
@@ -160,20 +189,25 @@ fn colourPop(r: &RECT) {
     if hasAlpha(f) {
         say("Strength", &rect(x, y, px(70), px(22)), g_look.get().dim, 0, 12.0, false, false);
         let mut v = mulDiv(g_alpha.v(), 100, 255);
+        called("Strength");
         if slider("alpha", &rect(x + px(66), y, w - px(66), px(22)), &mut v, 1, 100) { g_alpha.set(mulDiv(v, 255, 100)); setColour(fromHsv(g_hue.v(), g_sat.v(), g_val.v(), g_alpha.v())); }
         y += px(28);
     }
     const swatch: [u32; 16] = [0xFFFFFFFF, 0xFFC8CCD4, 0xFF7B8190, 0xFF202020, 0xFF000000, 0xFFE5484D, 0xFFF76B15, 0xFFFFC53D,
                                0xFF46A758, 0xFF12A594, 0xFF0090FF, 0xFF3E63DD, 0xFF6E56CF, 0xFFD6409F, 0xFF8D6E63, 0xFF0B1026];
     let cell = w / 8;
+    let all = together();
     for i in 0..16i32 {
         let q = rect(x + i % 8 * cell + px(2), y + i / 8 * px(24) + px(2), cell - px(4), px(20));
         let c = colourOf(swatch[i as usize] as i32);
         box_(&q, 4.0, c);
         outline(&q, 4.0, if inside(&q) { g_look.get().accent } else { g_look.get().line }, 1.0);
+        called(colourName(c));
         if clicked(&q) { let a = g_alpha.v(); toHsv(c); g_alpha.set(if hasAlpha(f) { a } else { 255 }); setColour(fromHsv(g_hue.v(), g_sat.v(), g_val.v(), g_alpha.v())); }
     }
+    drop(all);
     y += px(56);
+    called("Colour as a number");
     let now = if g_d.get().num(num) != 0 { colourOf(g_d.get().num(num)) } else { autoColour(f) };
     let mut t = ws!("#{:02X}{:02X}{:02X}", now.GetR(), now.GetG(), now.GetB());
     if textBox("hex", &rect(x, y, px(92), px(28)), &mut t, false, "", 0) {
@@ -204,7 +238,7 @@ fn listPop(r: &RECT) {
         static grabbed: G<i32> = G::new(0);
         let grab = rc(track.left - px(3), track.top, r.right, track.bottom);
         let mut bar = rc(track.left, by, track.right - px(1), by + bh);
-        if clicked(&grab) { g_active.set("poplist".ws()); let y = g_in.get().p.y; grabbed.set(if y >= by && y < by + bh { y - by } else { bh / 2 }); }
+        if hit(&grab) { g_active.set("poplist".ws()); let y = g_in.get().p.y; grabbed.set(if y >= by && y < by + bh { y - by } else { bh / 2 }); }
         if dragged() {
             g_popScroll.set(max(0, min(mulDiv(g_in.get().p.y - grabbed.v() - track.top, all - high, max(1, th - bh)), all - high)));
             bar.top = track.top + mulDiv(th - bh, g_popScroll.v(), all - high);
@@ -217,21 +251,23 @@ fn listPop(r: &RECT) {
     let old = Region::new();
     gfx().GetClip(&old);
     gfx().IntersectClip(Rect::new(r.left, r.top + px(4), r.right - r.left, high));
-    let mut hit = -1;
-    let mut i = g_popScroll.v() / row;
+    let mut chosen = -1;
+    let _all = together();
+    let mut i = 0;
     while i < g_popList.get().len() as i32 {
         let q = rect(r.left + px(4), r.top + px(4) + i * row - g_popScroll.v(), right - r.left - px(4), row);
-        if q.top > r.bottom { break; }
+        if away(&q) { i += 1; continue; }
+        stop(&q, Role::Item, &g_popList.get()[i as usize], "", i == g_popOn.v());
         if inside(&q) && !dragged() { box_(&q, 4.0, g_look.get().cardHot); }
         if i == g_popOn.v() { box_(&rect(q.left, (q.top + q.bottom) / 2 - px(8), px(3), px(16)), 1.0, g_look.get().accent); }
         let t = rc(q.left + px(8), q.top, q.right - px(8), q.bottom);
         say(&g_popList.get()[i as usize], &t, g_look.get().text, 0, 13.0, i == g_popOn.v(), false);
-        if clicked(&q) && !dragged() { hit = i; }
+        if clicked(&q) && !dragged() { chosen = i; }
         i += 1;
     }
     gfx().SetClipRegion(&old);
     // taken out, because it may open the next list; openList puts in a new one every time
-    if hit >= 0 { g_pop.set(Pop::None); let pick = g_popPick.take(); if let Some(pick) = pick { pick(hit); } g_again.set(true); }
+    if chosen >= 0 { g_pop.set(Pop::None); let pick = g_popPick.take(); if let Some(pick) = pick { pick(chosen); } g_again.set(true); }
 }
 pub(super) fn popFrame() {
     let r = g_popRc.v();
@@ -376,6 +412,7 @@ fn arrow(cx: i32, cy: i32) { // of a list that opens downwards
 
 pub fn chooser(r: &RECT, names: &[WString], on: i32, pick: Box<dyn Fn(i32)>) { // shows the choice and opens the list
     let on = max(0, min(names.len() as i32 - 1, on));
+    stop(r, Role::List, "", tr(&names[on as usize]), false);
     box_(r, 5.0, g_look.get().field);
     outline(r, 5.0, if inside(r) { g_look.get().dim } else { g_look.get().line }, 1.0);
     say(&names[on as usize], &rc(r.left + px(10), r.top, r.right - px(24), r.bottom), g_look.get().text, 0, 12.0, false, false);
@@ -383,15 +420,19 @@ pub fn chooser(r: &RECT, names: &[WString], on: i32, pick: Box<dyn Fn(i32)>) { /
     if clicked(r) { openList(r, names.to_vec(), on, pick); }
 }
 pub fn heading(r: &RECT, y: i32, t: impl Ws, about: impl Ws) -> i32 {
-    let about = about.ws();
-    say(t, &rect(r.left + px(2), y + px(6), r.right - r.left, px(24)), g_look.get().text, 0, 14.0, true, false);
+    let (t, about) = (t.ws(), about.ws());
+    words(&rect(r.left, y, r.right - r.left, px(if about.empty() { 36 } else { 54 })), &t, &about);
+    label("", "");
+    say(&t, &rect(r.left + px(2), y + px(6), r.right - r.left, px(24)), g_look.get().text, 0, 14.0, true, false);
     if about.empty() { return px(36); }
     say(about, &rect(r.left + px(2), y + px(28), r.right - r.left - px(4), px(20)), g_look.get().dim, 0, 12.0, false, false);
     px(54)
 }
 pub fn card(r: &RECT, t: impl Ws, about: impl Ws, icon: BitmapPtr) -> RECT { // a row with a title; returns the space at its right end
-    let about = about.ws();
+    let (t, about) = (t.ws(), about.ws());
+    label(&t, &about);
     box_(r, 8.0, if inside(r) { g_look.get().cardHot } else { g_look.get().card });
+    if g_plain.v() { outline(r, 8.0, g_look.get().line, 1.0); }
     let mut x = r.left + px(14);
     let mid = (r.top + r.bottom) / 2;
     if let Some(icon) = &icon {
@@ -400,9 +441,9 @@ pub fn card(r: &RECT, t: impl Ws, about: impl Ws, icon: BitmapPtr) -> RECT { // 
     }
     let right = rc(max(x, r.right - px(14) - max(px(220), (r.right - r.left) * 2 / 5)), mid - px(15), r.right - px(14), mid + px(15));
     let words = rc(x, r.top, right.left - px(10), r.bottom);
-    if about.empty() { say(t, &words, g_look.get().text, 0, 13.0, false, false); }
+    if about.empty() { say(&t, &words, g_look.get().text, 0, 13.0, false, false); }
     else {
-        say(t, &rc(words.left, mid - px(20), words.right, mid + px(1)), g_look.get().text, 0, 13.0, false, false);
+        say(&t, &rc(words.left, mid - px(20), words.right, mid + px(1)), g_look.get().text, 0, 13.0, false, false);
         say(about, &rc(words.left, mid - px(1), words.right, mid + px(19)), g_look.get().dim, 0, 11.0, false, false);
     }
     right
@@ -415,17 +456,21 @@ fn needsTwo(f: &Field) -> bool { [num!(allMonitors), num!(desktopOne), num!(star
 pub fn resting(r: &RECT, draw: impl FnOnce()) { // drawn as always, but out of reach
     let real = g_in.copy();
     { let mut i = g_in.get(); i.p = pt(-1000, -1000); i.pressed = false; i.right = false; }
+    let was = restingStops(true);
     draw();
+    restingStops(was);
     { let mut i = g_in.get(); i.p = real.p; i.pressed = real.pressed; i.right = real.right; }
     let bg = g_look.v().bg;
     box_(r, 8.0, Color::argb(125, bg.GetR(), bg.GetG(), bg.GetB()));
-    if clicked(r) { note("This needs a second monitor. What you chose stays as it is."); }
+    if hit(r) { note("This needs a second monitor. What you chose stays as it is."); }
 }
 fn fieldRow(f: &'static Field, r: &RECT) { if alone() && needsTwo(f) { resting(r, || fieldRowNow(f, r)); } else { fieldRowNow(f, r); } }
 fn fieldRowNow(f: &'static Field, r: &RECT) {
     static standard: L<Design> = L::new(Design::default);
     let id = w(f.key);
     box_(r, 8.0, if inside(r) { g_look.get().cardHot } else { g_look.get().card });
+    if g_plain.v() { outline(r, 8.0, g_look.get().line, 1.0); }
+    label(f.label, if worksNow(f) { "" } else { "Needs another setting first" });
     let pad = px(14);
     let mid = (r.top + r.bottom) / 2;
     let wide = r.right - r.left;
@@ -443,6 +488,7 @@ fn fieldRowNow(f: &'static Field, r: &RECT) {
         inflate(&mut dot, more, more);
         box_(&dot, 5.0, g_look.get().accent); // a changed setting; click the dot to undo just this one
         if inside(&reset) { note("Click the dot to go back to the standard value."); }
+        called(tr1("%1: back to the standard value", tr(f.label)));
         if clicked(&reset) {
             if let Some(n) = f.num { *g_d.get().numMut(n) = standard.get().num(n); }
             else if let Some(s) = f.str { *g_d.get().txtMut(s) = standard.get().txt(s).clone(); }
@@ -476,7 +522,9 @@ fn fieldRowNow(f: &'static Field, r: &RECT) {
             let (lo, hi) = (f.lo, f.hi);
             let s = rc(c.left, c.top, c.right - px(62), c.bottom);
             let n = rc(c.right - px(56), c.top, c.right, c.bottom);
+            stop(&s, Role::Slider, "", ws!("{}", g_d.get().num(num)) + if f.choices.starts_with('%') { "" } else { " " } + f.choices, false);
             slider(&id, &s, g_d.get().numMut(num), lo, hi);
+            called(tr1("%1 as a number", tr(f.label)));
             let mut t = ws!("{}", g_d.get().num(num));
             if *g_focus.get() != &id + "#" { if !f.choices.starts_with('%') { t += " "; } t += f.choices; }
             if textBox(&id + "#", &n, &mut t, false, "", 1) && t.toi() != 0 { *g_d.get().numMut(num) = max(lo, min(hi, t.toi())); }
@@ -506,7 +554,8 @@ fn fieldRowNow(f: &'static Field, r: &RECT) {
             let b = SolidBrush::new(now);
             gfx().FillRectangle(&b, q.left, q.top, q.right - q.left, q.bottom - q.top);
             let hex = ws!("#{:02X}{:02X}{:02X}", now.GetR(), now.GetG(), now.GetB());
-            say(if own { hex } else { w("Automatic") }, &rc(q.right + px(8), s.top, s.right, s.bottom), if own { g_look.get().text } else { g_look.get().dim }, 0, 12.0, false, false);
+            say(if own { hex.clone() } else { w("Automatic") }, &rc(q.right + px(8), s.top, s.right, s.bottom), if own { g_look.get().text } else { g_look.get().dim }, 0, 12.0, false, false);
+            stop(&s, Role::List, "", if own { &colourName(now) + ", " + &hex } else { tr("Automatic") }, false);
             if clicked(&s) {
                 g_popField.set(Some(f));
                 toHsv(now);
@@ -520,6 +569,7 @@ fn fieldRowNow(f: &'static Field, r: &RECT) {
             let more = rc(c.right - px(28), c.top, c.right, c.bottom);
             let s = rc(c.left, c.top, more.left - px(6), c.bottom);
             textBox(&id, &s, g_d.get().txtMut(str), true, "Program, file, folder or address", 0);
+            called(tr1("%1: choose a file", tr(f.label)));
             if button("\u{2026}", &more, false, true) {
                 g_later.set(Some(Box::new(move || {
                     let mut p = WString::new();
@@ -533,6 +583,7 @@ fn fieldRowNow(f: &'static Field, r: &RECT) {
             if !g_d.get().txt(str).empty() {
                 let x = rc(c.right - px(28), c.top, c.right, c.bottom);
                 s.right = x.left - px(6);
+                called(tr1("%1: take it away", tr(f.label)));
                 if button("\u{D7}", &x, false, true) { g_d.get().txtMut(str).clear(); return; }
             }
             let v = g_d.get().txt(str).clone();
@@ -544,6 +595,7 @@ fn fieldRowNow(f: &'static Field, r: &RECT) {
             outline(&c, 5.0, if inside(&c) { g_look.get().dim } else { g_look.get().line }, 1.0);
             say(g_d.get().txt(str), &rc(c.left + px(10), c.top, c.right - px(24), c.bottom), g_look.get().text, 0, 12.0, false, false);
             arrow(c.right - px(13), mid);
+            stop(&c, Role::List, "", g_d.get().txt(str), false);
             if clicked(&c) {
                 let all = fontNames();
                 let at = all.iter().position(|n| n == g_d.get().txt(str)).unwrap_or(all.len()) as i32;
@@ -580,7 +632,7 @@ pub fn fieldList(r: &RECT, y: i32, v: &[&'static Field], left: i32) -> i32 {
     for f in v.iter().copied() {
         let col = (n >= left) as i32;
         let q = rect(r.left + col * (w + gap), y + (n - col * left) * (h + gap), w, h);
-        if q.bottom > g_clip.v().top && q.top < g_clip.v().bottom { fieldRow(f, &q); }
+        if !away(&q) { fieldRow(f, &q); }
         n += 1;
     }
     rows * (h + gap)

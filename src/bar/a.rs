@@ -7,7 +7,7 @@ use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, Lo
 use windows::Win32::System::Shutdown::LockWorkStation;
 use windows::Win32::System::SystemInformation::{GetLocalTime, GetTickCount64};
 use windows::Win32::System::Threading::GetCurrentProcessId;
-use windows::Win32::UI::Input::KeyboardAndMouse::{keybd_event, RegisterHotKey, UnregisterHotKey, KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, VK_CONTROL, VK_MENU, VK_SHIFT, VK_TAB, VK_VOLUME_MUTE};
+use windows::Win32::UI::Input::KeyboardAndMouse::{keybd_event, RegisterHotKey, UnregisterHotKey, KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, VK_DOWN, VK_CONTROL, VK_MENU, VK_SHIFT, VK_TAB, VK_VOLUME_MUTE};
 
 pub static g_theme: G<Theme> = G::new(Theme::new());
 pub fn popupFont() -> WString { g_designs.get().all.font.clone() }
@@ -217,6 +217,7 @@ pub(super) fn layout(bar: &BarRef) {
     let s = sceneOf(&bar.get()); // it asks for the other bars as well
     let mut lent = bar.get();
     let b = &mut *lent;
+    let held = b.items.get(max(0, b.key) as usize).filter(|_| b.key >= 0).map(keyOf);
     b.scene = s;
     b.stale = false;
     if b.down < 0 { // what the mouse holds must not change its place in the list
@@ -224,6 +225,7 @@ pub(super) fn layout(bar: &BarRef) {
         let room = if side { b.strip.bottom - b.strip.top } else { b.strip.right - b.strip.left };
         b.v.size = sz(b.strip.right - b.strip.left, b.strip.bottom - b.strip.top);
         layoutBar(&mut b.v, &b.scene, room);
+        if let Some(held) = &held { keysKeep(&mut b.v, held); }
         b.v.space = room;
         b.v.from = (room - if side { b.v.size.cy } else { b.v.size.cx }) / 2;
         b.rc = b.strip;
@@ -263,6 +265,7 @@ pub(super) fn wake() { // the next picture as soon as possible
     if idle { unsafe { let _ = PostMessageW(Some(g_mainWnd.v()), WM_FRAME, WPARAM(0), LPARAM(0)); } } // nothing moved yet: no need to wait for the monitor
     else { frameNext(barsPace()); }
 }
+pub fn barsWake() { wake(); }
 pub(super) fn repaint(b: &mut Bar) {
     b.stale = true;
     wake();
@@ -273,7 +276,7 @@ pub(super) fn setHot(b: &mut Bar, n: i32) {
 }
 
 fn strengthOf(b: &Bar) -> u8 {
-    if b.d.faint >= 100 || b.down >= 0 || previewMonitor() == b.mon || (g_menuOpen.v() && g_menuMon.v() == b.mon) { return 255; }
+    if b.d.faint >= 100 || b.down >= 0 || b.key >= 0 || previewMonitor() == b.mon || (g_menuOpen.v() && g_menuMon.v() == b.mon) { return 255; }
     lround((255.0f32 * (b.d.faint as f32 + (100 - b.d.faint) as f32 * b.near_) / 100.0) as f64) as u8
 }
 // Hands the picture to Windows, or only the part of it that is new.
@@ -653,11 +656,12 @@ fn popup(m: HMENU, bar: &BarRef, at: POINT) -> i32 {
         g_menuMon.set(bar.get().mon);
         barsTipTick();
         let _ = SetForegroundWindow(g_mainWnd.v()); // so that clicking elsewhere closes the menu
-        let (bar, edge) = { let b = bar.get(); (b.rc, b.d.edge) };
+        let (bar, edge, keys) = { let b = bar.get(); (b.rc, b.d.edge, b.key >= 0) };
         let ex = TPMPARAMS { cbSize: std::mem::size_of::<TPMPARAMS>() as u32, rcExclude: bar };
         let side = [TPM_BOTTOMALIGN | TPM_VERTICAL, TPM_TOPALIGN | TPM_VERTICAL, TPM_LEFTALIGN | TPM_BOTTOMALIGN, TPM_RIGHTALIGN | TPM_BOTTOMALIGN];
         if edge < 2 { at.y = if edge != 0 { bar.bottom } else { bar.top }; }
         else { at.x = if edge == 2 { bar.right } else { bar.left }; }
+        if keys { let _ = PostMessageW(Some(g_mainWnd.v()), WM_KEYDOWN, WPARAM(VK_DOWN.0 as usize), LPARAM(1)); } // with the first entry chosen
         let c = TrackPopupMenuEx(m, (TPM_RETURNCMD | TPM_RIGHTBUTTON | side[edge as usize]).0, at.x, at.y, g_mainWnd.v(), Some(&ex)).0;
         let _ = PostMessageW(Some(g_mainWnd.v()), WM_NULL, WPARAM(0), LPARAM(0));
         g_menuOpen.set(false);
