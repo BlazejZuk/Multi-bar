@@ -4,7 +4,7 @@ use windows::core::w as wz;
 use windows::Win32::Globalization::lstrcmpW;
 use windows::Win32::System::Environment::{GetCommandLineW, GetEnvironmentVariableW};
 use windows::Win32::System::Ole::OleInitialize;
-use windows::Win32::System::Power::{RegisterPowerSettingNotification, POWERBROADCAST_SETTING};
+use windows::Win32::System::Power::RegisterPowerSettingNotification;
 use windows::Win32::System::SystemInformation::{GetLocalTime, GetTickCount, GetTickCount64};
 use windows::Win32::System::Threading::{CreateMutexW, ExitProcess, GetCurrentProcess, GetCurrentThread, GetProcessTimes, GetThreadTimes};
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
@@ -143,13 +143,11 @@ unsafe extern "system" fn mainProc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
         }
         WM_STATUS_CHANGED => { barsRepaint(); return LRESULT(0); }
         WM_FRAME => { framesStart(); barsFrame(); softFrame(); return LRESULT(0); }
-        WM_STARTED => { launchStarted(lp); return LRESULT(0); }
+        WM_STARTED => { launchStarted(wp); return LRESULT(0); }
         WM_POWERBROADCAST => {
             if wp.0 == PBT_POWERSETTINGCHANGE as usize {
-                let s = lp.0 as *const POWERBROADCAST_SETTING;
-                if (*s).PowerSetting == kScreen && (*s).DataLength as usize >= size_of::<u32>() {
-                    barsRest(std::ptr::read_unaligned(std::ptr::addr_of!((*s).Data) as *const u32) == 0);
-                }
+                #[repr(C)] #[derive(Clone, Copy)] struct Setting { which: GUID, size: u32, state: u32 } // POWERBROADCAST_SETTING with what it says about the screen
+                if let Some(s) = pointedAt::<Setting>(lp) { if s.which == kScreen && s.size as usize >= size_of::<u32>() { barsRest(s.state == 0); } }
             }
             return LRESULT(1);
         }
@@ -179,14 +177,18 @@ pub fn wWinMain(inst: HINSTANCE, _: PWSTR) -> i32 { // main.rs calls it
         let argv = CommandLineToArgvW(GetCommandLineW(), &mut argc);
         let arg = |i: i32| if argc > i { WString::fromPtr((*argv.add(i as usize)).0) } else { WString::new() };
         let cmd = arg(1);
-        if cmd == "--watch" && argc > 2 { return runWatchdog(wcstoll(&arg(2), 10).0.min(u32::MAX as i64) as u32); }
+        let watched = if cmd == "--again" { wcstoll(&arg(2), 10).0.clamp(0, u32::MAX as i64) as u32 } else { 0 }; // by the copy that starts the bars again after a crash
         if cmd == "--picture" && argc > 3 { ExitProcess(runPictureHelper(HANDLE(wcstoll(&arg(2), 10).0 as usize as *mut _), HANDLE(wcstoll(&arg(3), 10).0 as usize as *mut _)) as u32); }
+        errorsTell();
+        if cmd == "--watch" && argc > 2 { return runWatchdog(wcstoll(&arg(2), 10).0.min(u32::MAX as i64) as u32); }
         if cmd == "--restore" { showWindowsTaskbars(); return 0; }
         if cmd == "--design" || cmd == "--settings" { languageLoad(); return runDesigner(inst, &arg(2), cmd == "--settings"); }
 
         // The handle stays open until the program ends: the watchdog looks for this mutex.
         let mutex = CreateMutexW(None, false, wz!("RustyBar.Running"));
         if mutex.is_err() || GetLastError() == ERROR_ALREADY_EXISTS {
+            if let Ok(m) = mutex { let _ = CloseHandle(m); } // or the watchdog would take this window for bars that are up
+            if cmd == "--again" { return 0; } // somebody was faster
             languageLoad();
             return runDesigner(inst, &WString::new(), true); // started again while the bars are up: most likely to change something
         }
@@ -205,7 +207,7 @@ pub fn wWinMain(inst: HINSTANCE, _: PWSTR) -> i32 { // main.rs calls it
         g_cfg.get().load();
         rulesLoad();
         g_designs.get().load();
-        if g_cfg.get().firstRun && cmd != "--quiet" {
+        if g_cfg.get().firstRun && cmd != "--quiet" && cmd != "--again" {
             let r = MessageBoxW(None,
                 &tr("RustyBar will hide the Windows taskbar and show its own bar on every monitor.\n\n\
                 It does not change any Windows settings. To get the normal taskbar back at any time:\n\
@@ -233,7 +235,7 @@ pub fn wWinMain(inst: HINSTANCE, _: PWSTR) -> i32 { // main.rs calls it
         // A new version often sits in a new folder. Windows should start the one that is in use.
         if startsWithWindows() && GetEnvironmentVariableW(wz!("RUSTYBAR_HOME"), None) == 0 { setStartsWithWindows(true); }
 
-        startWatchdog();
+        startWatchdog(watched);
         framesTell(main);
         let _ = RegisterPowerSettingNotification(HANDLE(main.0), &kScreen, DEVICE_NOTIFY_WINDOW_HANDLE);
         barsInit(inst);

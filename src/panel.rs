@@ -13,7 +13,6 @@ static g_mon: G<HMONITOR> = G::new(HMONITOR(std::ptr::null_mut()));
 static g_dpi: G<u32> = G::new(96);
 static g_anchor: G<RECT> = G::new(rc(0, 0, 0, 0));
 static g_edge: G<i32> = G::new(0);
-static g_hook: G<HHOOK> = G::new(HHOOK(std::ptr::null_mut()));
 static g_tracking: G<bool> = G::new(false);
 static g_mouse: G<POINT> = G::new(pt(-1, -1));
 const WM_CLICKED: u32 = WM_APP + 2;
@@ -93,19 +92,11 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
     DefWindowProcW(h, msg, wp, lp)
 }
 
-unsafe extern "system" fn mouseHook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT { // only while the panel is open
-    if code == HC_ACTION as i32 && wnd().is_some() && (wp.0 as u32 == WM_LBUTTONDOWN || wp.0 as u32 == WM_RBUTTONDOWN || wp.0 as u32 == WM_MBUTTONDOWN) {
-        let p = (*(lp.0 as *const MSLLHOOKSTRUCT)).pt;
-        let _ = PostMessageW(wnd(), WM_CLICKED, WPARAM(p.x as isize as usize), LPARAM(p.y as isize));
-    }
-    CallNextHookEx(None, code, wp, lp)
-}
 pub fn panelClose() {
     if wnd().is_none() { return; }
     if let Some(f) = g_kind.v().and_then(|k| k.close) { f(); }
-    if !g_hook.v().0.is_null() { unsafe { let _ = UnhookWindowsHookEx(g_hook.v()); } }
-    g_hook.set(HHOOK::default());
     let h = g_wnd.v();
+    clicksForget(h);
     g_wnd.set(HWND::default());
     g_tracking.set(false);
     softClose(h, &[]);
@@ -143,7 +134,7 @@ pub fn panelToggle(kind: &'static PanelKind, mon: HMONITOR, dpi: u32, anchor: &R
         let h = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, PCWSTR(class.as_ptr()), &w(APP_TITLE).h(), WS_POPUP, 0, 0, 1, 1, None, None, Some(inst), None).unwrap_or_default();
         g_wnd.set(h);
         roundCorners(h);
-        g_hook.set(SetWindowsHookExW(WH_MOUSE_LL, Some(mouseHook), Some(inst), 0).unwrap_or_default());
+        clicksTell(h, WM_CLICKED);
     }
     if let Some(f) = kind.open { f(g_wnd.v()); }
 }

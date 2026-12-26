@@ -6,17 +6,44 @@ use windows::Win32::Globalization::{MultiByteToWideChar, WideCharToMultiByte, CP
 use windows::Win32::Storage::FileSystem::*;
 use windows::Win32::System::Environment::GetEnvironmentVariableW;
 use windows::Win32::System::SystemInformation::GetLocalTime;
-use windows::Win32::UI::Shell::{SHGetFolderPathW, CSIDL_APPDATA};
+use windows::Win32::System::Com::CoTaskMemFree;
+use windows::Win32::System::LibraryLoader::GetModuleFileNameW;
+use windows::Win32::System::SystemInformation::{GetSystemDirectoryW, GetWindowsDirectoryW};
+use windows::Win32::UI::Shell::{FOLDERID_RoamingAppData, SHGetKnownFolderPath, KF_FLAG_DEFAULT};
+
+// ---- places ----------------------------------------------------------------------
+/// What a function of Windows writes into a buffer, however long it is. ask: returns the length, or no less than the room when that was too little
+pub fn ofAnyLength(ask: impl Fn(&mut [u16]) -> u32) -> WString {
+    let mut b = vec![0u16; MAX_PATH as usize];
+    loop {
+        let n = ask(&mut b) as usize;
+        if n < b.len() { b.truncate(n); return WString(b); }
+        if b.len() > 0xFFFF { return WString::new(); } // no path is that long
+        let more = max(n + 1, b.len() * 2);
+        b = vec![0u16; more];
+    }
+}
+/// this program's own file
+pub fn exePath() -> WString { ofAnyLength(|b| unsafe { GetModuleFileNameW(None, b) }) }
+pub fn windowsDir() -> WString { ofAnyLength(|b| unsafe { GetWindowsDirectoryW(Some(b)) }) }
+pub fn systemDir() -> WString { ofAnyLength(|b| unsafe { GetSystemDirectoryW(Some(b)) }) }
+pub fn environment(name: impl Ws) -> WString { let name = name.ws().h(); ofAnyLength(|b| unsafe { GetEnvironmentVariableW(&name, Some(b)) }) }
+/// one of FOLDERID_...; empty when Windows does not know it
+pub fn knownFolder(id: &GUID) -> WString {
+    unsafe {
+        let Ok(p) = SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, None) else { return WString::new() };
+        let t = WString::fromPtr(p.0);
+        CoTaskMemFree(Some(p.0 as *const _));
+        t
+    }
+}
 
 pub fn dataDir() -> WString {
     static D: OnceLock<WString> = OnceLock::new();
     D.get_or_init(|| unsafe {
-        let mut buf = [0u16; MAX_PATH as usize];
-        let _ = SHGetFolderPathW(None, CSIDL_APPDATA as i32, None, 0, &mut buf);
-        let mut d = WString::upTo0(&buf) + "\\" + APP_NAME;
         // Tests run with a folder of their own, so they never touch the real settings.
-        let n = GetEnvironmentVariableW(windows::core::w!("RUSTYBAR_HOME"), Some(&mut buf));
-        if n != 0 && n < MAX_PATH { d = WString::upTo0(&buf); } else { oldFolderCopy(&d); }
+        let mut d = environment("RUSTYBAR_HOME");
+        if d.empty() { d = knownFolder(&FOLDERID_RoamingAppData) + "\\" + APP_NAME; oldFolderCopy(&d); }
         let _ = CreateDirectoryW(&d.h(), None);
         d
     }).clone()
@@ -73,6 +100,11 @@ pub fn logLine(msg: &str) { // logf writes through this: use the macro logf!
         let mut w = 0u32;
         if n > 0 { let _ = WriteFile(f, Some(&u8_[..n as usize]), Some(&mut w), None); }
     }
+}
+
+/// Says in the log where the program stopped, if an error of its own ends it. Only the place in the source: the text could hold anything
+pub fn errorsTell() {
+    std::panic::set_hook(Box::new(|i| { if let Some(l) = i.location() { logf!("an error of its own at {}:{}", l.file(), l.line()); } }));
 }
 
 pub fn lower(s: impl Ws) -> WString {

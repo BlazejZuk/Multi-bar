@@ -14,7 +14,7 @@ use windows::Win32::Storage::FileSystem::{CreateFileW, GetFileAttributesExW, Get
 use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32};
 use windows::Win32::System::SystemInformation::GetSystemTimeAsFileTime;
 use windows::Win32::System::Threading::{CreateEventW, SetEvent, WaitForSingleObject};
-use windows::Win32::UI::Shell::{SHGetFolderPathW, CSIDL_LOCAL_APPDATA};
+use windows::Win32::UI::Shell::FOLDERID_LocalAppData;
 
 struct Shared {
     now: NotifyState,                   // g_now
@@ -96,9 +96,9 @@ fn nowTime() -> u64 {
 }
 
 fn databaseFile() -> WString {
-    let mut dir = [0u16; MAX_PATH as usize];
-    if unsafe { SHGetFolderPathW(None, CSIDL_LOCAL_APPDATA as i32, None, 0, &mut dir) }.is_err() { return WString::new(); }
-    WString::upTo0(&dir) + "\\Microsoft\\Windows\\Notifications\\wpndatabase.db"
+    let dir = knownFolder(&FOLDERID_LocalAppData);
+    if dir.empty() { return dir; }
+    dir + "\\Microsoft\\Windows\\Notifications\\wpndatabase.db"
 }
 // Size and time of the database and of the file that holds its latest changes.
 // Windows writes those times down late. exact: the beginning of the third file could be read, where

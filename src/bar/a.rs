@@ -6,7 +6,7 @@ use windows::core::{s, w as wide, PCSTR};
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32};
 use windows::Win32::System::Shutdown::LockWorkStation;
 use windows::Win32::System::SystemInformation::{GetLocalTime, GetTickCount64};
-use windows::Win32::System::Threading::{GetCurrentProcessId, Sleep};
+use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::Win32::UI::Input::KeyboardAndMouse::{keybd_event, RegisterHotKey, UnregisterHotKey, KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, VK_CONTROL, VK_MENU, VK_SHIFT, VK_TAB, VK_VOLUME_MUTE};
 
 pub static g_theme: G<Theme> = G::new(Theme::new());
@@ -580,6 +580,15 @@ pub(super) fn nextWindow(b: &mut Bar, steps: i32) { // among the windows with a 
     if h != g_lastActive.v() { activateWindow(h); }
 }
 
+/// Turns the monitors off in that many ms: a hand on its way off the mouse or the keys would wake them
+fn darkIn(ms: u32) {
+    unsafe extern "system" fn now(h: HWND, _: u32, id: usize, _: u32) {
+        let _ = KillTimer(Some(h), id);
+        let _ = PostMessageW(Some(h), WM_SYSCOMMAND, WPARAM(SC_MONITORPOWER as usize), LPARAM(2));
+    }
+    const kDark: usize = 73; // beside those of barsHoverTick
+    unsafe { SetTimer(Some(g_mainWnd.v()), kDark, ms, Some(now)); }
+}
 pub(super) fn emptyAction(b: &mut Bar, what: i32) { // kEmpty in design.cpp has their names
     unsafe {
         match what {
@@ -589,7 +598,7 @@ pub(super) fn emptyAction(b: &mut Bar, what: i32) { // kEmpty in design.cpp has 
             4 => openDesigner(&b.id, true),
             5 => openStart(b.mon),
             6 => { let _ = LockWorkStation(); }
-            7 => { Sleep(300); let _ = PostMessageW(Some(g_mainWnd.v()), WM_SYSCOMMAND, WPARAM(SC_MONITORPOWER as usize), LPARAM(2)); } // a hand on its way off the mouse would wake them
+            7 => darkIn(300),
             9 => moveAll(b),
             10 => clearMonitor(b),
             11 => {
@@ -613,7 +622,7 @@ pub fn barsOwnKey(n: i32) { // Ctrl + Alt + Shift + 1 is number 0
         let mut b: *mut Bar = std::ptr::null_mut(); // the bar beside the window in use
         let mon = if !g_lastActive.v().0.is_null() { MonitorFromWindow(g_lastActive.v(), MONITOR_DEFAULTTONEAREST) } else { HMONITOR::default() };
         for o in g_bars.get().iter_mut() { if o.mon == mon || b.is_null() { b = &mut **o; } }
-        if what == 7 { Sleep(700); } // letting go of the keys would wake the monitors
+        if what == 7 { darkIn(1000); return; } // nothing is pressed here, so the keys may still be held
         for vk in [VK_SHIFT, VK_MENU, VK_CONTROL] { keybd_event(vk.0 as u8, 0, KEYEVENTF_KEYUP, 0); } // they are still held, and would change what we press
         emptyAction(&mut *b, what);
     }

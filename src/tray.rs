@@ -448,7 +448,6 @@ fn hoverTo(n: i32) {
     softRedraw(g_pop.v());
 }
 
-static g_mouseHook: G<HHOOK> = G::new(HHOOK(null_mut()));
 const WM_CLICKED: u32 = WM_APP + 2;
 
 unsafe extern "system" fn popProc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -493,8 +492,7 @@ pub fn trayPopupUpdate() {
 }
 pub fn trayPopupClose() {
     if g_pop.v().0.is_null() { return; }
-    if !g_mouseHook.v().0.is_null() { unsafe { let _ = UnhookWindowsHookEx(g_mouseHook.v()); } }
-    g_mouseHook.set(HHOOK(null_mut()));
+    clicksForget(g_pop.v());
     hoverTo(-1);
     softClose(g_pop.v(), &[]);
     g_pop.set(HWND::default());
@@ -519,20 +517,12 @@ pub fn trayPopupToggle(mon: HMONITOR, dpi: u32, anchor: &RECT, edge: i32) {
         g_pop.set(CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, lit!("RustyBar.Tray"), &APP_TITLE.ws().h(), WS_POPUP, 0, 0, 1, 1,
             None, None, Some(inst), None).unwrap_or_default());
         roundCorners(g_pop.v());
-        g_mouseHook.set(SetWindowsHookExW(WH_MOUSE_LL, Some(mouseHook), Some(inst), 0).unwrap_or_default());
+        clicksTell(g_pop.v(), WM_CLICKED);
     }
     trayPopupUpdate();
 }
 
 // ---- a click anywhere else closes the pop-up ------------------------------
-unsafe extern "system" fn mouseHook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT { // only installed while the pop-up is open
-    let what = wp.0 as u32;
-    if code == HC_ACTION as i32 && !g_pop.v().0.is_null() && (what == WM_LBUTTONDOWN || what == WM_RBUTTONDOWN || what == WM_MBUTTONDOWN) {
-        let p = (*(lp.0 as *const MSLLHOOKSTRUCT)).pt;
-        let _ = PostMessageW(Some(g_pop.v()), WM_CLICKED, WPARAM(p.x as isize as usize), LPARAM(p.y as isize));
-    }
-    CallNextHookEx(None, code, wp, lp)
-}
 fn clickedAt(p: POINT) {
     unsafe {
         let mut pid = 0u32;

@@ -1,12 +1,15 @@
 //! Port of test/probe.cpp
 // probe list            every visible top-level window: class|title|rect|state|monitor
 // probe click X Y [r|m] real mouse input;  probe drag X1 Y1 X2 Y2;  probe mons
+// probe post CLASS MESSAGE WPARAM LPARAM: a message from a stranger to the first window of that class, and to message-only ones
+// probe crash CLASS     lets the program of that window run into memory that is not there, as a real fault does
+// probe pid CLASS       the number of the program that window belongs to
 #![allow(non_snake_case)]
 use rb::common::*;
 use std::io::Write;
 use std::os::windows::ffi::OsStrExt;
 use windows::core::{w as wz, BOOL};
-use windows::Win32::System::Threading::Sleep;
+use windows::Win32::System::Threading::{CreateRemoteThread, OpenProcess, Sleep, PROCESS_ALL_ACCESS};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
 /// One line for the output, in UTF-8
@@ -49,6 +52,21 @@ fn main() {
             let _ = ShowWindow(h, SW_SHOWNOACTIVATE);
             let _ = SetWindowPos(h, None, n(3), n(4), 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
             if n(5) != 1 { let _ = ShowWindow(h, if n(5) == 3 { SW_MAXIMIZE } else { SW_MINIMIZE }); }
+        }
+        if *m == "post" || *m == "crash" || *m == "pid" {
+            let mut h = FindWindowW(&v[2].h(), PCWSTR::null()).unwrap_or_default();
+            if h.0.is_null() { h = FindWindowExW(Some(HWND_MESSAGE), None, &v[2].h(), PCWSTR::null()).unwrap_or_default(); }
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(h, Some(&mut pid));
+            if *m == "post" { Line::new().t(if !h.0.is_null() && PostMessageW(Some(h), n(3) as u32, WPARAM(n(4) as usize), LPARAM(n(5) as isize)).is_ok() { "sent\r\n" } else { "not sent\r\n" }).print(); }
+            if *m == "pid" { Line::new().t(&format!("{}\r\n", pid)).print(); }
+            if *m == "crash" {
+                if let Ok(p) = OpenProcess(PROCESS_ALL_ACCESS, false, pid) {
+                    let nowhere: unsafe extern "system" fn(*mut std::ffi::c_void) -> u32 = std::mem::transmute(16usize);
+                    let _ = CreateRemoteThread(p, None, 0, Some(nowhere), None, 0, None);
+                    let _ = CloseHandle(p);
+                }
+            }
         }
         if *m == "move" { to(n(2) - 3, n(3)); to(n(2), n(3)); }
         if *m == "click" {

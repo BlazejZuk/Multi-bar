@@ -9,12 +9,12 @@ use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_EXTENDED_FRAME_
 use windows::Win32::Storage::FileSystem::{CreateFileW, DeleteFileW, GetFileSize, MoveFileExW, ReadFile, WriteFile, CREATE_ALWAYS, FILE_FLAGS_AND_ATTRIBUTES, FILE_SHARE_MODE, FILE_SHARE_READ, MOVEFILE_REPLACE_EXISTING, OPEN_EXISTING};
 use windows::Win32::System::Com::{CoAllowSetForegroundWindow, CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_LOCAL_SERVER, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE};
 use windows::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS};
-use windows::Win32::System::SystemInformation::{GetSystemDirectoryW, GetTickCount64};
+use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentProcessId, GetCurrentThreadId, GetProcessId, WaitForSingleObject};
 use windows::Win32::UI::Controls::LVM_GETSELECTEDCOUNT;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, GetDoubleClickTime, SendInput, INPUT, INPUT_KEYBOARD, INPUT_MOUSE, KEYEVENTF_KEYUP, VIRTUAL_KEY, VK_ESCAPE, VK_LBUTTON, VK_LWIN, VK_MENU, VK_RBUTTON, VK_RWIN};
-use windows::Win32::UI::Shell::{ApplicationActivationManager, IApplicationActivationManager, IShellItem, IShellItemArray, SHCreateItemFromParsingName, SHCreateShellItemArrayFromShellItem, SHGetFolderPathW, CSIDL_LOCAL_APPDATA, SEE_MASK_HMONITOR, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW};
+use windows::Win32::UI::Shell::{ApplicationActivationManager, IApplicationActivationManager, IShellItem, IShellItemArray, SHCreateItemFromParsingName, SHCreateShellItemArrayFromShellItem, FOLDERID_LocalAppData, SEE_MASK_HMONITOR, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW};
 
 const NO_WINDOW: HWND = HWND(std::ptr::null_mut());
 const NO_MONITOR: HMONITOR = HMONITOR(std::ptr::null_mut());
@@ -46,6 +46,7 @@ struct Launch {
 }
 static g_launches: G<Vec<Launch>> = G::new(Vec::new());
 struct Started { id: u32, error: u32, ok: bool, proc: HANDLE } // what became of it
+static g_became: Parcels<Started> = Parcels::new();
 
 #[derive(Clone, Copy)]
 struct Hold { mon: HMONITOR, until: u64, how: i32, again: i32, at: u64, most: i32 } // how: as in place(); its size is checked again a few times. most: how often it may be maximized again, 0 if it was not
@@ -182,16 +183,14 @@ pub fn launchApp(a: &App, mon: HMONITOR, owner: Option<&App>, files: Option<&[WS
         ei.nShow = SW_SHOWNORMAL.0;
         ei.Anonymous.hMonitor = HANDLE(mon.0);
         let (ok, error) = shellExecute(&mut ei);
-        let r = Box::into_raw(Box::new(Started { id, error, ok, proc: ei.hProcess }));
-        if PostMessageW(Some(g_mainWnd.v()), WM_STARTED, WPARAM(0), LPARAM(r as isize)).is_err() {
-            let r = Box::from_raw(r);
+        if let Err(r) = g_became.post(g_mainWnd.v(), WM_STARTED, Started { id, error, ok, proc: ei.hProcess }) {
             if !r.proc.0.is_null() { let _ = CloseHandle(r.proc); }
         }
         CoUninitialize();
     });
 }
-pub fn launchStarted(lp: LPARAM) {
-    let mut r = unsafe { Box::from_raw(lp.0 as *mut Started) };
+pub fn launchStarted(wp: WPARAM) {
+    let Some(mut r) = g_became.take(wp) else { return };
     if let Some(i) = g_launches.get().iter().position(|x| x.id == r.id) {
         logf!("launch {}: {} (error {})", g_launches.get()[i].app.name, if r.ok { "ok" } else { "FAILED" }, r.error);
         if !r.ok { g_launches.get().remove(i); barsRepaint(); }
@@ -236,9 +235,9 @@ fn atol(s: &[u8]) -> i32 {
 // before it starts makes it open here. Anything unexpected in the file: leave it alone.
 fn placeTaskManager(mon: HMONITOR) {
     unsafe {
-        let mut dir = [0u16; 260];
-        if SHGetFolderPathW(None, CSIDL_LOCAL_APPDATA as i32, None, 0, &mut dir).is_err() { return; }
-        let file = WString::upTo0(&dir) + "\\Microsoft\\Windows\\TaskManager\\settings.json";
+        let dir = knownFolder(&FOLDERID_LocalAppData);
+        if dir.empty() { return; }
+        let file = dir + "\\Microsoft\\Windows\\TaskManager\\settings.json";
         let Ok(f) = CreateFileW(&file.h(), GENERIC_READ.0, FILE_SHARE_READ, None, OPEN_EXISTING, FILE_FLAGS_AND_ATTRIBUTES(0), None) else { return };
         let size = GetFileSize(f, None);
         let mut got = 0u32;
@@ -292,11 +291,9 @@ fn placeTaskManager(mon: HMONITOR) {
     }
 }
 pub fn launchTaskManager(mon: HMONITOR) {
-    let mut dir = [0u16; 260];
-    unsafe { GetSystemDirectoryW(Some(&mut dir)); }
     let mut a = App::default();
     a.name = w("Task Manager");
-    a.target = WString::upTo0(&dir) + "\\Taskmgr.exe";
+    a.target = systemDir() + "\\Taskmgr.exe";
     let mut running = false;
     for w in g_windows.get().iter() { running |= sameApp(&a, &w.app); }
     if !running && g_rules.v().bar == 0 { placeTaskManager(mon); }

@@ -9,9 +9,9 @@ use std::sync::Mutex;
 use windows::core::{w as wz, BOOL, HRESULT, IUnknown, IUnknown_Vtbl};
 use windows::Win32::Storage::FileSystem::{CreateFileW, DeleteFileW, GetFileAttributesW, CREATE_ALWAYS, FILE_FLAGS_AND_ATTRIBUTES, FILE_SHARE_MODE, INVALID_FILE_ATTRIBUTES};
 use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoUninitialize, IServiceProvider, CLSCTX_INPROC_SERVER, CLSCTX_LOCAL_SERVER, COINIT_MULTITHREADED};
-use windows::Win32::System::LibraryLoader::{GetModuleFileNameW, GetModuleHandleW};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::SystemInformation::GetTickCount64;
-use windows::Win32::System::Threading::{CreateProcessW, GetCurrentProcessId, OpenMutexW, OpenProcess, Sleep, WaitForSingleObject, INFINITE, PROCESS_CREATION_FLAGS, PROCESS_INFORMATION, PROCESS_QUERY_INFORMATION, PROCESS_SYNCHRONIZE, STARTUPINFOW, SYNCHRONIZATION_SYNCHRONIZE};
+use windows::Win32::System::Threading::{CreateProcessW, GetCurrentProcessId, GetExitCodeProcess, OpenMutexW, OpenProcess, Sleep, WaitForSingleObject, INFINITE, PROCESS_CREATION_FLAGS, PROCESS_INFORMATION, PROCESS_QUERY_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, STARTUPINFOW, SYNCHRONIZATION_SYNCHRONIZE};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, RegisterHotKey, SendInput, INPUT, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, MOD_NOREPEAT, MOD_SHIFT, MOD_WIN, VIRTUAL_KEY, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT};
 use windows::Win32::UI::Shell::{IAppVisibility, IShellDispatch4, SHAppBarMessage, Shell, ABM_GETSTATE, ABS_AUTOHIDE, APPBARDATA};
 
@@ -108,33 +108,77 @@ pub fn showWindowsTaskbars() {
     }
 }
 
-// A second copy of the program waits for this one to end, however it ends, and
-// then puts the Windows taskbar back.
-// This is all there is for a crash, in C++ too: no exception filter. A panic aborts the process, and the watchdog sees it end like any other end.
-pub fn startWatchdog() {
-    unsafe {
-        let mut exe = [0u16; MAX_PATH as usize];
-        GetModuleFileNameW(None, &mut exe);
-        let mut cmd = (w("\"") + WString::upTo0(&exe) + ws!("\" --watch {}", GetCurrentProcessId())).z();
-        let si = STARTUPINFOW { cb: size_of::<STARTUPINFOW>() as u32, ..Default::default() };
-        let mut pi = PROCESS_INFORMATION::default();
-        match CreateProcessW(PCWSTR(exe.as_ptr()), Some(PWSTR(cmd.as_mut_ptr())), None, None, false, PROCESS_CREATION_FLAGS(0), None, PCWSTR::null(), &si, &mut pi) {
-            Ok(()) => {
-                let _ = CloseHandle(pi.hThread);
-                let _ = CloseHandle(pi.hProcess);
-            }
-            Err(e) => logf!("watchdog failed to start: {}", lastError(&e)),
-        }
+// A second copy of the program waits for this one to end, however it ends, and then puts the
+// Windows taskbar back. After a crash it also starts the bars again, and goes on watching those.
+// It never does that when somebody ended the program: Exit gives 0, and Task Manager gives 1.
+// A panic aborts the process, so it looks like any other crash from there.
+const kReturns: [(usize, u64); 2] = [(2, 5 * 60 * 1000), (5, 24 * 60 * 60 * 1000)]; // so often at most within that many ms
+fn mayReturn(returns: &[u64], now: u64) -> bool { kReturns.iter().all(|&(most, within)| returns.iter().filter(|&&t| now.wrapping_sub(t) < within).count() < most) }
+fn wasCrash(code: u32) -> bool { // what Windows gives a program that failed starts with 0xC or higher; 3 is abort() of the C library
+    (code >= 0xC0000000 && code != 0xC000013A /* ended from a console */ && code != 0xC0000142 /* started while Windows shuts down */) || code == 3
+}
+fn endingSession() -> bool { unsafe { GetSystemMetrics(SM_SHUTTINGDOWN) != 0 } }
+fn barsAreUp() -> bool { unsafe { OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, false, wz!("RustyBar.Running")).map(|m| { let _ = CloseHandle(m); }).is_ok() } }
+unsafe fn another(args: &str) -> Option<HANDLE> { // this program once more
+    let exe = exePath();
+    let mut cmd = (w("\"") + &exe + "\" " + args).z();
+    let si = STARTUPINFOW { cb: size_of::<STARTUPINFOW>() as u32, ..Default::default() };
+    let mut pi = PROCESS_INFORMATION::default();
+    if let Err(e) = CreateProcessW(&exe.h(), Some(PWSTR(cmd.as_mut_ptr())), None, None, false, PROCESS_CREATION_FLAGS(0), None, PCWSTR::null(), &si, &mut pi) {
+        logf!("a second copy does not start: {}", lastError(&e));
+        return None;
     }
+    let _ = CloseHandle(pi.hThread);
+    Some(pi.hProcess)
+}
+/// known: the number of the copy that started this one after a crash and watches it already, or 0
+pub fn startWatchdog(known: u32) {
+    let begin = || unsafe { another(&format!("--watch {}", GetCurrentProcessId())) };
+    let there = if known != 0 { unsafe { OpenProcess(PROCESS_SYNCHRONIZE, false, known) }.ok() } else { None };
+    let Some(first) = there.or_else(begin).map(Sent) else { return };
+    // Without it a crash would leave no taskbar at all, so one that is gone is replaced
+    std::thread::spawn(move || unsafe {
+        let mut p = first.take();
+        for _ in 0..5 {
+            WaitForSingleObject(p, INFINITE);
+            let _ = CloseHandle(p);
+            if endingSession() { return; }
+            logf!("the watchdog is gone, starting another");
+            let Some(next) = begin() else { return };
+            p = next;
+        }
+    });
 }
 pub fn runWatchdog(pid: u32) -> i32 {
     unsafe {
-        if let Ok(p) = OpenProcess(PROCESS_SYNCHRONIZE, false, pid) { WaitForSingleObject(p, INFINITE); let _ = CloseHandle(p); }
-        // A new copy may already have taken over.
-        if let Ok(m) = OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, false, wz!("RustyBar.Running")) { let _ = CloseHandle(m); return 0; }
-        for _ in 0..5 { showWindowsTaskbars(); Sleep(200); }
+        let mut bars = OpenProcess(PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok();
+        let mut returns: Vec<u64> = Vec::new(); // when it was started again
+        loop {
+            let mut code = 0u32;
+            if let Some(p) = bars.take() {
+                WaitForSingleObject(p, INFINITE);
+                let _ = GetExitCodeProcess(p, &mut code);
+                let _ = CloseHandle(p);
+            }
+            if barsAreUp() { return 0; } // a new copy has already taken over
+            let crash = wasCrash(code) && !endingSession();
+            let now = GetTickCount64();
+            if crash && mayReturn(&returns, now) {
+                logf!("RustyBar ended by an error ({:08x}), starting it again", code);
+                showWindowsTaskbars(); // in case that does not work either
+                returns.push(now);
+                bars = another(&format!("--again {}", GetCurrentProcessId()));
+                if bars.is_some() { continue; }
+            }
+            for _ in 0..5 { showWindowsTaskbars(); Sleep(200); }
+            if crash {
+                logf!("RustyBar ended by an error ({:08x}) and stays closed", code);
+                languageLoad();
+                MessageBoxW(None, &tr("RustyBar was closed by an error several times, so it stays closed for now. The Windows taskbar is back.\n\nYou can start RustyBar again at any time.").h(), wz!("RustyBar"), MB_OK | MB_ICONWARNING);
+            }
+            return 0;
+        }
     }
-    0
 }
 
 const kOurs: usize = 0x4D42; // marks key presses that we made ourselves

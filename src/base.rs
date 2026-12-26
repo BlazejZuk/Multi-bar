@@ -4,6 +4,10 @@ use std::cell::UnsafeCell;
 use std::fmt;
 use std::ops::{Add, AddAssign, Deref, DerefMut};
 use windows::core::{HSTRING, PCWSTR};
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::Win32::System::Diagnostics::Debug::ReadProcessMemory;
+use windows::Win32::System::Threading::GetCurrentProcess;
+use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 
 /// std::wstring: any UTF-16 units, also broken ones, and places counted in units. Derefs to [u16].
 #[derive(Clone, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -135,6 +139,30 @@ impl<T: 'static> L<T> {
 unsafe impl<T> Send for Sent<T> {}
 unsafe impl<T> Sync for Sent<T> {}
 impl<T> Sent<T> { pub fn take(self) -> T { self.0 } }
+
+/// What a posted message brings along. Any program can post a message to our windows, so it holds only a number, never an address: a number that is
+/// not in the list brings nothing.
+pub struct Parcels<T>(std::sync::Mutex<(usize, Vec<(usize, Sent<T>)>)>);
+impl<T> Parcels<T> {
+    pub const fn new() -> Self { Parcels(std::sync::Mutex::new((0, Vec::new()))) }
+    fn list(&self) -> std::sync::MutexGuard<'_, (usize, Vec<(usize, Sent<T>)>)> { self.0.lock().unwrap_or_else(|e| e.into_inner()) }
+    /// Err gives it back: the window is gone
+    pub fn post(&self, h: HWND, msg: u32, v: T) -> Result<(), T> {
+        let id = { let mut l = self.list(); l.0 = l.0.wrapping_add(1); let id = l.0; l.1.push((id, Sent(v))); id };
+        if unsafe { PostMessageW(Some(h), msg, WPARAM(id), LPARAM(0)) }.is_ok() { return Ok(()); }
+        self.take(WPARAM(id)).map_or(Ok(()), Err)
+    }
+    pub fn take(&self, wp: WPARAM) -> Option<T> {
+        let mut l = self.list();
+        let i = l.1.iter().position(|x| x.0 == wp.0)?;
+        Some(l.1.remove(i).1.take())
+    }
+}
+/// What the address in a message of Windows points to, or None where nothing can be read: such a message can come from any program too
+pub fn pointedAt<T: Copy>(lp: LPARAM) -> Option<T> {
+    let mut v = std::mem::MaybeUninit::<T>::uninit();
+    unsafe { ReadProcessMemory(GetCurrentProcess(), lp.0 as *const _, v.as_mut_ptr() as *mut _, std::mem::size_of::<T>(), None).is_ok().then(|| v.assume_init()) }
+}
 
 /// std::min and std::max, for floats too and with their order
 #[inline] pub fn min<T: PartialOrd>(a: T, b: T) -> T { if b < a { b } else { a } }

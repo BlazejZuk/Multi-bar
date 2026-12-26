@@ -2,11 +2,9 @@
 use crate::common::*;
 use windows::Win32::Globalization::{MultiByteToWideChar, WideCharToMultiByte, CP_UTF8, MULTI_BYTE_TO_WIDE_CHAR_FLAGS};
 use windows::Win32::Storage::FileSystem::*;
-use windows::Win32::System::LibraryLoader::GetModuleFileNameW;
 use windows::Win32::System::Registry::{RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW, HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_SZ};
-use windows::Win32::System::SystemInformation::GetWindowsDirectoryW;
 use windows::Win32::System::Threading::Sleep;
-use windows::Win32::UI::Shell::{SHGetFolderPathW, CSIDL_APPDATA};
+use windows::Win32::UI::Shell::FOLDERID_RoamingAppData;
 
 extern "C" { fn wcstoull(t: *const u16, end: *mut *mut u16, base: i32) -> u64; } // the C runtime's own: its spaces, digits and limits
 
@@ -30,9 +28,7 @@ fn split(s: &WString, sep: char) -> Vec<WString> {
 fn importWindowsPins() -> Vec<App> {
     let mut out = vec![];
     unsafe {
-        let mut buf = [0u16; MAX_PATH as usize];
-        let _ = SHGetFolderPathW(None, CSIDL_APPDATA as i32, None, 0, &mut buf);
-        let dir = WString::upTo0(&buf) + "\\Microsoft\\Internet Explorer\\Quick Launch\\User Pinned\\TaskBar\\";
+        let dir = knownFolder(&FOLDERID_RoamingAppData) + "\\Microsoft\\Internet Explorer\\Quick Launch\\User Pinned\\TaskBar\\";
         let mut fd = WIN32_FIND_DATAW::default();
         if let Ok(f) = FindFirstFileW(&(&dir + "*.lnk").h(), &mut fd) {
             loop {
@@ -43,11 +39,9 @@ fn importWindowsPins() -> Vec<App> {
             let _ = FindClose(f);
         }
         if out.is_empty() {
-            let mut win = [0u16; MAX_PATH as usize];
-            GetWindowsDirectoryW(Some(&mut win));
             let mut a = App::default();
             a.name = w("File Explorer");
-            a.target = WString::upTo0(&win) + "\\explorer.exe";
+            a.target = windowsDir() + "\\explorer.exe";
             out.push(a);
         }
     }
@@ -136,9 +130,7 @@ pub fn startsWithWindows() -> bool {
 pub fn setStartsWithWindows(on: bool) {
     unsafe {
         if !on { let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, kRunKey, &w(APP_NAME).h()); return; }
-        let mut exe = [0u16; MAX_PATH as usize];
-        GetModuleFileNameW(None, &mut exe);
-        let v = w("\"") + WString::upTo0(&exe) + "\"";
+        let v = w("\"") + exePath() + "\"";
         let _ = RegSetKeyValueW(HKEY_CURRENT_USER, kRunKey, &w(APP_NAME).h(), REG_SZ.0, Some(v.z().as_ptr() as *const _), ((v.size() + 1) * 2) as u32);
     }
 }

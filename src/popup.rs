@@ -1,7 +1,10 @@
 //! Port of src/popup.cpp
 //! Our small windows (previews, panels, the hidden icons) come in and leave softly and glide to a new place.
 use crate::common::*;
+use std::sync::{mpsc, Mutex, OnceLock};
 use windows::Win32::Graphics::Dwm::DwmUnregisterThumbnail;
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Threading::GetCurrentThreadId;
 
 #[derive(Clone)]
 struct Soft {
@@ -170,3 +173,38 @@ pub fn softFrame() {
     for s in &gone { leave(s); }
     if !g_soft.get().is_empty() { frameNext(barsPace()); }
 }
+
+// ---- a click anywhere else closes the small windows that stay open ---------------------------
+// While Windows tells us about the mouse, every movement waits for the thread that listens. So that is one of
+// its own, as for the Windows key, and a busy bar cannot hold up the mouse.
+static g_toTell: Mutex<Vec<(usize, u32)>> = Mutex::new(Vec::new()); // the windows, and the message that each of them wants
+unsafe extern "system" fn mouseHook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if code == HC_ACTION as i32 && matches!(wp.0 as u32, WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN) {
+        let p = (*(lp.0 as *const MSLLHOOKSTRUCT)).pt;
+        for &(h, msg) in g_toTell.lock().unwrap().iter() { let _ = PostMessageW(Some(HWND(h as *mut _)), msg, WPARAM(p.x as isize as usize), LPARAM(p.y as isize)); }
+    }
+    CallNextHookEx(None, code, wp, lp)
+}
+fn listen() { // begins or ends it, whatever the list asks for
+    static thread: OnceLock<u32> = OnceLock::new();
+    let id = *thread.get_or_init(|| {
+        let (tell, ready) = mpsc::channel();
+        std::thread::spawn(move || unsafe {
+            let mut m = MSG::default();
+            let _ = PeekMessageW(&mut m, None, 0, 0, PM_NOREMOVE); // from here on it can be sent messages
+            let _ = tell.send(GetCurrentThreadId());
+            let mut hook: Option<HHOOK> = None;
+            while GetMessageW(&mut m, None, 0, 0).0 > 0 {
+                let want = !g_toTell.lock().unwrap().is_empty();
+                if want && hook.is_none() { hook = SetWindowsHookExW(WH_MOUSE_LL, Some(mouseHook), Some(HINSTANCE(GetModuleHandleW(None).unwrap_or_default().0)), 0).ok(); }
+                else if !want { if let Some(h) = hook.take() { let _ = UnhookWindowsHookEx(h); } }
+            }
+        });
+        ready.recv().unwrap_or(0)
+    });
+    unsafe { let _ = PostThreadMessageW(id, WM_APP, WPARAM(0), LPARAM(0)); }
+}
+/// From now on that window gets this message for every mouse button that goes down anywhere, with the place in wp and lp
+pub fn clicksTell(h: HWND, msg: u32) { clicksForgotten(h); g_toTell.lock().unwrap().push((h.0 as usize, msg)); listen(); }
+pub fn clicksForget(h: HWND) { clicksForgotten(h); listen(); }
+fn clicksForgotten(h: HWND) { g_toTell.lock().unwrap().retain(|w| w.0 != h.0 as usize); }

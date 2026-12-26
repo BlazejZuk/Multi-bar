@@ -5,7 +5,7 @@ use std::ffi::c_void;
 use windows::core::BOOL;
 use windows::Win32::Globalization::{GetDateFormatEx, DATE_LONGDATE};
 use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWINDOWATTRIBUTE};
-use windows::Win32::System::LibraryLoader::{GetModuleFileNameW, GetModuleHandleW, GetProcAddress};
+use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
 use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows::Win32::UI::Controls::{TOOLTIPS_CLASSW, TTF_ABSOLUTE, TTF_TRACK, TTM_ADDTOOLW, TTM_DELTOOLW, TTM_SETMAXTIPWIDTH, TTM_TRACKACTIVATE, TTM_TRACKPOSITION, TTS_ALWAYSTIP, TTS_NOPREFIX, TTTOOLINFOW, WM_MOUSELEAVE};
@@ -301,6 +301,7 @@ fn appUnder(b: &Bar, n: i32) -> App {
     match w { Some(w) => w.app.clone(), None => if it.kind == Kind::Pin { it.app.clone() } else { App::default() } }
 }
 struct Dropped { on: Item, what: Dragged }
+static g_dropped: Parcels<Dropped> = Parcels::new();
 struct BarDrops {
     tipBar: G<HWND>,
     tipItem: G<i32>,
@@ -344,8 +345,7 @@ impl DropSite for BarDrops {
     fn drop(&self, h: HWND, s: POINT, d: &Dragged) {
         let Some(b) = barOf(h) else { return };
         let n = hitItem(b, onBar(b, s));
-        let x = Box::into_raw(Box::new(Dropped { on: if n < 0 { Item::new() } else { b.items[n as usize].clone() }, what: d.clone() }));
-        unsafe { if PostMessageW(Some(h), WM_DROPPED, WPARAM(0), LPARAM(x as isize)).is_err() { let _ = Box::from_raw(x); } }
+        let _ = g_dropped.post(h, WM_DROPPED, Dropped { on: if n < 0 { Item::new() } else { b.items[n as usize].clone() }, what: d.clone() });
     }
 }
 static g_drops: BarDrops = BarDrops { tipBar: G::new(HWND(std::ptr::null_mut())), tipItem: G::new(-1), since: G::new(0), raised: G::new(false) };
@@ -617,7 +617,7 @@ unsafe extern "system" fn barProc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             return DONE;
         }
         WM_DROPPED => {
-            let x = Box::from_raw(lp.0 as *mut Dropped);
+            let Some(x) = g_dropped.take(wp) else { return DONE };
             dropped(b, &x);
             refreshWindows();
             barsRepaint();
@@ -851,10 +851,8 @@ pub fn barsDesignChanged() {
 }
 pub fn barsPreviewCheck() { if g_previewing.v() && designerWindow().0.is_null() { logf!("the designer is gone, its preview ends"); endPreview(); barsDesignChanged(); } }
 pub fn openDesigner(monitor: &WString, settings: bool) {
-    let mut exe = [0u16; MAX_PATH as usize];
-    unsafe { GetModuleFileNameW(None, &mut exe); }
     let args = w(if settings { "--settings \"" } else { "--design \"" }) + monitor + "\"";
-    unsafe { ShellExecuteW(None, PCWSTR::null(), PCWSTR(exe.as_ptr()), &args.h(), PCWSTR::null(), SW_SHOWNORMAL); }
+    unsafe { ShellExecuteW(None, PCWSTR::null(), &exePath().h(), &args.h(), PCWSTR::null(), SW_SHOWNORMAL); }
 }
 pub fn barsRebuild() {
     loadTheme();

@@ -25,12 +25,13 @@ struct Brought {
     package: Option<Box<dyn FnOnce(bool, &WString)>>, // for a file with designs: name is its text
     good: bool,
 }
+static g_brought: Parcels<Brought> = Parcels::new();
 static g_bringing: G<bool> = G::new(false);
 static g_paper: G<Paper> = G::new(Paper::new());
 static g_ink: G<Ink> = G::new(Ink::new());
 unsafe extern "system" fn broughtProc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if msg != WM_APP { return DefWindowProcW(h, msg, wp, lp); }
-    let mut b = Box::from_raw(lp.0 as *mut Brought);
+    let Some(mut b) = g_brought.take(wp) else { return LRESULT(0) };
     g_bringing.set(false);
     if let Some(package) = b.package.take() { package(b.good, &b.name); }
     else if b.name.empty() { note(&b.problem); }
@@ -72,8 +73,7 @@ fn bringing() -> Option<HWND> {
 }
 /// From the other thread to broughtProc
 fn sendBrought(wnd: HWND, b: Brought) {
-    let b = Box::into_raw(Box::new(b));
-    unsafe { if PostMessageW(Some(wnd), WM_APP, WPARAM(0), LPARAM(b as isize)).is_err() { drop(Box::from_raw(b)); } }
+    let _ = g_brought.post(wnd, WM_APP, b);
 }
 /// a file with designs and their pictures; its text
 pub fn bringPackage(file: &WString, then: Box<dyn FnOnce(bool, &WString)>) {

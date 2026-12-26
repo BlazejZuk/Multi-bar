@@ -56,6 +56,8 @@ static POLISH: &[(&str, &str)] = &[
         ("Choose which tray icons stay visible", "Wybierz widoczne ikony zasobnika"),
         ("Windows display settings", "Ustawienia ekranu Windows"),
         ("Show Windows taskbar for a moment", "Pokaż na chwilę pasek zadań Windows"),
+        ("RustyBar was closed by an error several times, so it stays closed for now. The Windows taskbar is back.\n\nYou can start RustyBar again at any time.",
+         "Błąd zamknął RustyBar kilka razy, więc na razie pozostaje zamknięty. Pasek zadań Windows wrócił.\n\nRustyBar można w każdej chwili uruchomić ponownie."),
         ("MultiBar, the old version, is still running. Close it first, then start RustyBar again.", "MultiBar, stara wersja, nadal działa. Najpierw ją zamknij, a potem ponownie uruchom RustyBar."),
         ("Exit RustyBar %1 (brings the Windows taskbar back)", "Zamknij RustyBar %1 (przywraca pasek zadań Windows)"),
         ("There is no picture in that file that RustyBar can use.", "W tym pliku nie ma obrazu, którego RustyBar może użyć."),

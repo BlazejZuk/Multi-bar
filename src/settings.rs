@@ -1,7 +1,6 @@
 //! Port of src/settings.cpp
 // The sections of the window beside the designer: Home, Monitors, Apps, Behaviour and General.
 use crate::ui_h::*;
-use windows::Win32::System::LibraryLoader::GetModuleFileNameW;
 use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::UI::Shell::ShellExecuteW;
 
@@ -28,9 +27,7 @@ fn run(what: &WString) {
     g_later.set(Some(Box::new(move || unsafe { ShellExecuteW(None, PCWSTR::null(), &what.h(), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL); })));
 }
 fn startBars() {
-    let mut exe = [0u16; MAX_PATH as usize];
-    unsafe { GetModuleFileNameW(None, &mut exe); }
-    run(&WString::upTo0(&exe));
+    run(&exePath());
 }
 fn barsRun() -> bool { // asked twice a second at most, since looking for a window is not free
     static asked: G<f64> = G::new(-10.0);

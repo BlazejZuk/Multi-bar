@@ -8,7 +8,7 @@ use windows::Win32::Storage::EnhancedStorage::{PKEY_AppUserModel_ID, PKEY_AppUse
 use windows::Win32::Storage::FileSystem::{CopyFileW, CreateDirectoryW, DeleteFileW, GetFileAttributesW, FILE_FLAGS_AND_ATTRIBUTES, INVALID_FILE_ATTRIBUTES};
 use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, IPersistFile, CLSCTX_INPROC_SERVER, STGM_READ};
 use windows::Win32::System::Environment::ExpandEnvironmentStringsW;
-use windows::Win32::System::SystemInformation::{GetTickCount, GetTickCount64, GetWindowsDirectoryW};
+use windows::Win32::System::SystemInformation::{GetTickCount, GetTickCount64};
 use windows::Win32::System::Threading::{GetCurrentProcessId, OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_FORMAT, PROCESS_QUERY_LIMITED_INFORMATION};
 use windows::Win32::System::Variant::VT_LPWSTR;
 use windows::Win32::UI::HiDpi::{GetAwarenessFromDpiAwarenessContext, GetDpiForMonitor, GetWindowDpiAwarenessContext, DPI_AWARENESS_PER_MONITOR_AWARE, MDT_EFFECTIVE_DPI};
@@ -156,9 +156,7 @@ pub fn resolveShortcut(lnk: &WString) -> App {
     }
     // The File Explorer pin points at a shell folder rather than a program.
     if a.target.empty() && (a.aumid.empty() || lower(&a.aumid) == "microsoft.windows.explorer") {
-        let mut w = [0u16; MAX_PATH as usize];
-        unsafe { GetWindowsDirectoryW(Some(&mut w)); }
-        a.target = WString::upTo0(&w) + "\\explorer.exe";
+        a.target = windowsDir() + "\\explorer.exe";
         a.args.clear();
     }
     a

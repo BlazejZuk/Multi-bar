@@ -22,18 +22,23 @@ fn px(v: i32) -> i32 { panelPx(v) }
 const kWide: i32 = 340;
 
 fn appName(exe: &WString) -> WString { // "Mozilla Firefox" rather than "firefox"
-    static known: G<BTreeMap<WString, WString>> = G::new(BTreeMap::new());
-    if let Some(it) = known.get().get(exe) { return it.clone(); }
-    let mut name = baseName(exe);
-    name = name.substrn(0, name.rfindc('.'));
-    for w in g_windows.get().iter() { if w.app.target == *exe && !w.title.empty() { name = w.title.clone(); } } // games often have no description
+    static known: G<BTreeMap<WString, WString>> = G::new(BTreeMap::new()); // empty: it has no description
+    let mut name = known.get().get(exe).cloned();
+    if name.is_none() { let d = description(exe); known.get().insert(exe.clone(), d.clone()); name = Some(d); }
+    if let Some(name) = name { if !name.empty() { return name; } }
+    // Games often have none, so their window says it. A title changes, so it is looked up each time.
+    for w in g_windows.get().iter() { if w.app.target == *exe && !w.title.empty() { return w.title.clone(); } }
+    let name = baseName(exe);
+    name.substrn(0, name.rfindc('.'))
+}
+fn description(exe: &WString) -> WString {
+    let mut name = WString::new();
     unsafe {
         if let Ok(i) = SHCreateItemFromParsingName::<_, _, IShellItem2>(&exe.h(), None) {
             const description: PROPERTYKEY = PROPERTYKEY { fmtid: GUID::from_values(0x0cef7d53, 0xfa64, 0x11d1, [0xa2, 0x03, 0x00, 0x00, 0xf8, 0x1f, 0xed, 0xee]), pid: 3 };
             if let Ok(s) = i.GetString(&description) { if !s.is_null() { if *s.0 != 0 { name = WString::fromPtr(s.0); } CoTaskMemFree(Some(s.0 as *const _)); } }
         }
     }
-    known.get().insert(exe.clone(), name.clone());
     name
 }
 fn build() -> SIZE { // what is in the panel, and where

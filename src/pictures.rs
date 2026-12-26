@@ -20,7 +20,7 @@ use windows::Win32::System::Com::StructuredStorage::{CreateStreamOnHGlobal, Prop
 use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, IStream, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, STREAM_SEEK_SET};
 use windows::Win32::System::Diagnostics::Debug::{SetErrorMode, SEM_FAILCRITICALERRORS, SEM_NOGPFAULTERRORBOX};
 use windows::Win32::System::JobObjects::*;
-use windows::Win32::System::LibraryLoader::{GetModuleFileNameW, GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32};
+use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32};
 use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
 use windows::Win32::System::SystemInformation::{GetSystemTimeAsFileTime, GetTickCount64};
 use windows::Win32::System::SystemServices::SE_GROUP_INTEGRITY;
@@ -899,9 +899,7 @@ pub fn importPicture(path: &WString, problem: &mut WString) -> WString {
             JOB_OBJECT_UILIMIT_READCLIPBOARD | JOB_OBJECT_UILIMIT_WRITECLIPBOARD | JOB_OBJECT_UILIMIT_SYSTEMPARAMETERS | JOB_OBJECT_UILIMIT_DISPLAYSETTINGS };
         if let Some(job) = job { let _ = SetInformationJobObject(job, JobObjectBasicUIRestrictions, &ui as *const _ as *const c_void, size_of_val(&ui) as u32); }
 
-        let mut exe = [0u16; MAX_PATH as usize];
-        GetModuleFileNameW(None, &mut exe);
-        let exe = WString::upTo0(&exe);
+        let exe = exePath();
         let mut line = (w("\"") + &exe + ws!("\" --picture {} {}", in_.0 as usize, side.f.0 as usize)).z();
         let both = [in_, side.f];
         let mut si = STARTUPINFOEXW::default();

@@ -4,7 +4,6 @@ use crate::ui_h::*;
 use windows::core::{w as wide, BOOL};
 use windows::Win32::Globalization::lstrcmpW;
 use windows::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, SetClipboardData};
-use windows::Win32::System::LibraryLoader::GetModuleFileNameW;
 use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
 use windows::Win32::System::Ole::{OleInitialize, CF_UNICODETEXT};
 use windows::Win32::System::SystemInformation::GetTickCount64;
@@ -727,11 +726,7 @@ pub(super) fn frame() {
         if button(t, &rect(x - w, y, w, h), false, true) {
             g_later.set(Some(Box::new(|| {
                 if !sameAll(g_edit.get(), g_saved.get()) { apply(true); }
-                let mut exe = [0u16; MAX_PATH as usize];
-                unsafe {
-                    GetModuleFileNameW(None, &mut exe);
-                    ShellExecuteW(None, PCWSTR::null(), &WString::upTo0(&exe).h(), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL);
-                }
+                unsafe { ShellExecuteW(None, PCWSTR::null(), &exePath().h(), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL); }
             })));
         }
         x -= w + px(10);
@@ -1055,8 +1050,8 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
             return ZERO;
         }
         WM_DPICHANGED => {
+            let Some(r) = pointedAt::<RECT>(lp) else { return ZERO };
             g_dpi.set(loword(wp.0) as u32);
-            let r = *(lp.0 as *const RECT);
             let _ = SetWindowPos(h, None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
             return ZERO;
         }

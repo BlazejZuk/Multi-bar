@@ -97,11 +97,13 @@ fn readApps(s: &mut SoundState, dev: &IMMDevice, orders: &[SoundOrder]) {
                 let Ok(pid) = c2.GetProcessId() else { continue };
                 if pid == 0 { continue; }
                 let Ok(v) = c.cast::<ISimpleAudioVolume>() else { continue };
-                let mut exe = [0u16; MAX_PATH as usize];
-                let mut len = MAX_PATH;
-                if let Ok(p) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) { let _ = QueryFullProcessImageNameW(p, PROCESS_NAME_FORMAT(0), PWSTR(exe.as_mut_ptr()), &mut len); let _ = CloseHandle(p); }
-                if exe[0] == 0 { continue; }
-                let exe = WString::upTo0(&exe);
+                let Ok(p) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { continue };
+                let exe = ofAnyLength(|b| {
+                    let mut len = b.len() as u32;
+                    if QueryFullProcessImageNameW(p, PROCESS_NAME_FORMAT(0), PWSTR(b.as_mut_ptr()), &mut len).is_ok() { len } else if GetLastError() == ERROR_INSUFFICIENT_BUFFER { b.len() as u32 } else { 0 }
+                });
+                let _ = CloseHandle(p);
+                if exe.empty() { continue; }
                 for o in orders {
                     if o.target != exe { continue; }
                     if o.what == SoundWhat::AppVolume { let _ = v.SetMasterVolume(o.value as f32 / 100.0f32, std::ptr::null()); }
