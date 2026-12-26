@@ -207,6 +207,7 @@ fn fromHBitmap(hb: HBITMAP) -> BitmapPtr {
         GetDIBits(dc, hb, 0, h as u32, Some(px.as_mut_ptr() as *mut c_void), &mut bi, DIB_RGB_COLORS);
         ReleaseDC(None, dc);
     }
+    if px.iter().all(|&c| c == 0) { return None; } // nothing in it
     let alpha = px.iter().any(|&c| c >> 24 != 0);
     if !alpha { for c in px.iter_mut() { *c |= 0xFF000000; } }
     multiplied(&mut px);
@@ -248,10 +249,13 @@ pub fn iconToBitmap(ic: HICON) -> BitmapPtr {
                 let diff = max(0, (*bits.add(i) >> 8 & 255) as i32 - (black[i] >> 8 & 255) as i32);
                 black[i] = (black[i] & 0xFFFFFF) | ((255 - diff) as u32) << 24;
             }
-            multiplied(&mut black);
-            let b = Arc::new(Bitmap::new(w, h, PixelFormat32bppPARGB));
-            filled(&b, &black, w, h);
-            out = Some(b);
+            // Nothing to see: an empty icon, or one that its program has already destroyed.
+            if black.iter().any(|&c| c >> 24 > 8) {
+                multiplied(&mut black);
+                let b = Arc::new(Bitmap::new(w, h, PixelFormat32bppPARGB));
+                filled(&b, &black, w, h);
+                out = Some(b);
+            }
             SelectObject(dc, old);
             let _ = DeleteObject(dib.into());
         }
@@ -439,11 +443,13 @@ pub fn appName(a: &App) -> WString {
     g_names.get().insert(key, out.clone());
     out
 }
-static g_icons: G<BTreeMap<WString, BitmapPtr>> = G::new(BTreeMap::new()); // the cache of appIcon
+static g_icons: G<BTreeMap<WString, (BitmapPtr, u64)>> = G::new(BTreeMap::new()); // the cache of appIcon, and when it was asked
 pub fn appIcon(a: &App, px: i32) -> BitmapPtr {
     if let Some(own) = ownIcon(a, px) { return Some(own); }
     let key = &a.target + "|" + &a.aumid + "|" + ws!("{}", px);
-    if let Some(b) = g_icons.get().get(&key) { return b.clone(); }
+    let now = unsafe { GetTickCount64() };
+    // Windows does not always know an icon at once, so one that was not there is asked for again.
+    if let Some((b, at)) = g_icons.get().get(&key) { if b.is_some() || now.wrapping_sub(*at) < 20000 { return b.clone(); } }
     let mut out: BitmapPtr = None;
     // Installed apps are looked up by app ID first, which gives the right icon
     // for store apps, web apps and apps started through an updater.
@@ -468,7 +474,7 @@ pub fn appIcon(a: &App, px: i32) -> BitmapPtr {
             }
         }
     }
-    g_icons.get().insert(key, out.clone());
+    g_icons.get().insert(key, (out.clone(), now));
     out
 }
 
@@ -477,21 +483,24 @@ fn windowIcon(h: HWND, a: &App, now: &BitmapPtr, is: &mut usize) -> BitmapPtr { 
     *is = 0;
     if let Some(own) = ownIcon(a, 256) { return Some(own); }
     if !isStoreApp(a) {
-        let mut r = 0usize;
-        unsafe {
-            for kind in [ICON_BIG, ICON_SMALL2] {
-                if SendMessageTimeoutW(h, WM_GETICON, WPARAM(kind as usize), LPARAM(0), SMTO_ABORTIFHUNG | SMTO_BLOCK, 60, Some(&mut r)).0 != 0 && r != 0 { break; }
-                r = 0;
+        // Web apps of a browser sometimes name an icon with nothing in it, so each is tried until one shows something.
+        for from in 0..4 {
+            let mut r = 0usize;
+            unsafe {
+                match from {
+                    0 | 1 => if SendMessageTimeoutW(h, WM_GETICON, WPARAM(if from == 0 { ICON_BIG } else { ICON_SMALL2 } as usize), LPARAM(0), SMTO_ABORTIFHUNG | SMTO_BLOCK, 60, Some(&mut r)).0 == 0 { r = 0; },
+                    2 => r = GetClassLongPtrW(h, GCLP_HICON),
+                    _ => r = GetClassLongPtrW(h, GCLP_HICONSM),
+                }
             }
-            if r == 0 { r = GetClassLongPtrW(h, GCLP_HICON); }
-            if r == 0 { r = GetClassLongPtrW(h, GCLP_HICONSM); }
-        }
-        if r != 0 && r == was && now.is_some() { *is = r; return now.clone(); }
-        if r != 0 {
+            if r == 0 { continue; }
+            if r == was && now.is_some() { *is = r; return now.clone(); }
             if let Some(b) = iconToBitmap(HICON(r as *mut c_void)) { *is = r; return Some(b); }
+            static told: G<BTreeSet<(usize, i32)>> = G::new(BTreeSet::new());
+            if told.get().len() < 100 && told.get().insert((h.0 as usize, from)) { logf!("{} names an icon with nothing in it ({}), so another one is used", baseName(&a.target), from); }
         }
     }
-    appIcon(a, 32)
+    appIcon(a, 32).or_else(|| now.clone()) // better the one it had than none
 }
 
 // ---- window list ---------------------------------------------------------

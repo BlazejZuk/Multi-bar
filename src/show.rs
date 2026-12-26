@@ -572,6 +572,7 @@ pub fn clipToBarPart(b: &BarView, px: *mut u32, stride: i32, w: i32, h: i32, par
     let r = min(b.px(b.d.corner), min(w, h) / 2);
     let band = max(line, r);
     if band == 0 { return; }
+    let q = insideOutline(b, w, h);
     for y in part.top..part.bottom {
         let mut x = part.left;
         while x < part.right {
@@ -579,9 +580,9 @@ pub fn clipToBarPart(b: &BarView, px: *mut u32, stride: i32, w: i32, h: i32, par
             if x >= part.right { break; }
             let v = unsafe { &mut *px.offset(y as isize * stride as isize + x as isize) };
             if *v != 0 {
-                let in_ = x >= line && x < w - line && y >= line && y < h - line;
-                let k = if in_ { insideCorner(x as f32 + 0.5 - line as f32, y as f32 + 0.5 - line as f32, w as f32 - (2 * line) as f32, h as f32 - (2 * line) as f32, max(0, r - line) as f32) } else { 0.0 };
-                if k < 1.0 { let q = int(k * 256.0) as u32; *v = ((*v & 0xFF00FF).wrapping_mul(q) >> 8 & 0xFF00FF) | ((*v >> 8 & 0xFF00FF).wrapping_mul(q) & 0xFF00FF00); }
+                let in_ = ptIn(&q, pt(x, y));
+                let k = if in_ { insideCorner((x - q.left) as f32 + 0.5, (y - q.top) as f32 + 0.5, (q.right - q.left) as f32, (q.bottom - q.top) as f32, max(0, r - line) as f32) } else { 0.0 };
+                if k < 1.0 { let m = int(k * 256.0) as u32; *v = ((*v & 0xFF00FF).wrapping_mul(m) >> 8 & 0xFF00FF) | ((*v >> 8 & 0xFF00FF).wrapping_mul(m) & 0xFF00FF00); }
             }
             x += 1;
         }
@@ -589,7 +590,7 @@ pub fn clipToBarPart(b: &BarView, px: *mut u32, stride: i32, w: i32, h: i32, par
 }
 
 // Corners and the outline: remembers them, or puts them back
-unsafe fn keep(a: &ShowArea, line: i32, r: i32, band: i32, back: bool) {
+unsafe fn keep(a: &ShowArea, q: &RECT, line: i32, r: i32, band: i32, back: bool) {
     static KEPT: G<Vec<u32>> = G::new(Vec::new());
     if band == 0 { return; }
     let old = KEPT.get();
@@ -603,8 +604,7 @@ unsafe fn keep(a: &ShowArea, line: i32, r: i32, band: i32, back: bool) {
                 for i in 0..w {
                     let at = n;
                     n += 1;
-                    let in_ = if line != 0 { if x + i >= line && x + i < a.w - line && y >= line && y < a.h - line { insideCorner((x + i) as f32 + 0.5 - line as f32, y as f32 + 0.5 - line as f32, a.w as f32 - (2 * line) as f32, a.h as f32 - (2 * line) as f32, max(0, r - line) as f32) } else { 0.0 } }
-                        else { insideCorner((x + i) as f32 + 0.5, y as f32 + 0.5, a.w as f32, a.h as f32, r as f32) };
+                    let in_ = if ptIn(q, pt(x + i, y)) { insideCorner((x + i - q.left) as f32 + 0.5, (y - q.top) as f32 + 0.5, (q.right - q.left) as f32, (q.bottom - q.top) as f32, max(0, r - line) as f32) } else { 0.0 };
                     if in_ >= 1.0 { continue; }
                     let to = p.offset((x + i) as isize);
                     let (o, v, mut m) = (old[at], *to, 0u32);
@@ -639,9 +639,10 @@ pub fn paintShow(b: &BarView, a: &ShowArea, now: f64) {
     let line = b.px(d.border);
     let r = min(b.px(d.corner), min(a.w, a.h) / 2);
     let band = max(line, r);
-    unsafe { keep(a, line, r, band, false); }
+    let q = insideOutline(b, a.w, a.h);
+    unsafe { keep(a, &q, line, r, band, false); }
     if let Some(show) = shows[d.show as usize] { show(&s); }
-    unsafe { keep(a, line, r, band, true); }
+    unsafe { keep(a, &q, line, r, band, true); }
 }
 
 fn openRim(d: &Design) -> bool { d.corner == 0 && d.away == 0 && d.fit == 0 && d.length == 100 } // from one end of the monitor to the other: only the edge towards the desktop

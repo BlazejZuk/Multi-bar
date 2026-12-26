@@ -110,6 +110,10 @@ pub fn panelClose() {
     g_tracking.set(false);
     softClose(h, &[]);
 }
+pub fn panelNotes() { // our list of notifications in place of what is open, if it opens there
+    let (mon, dpi, anchor, edge) = (g_mon.v(), g_dpi.v(), g_anchor.v(), g_edge.v());
+    notesOpen(false, mon, dpi, &anchor, edge);
+}
 pub fn panelMonitor() -> HMONITOR { if wnd().is_some() { g_mon.v() } else { HMONITOR::default() } } // where it is open, or null
 pub fn panelToggle(kind: &'static PanelKind, mon: HMONITOR, dpi: u32, anchor: &RECT, edge: i32) {
     let anchor = *anchor;

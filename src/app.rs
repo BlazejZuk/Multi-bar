@@ -192,7 +192,11 @@ pub fn wWinMain(inst: HINSTANCE, _: PWSTR) -> i32 { // main.rs calls it
         }
         let alone = oldVersionClose(); // first: what it saves last comes along with its folder
         languageLoad();
-        if !alone { logf!("MultiBar does not end"); MessageBoxW(None, &tr("MultiBar, the old version, is still running. Close it first, then start RustyBar again.").h(), wz!("RustyBar"), MB_OK | MB_ICONINFORMATION); return 0; }
+        if !alone {
+            logf!("MultiBar does not end");
+            MessageBoxW(None, &tr("MultiBar, the old version, is still running. Close it first, then start RustyBar again.").h(), wz!("RustyBar"), MB_OK | MB_ICONINFORMATION);
+            return 0;
+        }
         let _ = OleInitialize(None); // plain COM would not allow dropping things on a bar
         gdip::startup();
         let ic = INITCOMMONCONTROLSEX { dwSize: size_of::<INITCOMMONCONTROLSEX>() as u32, dwICC: ICC_BAR_CLASSES };

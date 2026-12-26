@@ -519,7 +519,7 @@ fn moveAll(b: &mut Bar) {
 }
 pub(super) fn clickItem(b: &mut Bar, it: &Item) {
     if it.kind != Kind::Tray { trayPopupClose(); }
-    if it.kind != Kind::Quick && it.kind != Kind::Clock { panelClose(); }
+    if it.kind != Kind::Quick && it.kind != Kind::Clock && it.kind != Kind::Bell { panelClose(); }
     match it.kind {
         Kind::Start => openStart(b.mon),
         Kind::Pin => launchApp(&it.app, b.mon, None, None),
@@ -544,9 +544,10 @@ pub(super) fn clickItem(b: &mut Bar, it: &Item) {
             if b.d.panel == 2 || (b.d.panel == 0 && !quickFits(b.mon)) { panelToggle(&kSoundPanel, b.mon, b.dpi, &onScreen(b, it.rc), b.d.edge); }
             else { openQuick(b.mon); }
         }
-        Kind::Clock | Kind::Bell => {
-            // Windows shows its calendar and the notifications on the main monitor only.
-            if it.kind == Kind::Clock && (b.d.calendar == 2 || (b.d.calendar == 0 && b.mon != unsafe { MonitorFromPoint(pt(0, 0), MONITOR_DEFAULTTOPRIMARY) })) {
+        Kind::Bell => notesOpen(b.d.calendar == 1, b.mon, b.dpi, &onScreen(b, it.rc), b.d.edge),
+        Kind::Clock => {
+            // Windows shows its calendar on the main monitor only.
+            if b.d.calendar == 2 || (b.d.calendar == 0 && b.mon != unsafe { MonitorFromPoint(pt(0, 0), MONITOR_DEFAULTTOPRIMARY) }) {
                 panelToggle(&kCalendarPanel, b.mon, b.dpi, &onScreen(b, it.rc), b.d.edge);
                 return; // nothing follows the switch
             }
