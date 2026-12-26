@@ -927,14 +927,21 @@ pub fn useDesign(n: &Design) {
     g_d.set(n.clone());
     keepWhole(g_d.get(), &was);
     g_startOpen.set(false);
+    if g_target.get().empty() {
+        putDesign();
+        if toEvery(g_edit.get(), &was) { note("This design is for every monitor. Ctrl + Z brings their own ones back."); }
+    }
 }
 // For the bars at once, also when something else is still being tried out in the designer.
 pub fn useNow(n: &Design) {
     useDesign(n);
     putDesign();
     let mut next = g_saved.get().clone();
-    if g_target.get().empty() { next.all = g_d.get().clone(); }
-    else { // chosen for this monitor, so it stays when the others change
+    if g_target.get().empty() {
+        let was = next.all.clone();
+        next.all = g_d.get().clone();
+        toEvery(&mut next, &was);
+    } else { // chosen for this monitor, so it stays when the others change
         g_edit.get().own.insert(g_target.get().clone(), g_d.get().clone());
         next.own.insert(g_target.get().clone(), g_d.get().clone());
     }

@@ -183,7 +183,7 @@ pub fn monitorsPage(r: &RECT, y: i32) -> i32 {
     let mut who = w("All monitors");
     for m in g_monitors.get().iter() { if m.id == *g_target.get() { who = m.label.clone(); } }
     let own = !g_target.get().empty() && g_edit.get().own.contains_key(g_target.get());
-    y += heading(r, y, who, if alone() { "Only one monitor is connected. What you chose for others is kept until they are back." } else if g_target.get().empty() { "Click a monitor above to give it a design and settings of its own." }
+    y += heading(r, y, who, if alone() { "Only one monitor is connected. What you chose for others is kept until they are back." } else if g_target.get().empty() { "What you choose here counts for every monitor. Click one above to give it a design and settings of its own." }
                             else if own { "It has a design of its own. \u{201C}Use the shared one again\u{201D} at the top takes that back." } else { "It follows \u{201C}All monitors\u{201D} until you change something here." });
     let every = "Use it on every monitor";
     if own && !alone() && button(every, &rect(r.right - widthOf(every, 13.0, false) - px(26), y - px(50), widthOf(every, 13.0, false) + px(26), px(32)), false, true) {
@@ -200,7 +200,7 @@ pub fn monitorsPage(r: &RECT, y: i32) -> i32 {
     }
     // Its design, by picture or by name
     static from: G<i32> = G::new(0);
-    y += heading(r, y, if g_target.get().empty() { "Design of all bars without one of their own" } else { "Design of this monitor" }, "");
+    y += heading(r, y, if g_target.get().empty() { "Design of all bars" } else { "Design of this monitor" }, "");
     let (more, all) = ("Show others", "Open the designer");
     let (aw, mw) = (widthOf(all, 13.0, false) + px(26), widthOf(more, 13.0, false) + px(26));
     if button(all, &rect(r.right - aw, y - px(34), aw, px(30)), false, true) { openDesignerPage("Designs"); }

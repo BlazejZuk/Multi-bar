@@ -622,10 +622,10 @@ pub fn launchTick() {
                     moveToMonitor(h, o.mon);
                 }
                 // Moving a maximized window takes it out of that state for a moment. An app that is still starting can
-                // answer that late and end up small, and would then open small from now on.
+                // answer that late and end up small, and would then open small from now on. A little later than that: the click that started the app can be noticed after its window.
                 let since = o.until.saturating_sub(if g_rules.v().insist != 0 { 10000 } else { 2500 });
                 if IsZoomed(h).as_bool() { if let Some(o) = g_holds.get().get_mut(&k) { if o.how == 0 && o.most == 0 { o.most = 3; } } }
-                else if o.how == 0 && o.most > 0 && g_pressed.v() < since && IsWindowVisible(h).as_bool() && !IsIconic(h).as_bool() && !IsHungAppWindow(h).as_bool() && !fills(h) {
+                else if o.how == 0 && o.most > 0 && g_pressed.v() < since + 500 && IsWindowVisible(h).as_bool() && !IsIconic(h).as_bool() && !IsHungAppWindow(h).as_bool() && !fills(h) {
                     let _ = ShowWindowAsync(h, SW_MAXIMIZE);
                     logf!("maximized {} again", baseName(&appOf(h).target));
                     if let Some(o) = g_holds.get().get_mut(&k) { o.most = if o.most > 1 { o.most - 1 } else { -1 }; }
