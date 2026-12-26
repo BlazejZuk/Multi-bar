@@ -4,7 +4,7 @@ use crate::common::*;
 use std::ffi::c_void;
 use windows::core::{BSTR, HRESULT};
 use windows::Win32::System::Com::{IDispatch, IDispatch_Impl, ITypeInfo, DISPATCH_FLAGS, DISPPARAMS, EXCEPINFO};
-use windows::Win32::System::Variant::VARIANT;
+use windows::Win32::System::Variant::{VARIANT, VT_I4};
 use windows::Win32::UI::Accessibility::*;
 
 /// One button, field or text in a window
@@ -29,6 +29,8 @@ pub const HIDDEN: u32 = 0x10000; // STATE_SYSTEM_OFFSCREEN
 pub const RESTS: u32 = 1; // STATE_SYSTEM_UNAVAILABLE
 
 const NOTHING: HRESULT = S_FALSE;
+/// The number in it, or None. (The crate's own way asks propsys.dll, which a taskbar has no other use for.)
+pub fn wholeOf(v: &VARIANT) -> Option<i32> { unsafe { let v = &v.Anonymous.Anonymous; if v.vt == VT_I4 { Some(v.Anonymous.lVal) } else { None } } }
 fn no<T>(why: HRESULT) -> windows::core::Result<T> { Err(why.into()) }
 
 // Not agile: it belongs to the thread of the windows, like them.
@@ -38,7 +40,7 @@ impl Speaker {
     /// The part that is asked about; None is the window itself
     fn which(&self, v: &VARIANT) -> windows::core::Result<Option<i32>> {
         if !unsafe { IsWindow(Some(self.h)) }.as_bool() { return no(RPC_E_DISCONNECTED); }
-        let n = i32::try_from(v)?;
+        let Some(n) = wholeOf(v) else { return no(E_INVALIDARG) };
         if n == 0 { Ok(None) } else if n > 0 && n <= (self.t.count)(self.h) { Ok(Some(n - 1)) } else { no(E_INVALIDARG) }
     }
     fn part(&self, v: &VARIANT) -> windows::core::Result<Option<Told>> { match self.which(v)? { None => Ok(None), Some(i) => (self.t.part)(self.h, i).map(Some).ok_or_else(|| E_INVALIDARG.into()) } }

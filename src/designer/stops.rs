@@ -41,7 +41,8 @@ pub(super) static g_leave: G<bool> = G::new(false); // the keyboard goes away fr
 pub(super) static g_enter: G<bool> = G::new(false); // and has come to one
 pub(super) static g_sliding: G<bool> = G::new(false); // a slider is moved with a key that is still down
 
-fn popOpen() -> bool { g_pop.v() != Pop::None }
+static g_over: G<bool> = G::new(false); // the stops are those of a pop-up: it was open when the picture began
+fn popOpen() -> bool { g_over.v() }
 fn placeOf(r: &RECT) -> Place {
     let down = if popOpen() && !g_mute.v() { g_popScroll.v() } else if g_onPage.v() { lround(g_scrollAt.v() as f64) } else { 0 };
     Place { rc: rc(r.left, r.top + down, r.right, r.bottom + down), page: g_onPage.v(), pop: popOpen() && !g_mute.v() }
@@ -102,11 +103,13 @@ pub(super) fn stopsStart() {
     g_onPage.set(false);
     g_called.set(None);
     label("", "");
+    g_over.set(g_pop.v() != Pop::None);
     g_mute.set(popOpen());
 }
 pub(super) fn stopsOver() { g_mute.set(false); g_onPage.set(false); label("", ""); } // the pop-up comes now
 pub(super) fn stopsEnd() { // looks where the keyboard is now, and marks it
     g_mute.set(false);
+    if popOpen() != (g_pop.v() != Pop::None) { g_again.set(true); return; } // it came or went during this picture, so the next one has the right stops
     if let Some(at) = g_at.v() {
         if at.pop && !popOpen() { g_at.set(g_under.v()); }
         if !at.pop && popOpen() { g_under.set(g_at.v()); g_at.set(None); }
