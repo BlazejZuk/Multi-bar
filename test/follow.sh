@@ -8,9 +8,9 @@ differ() { compare -metric AE $PFX/f_$1.png $PFX/f_$2.png null: 2>&1 | awk '{ pr
 sweep() { for x in $(seq 500 12 800); do echo mousemove $x $((764 + x % 24)) sleep .008; done | xargs env DISPLAY=$DISPLAY xdotool; }
 ticks() { for q in $(pgrep -f 'RustyBar.exe --quiet'); do grep -qa "WINEPREFIX=$PFX" /proc/$q/environ && cat /proc/$q/stat; done 2>/dev/null | awk '{s+=$14+$15} END {print s}'; }
 rm -f "$CFG"/{log,rules,monitors}.txt
-for k in ${KINDS:-1 2 3 4 5 6 7 8 9 10 11 12}; do
-    bar follow=$k; strip 0 none; strip 1280 other; sweep; strip 0 on$k; strip 1280 other2; key mousemove 900 300; sleep 3.5; strip 0 after
-    want="1 0 0"; [ $k = 12 ] && want="1 0 1"   # the cat stays
+for k in ${KINDS:-1 2 3 4 5 6 7 8 9 10 11 12 13 14}; do
+    bar follow=$k; strip 0 none; strip 1280 other; sweep; strip 0 on$k; strip 1280 other2; key mousemove 900 300; sleep $([ $k -ge 13 ] && echo 10 || echo 3.5); strip 0 after   # a frog has more to do
+    want="1 0 0"; [ $k -ge 12 ] && want="1 0 1"   # the animals stay
     check "effect $k shows, only on the bar with the mouse, and goes" "$(differ none on$k) $(differ other other2) $(differ none after)" "$want"
     a=$(ticks); sleep 3; b=$(ticks); check "and costs nothing afterwards ($((b-a)) ticks of 300)" "$((b-a < 9))" 1
 done

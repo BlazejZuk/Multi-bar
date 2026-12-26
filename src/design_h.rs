@@ -384,10 +384,15 @@ pub struct Follow { // follow.cpp
     pub seenX: f32, pub seenUp: f32, pub still: f32, pub fade: f32, pub t: f32, pub way: f32, pub debt: f32, // way: how far the mouse went; debt: bits still to come
     pub heat: Vec<f32>, pub high: Vec<f32>, pub pace: Vec<f32>, // for every few units along the bar: how much the mouse was there; the height and speed of water
     pub bits: Vec<Bit>,
+    pub frog: Frog,
 }
 pub const kMostClicks: usize = 6; // Clicks::kMost
 #[derive(Clone, Copy)] pub struct OneClick { pub at: f32, pub across: f32, pub strong: f32, pub age: f64, pub kind: i32, pub seed: i32 } // at: along the space, as BarView::mouse
 impl Default for OneClick { fn default() -> Self { OneClick { at: 0.0, across: 0.0, strong: 1.0, age: 0.0, kind: 0, seed: 0 } } }
+#[derive(Clone, Default)] pub struct Frog { // up: its feet, in its own squares; lasts: seconds of this leap, 0 while it sits; done: how much of it is over
+    pub there: bool, pub left: bool, pub onCat: bool,
+    pub x: f32, pub up: f32, pub still: f32, pub from: f32, pub to: f32, pub low: f32, pub arc: f32, pub lasts: f32, pub done: f32,
+}
 #[derive(Clone, Default)] pub struct Clicks { pub one: [OneClick; kMostClicks], pub n: i32, pub row: i32, pub when: f64 } // clicks.cpp: the clicks whose effects are still to be seen; row: how many came quickly after each other
 #[derive(Clone)]
 pub struct BarView {

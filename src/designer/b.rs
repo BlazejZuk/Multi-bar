@@ -284,7 +284,7 @@ fn found(f: &Field, byPage: bool) -> bool { // every word has to be somewhere in
         (num!(away), "floating gap margin"), (num!(gradient), "gradient"), (num!(appBox), "border frame tile card button style"), (num!(hoverStyle), "hover animation zoom"),
         (num!(smooth), "animation"), (num!(group), "combine group"), (num!(mark), "indicator underline"), (num!(autoHide), "autohide auto-hide"),
         (num!(border), "border"), (num!(mode), "theme"), (num!(hours), "am pm"), (num!(percent), "percent"), (num!(labels), "labels text"),
-        (num!(show), "animated background moving wallpaper aurora matrix equalizer music visualizer stars space christmas winter"), (num!(rim), "glow border outline ring"), (num!(follow), "cursor interactive animation glow trail pet"),
+        (num!(show), "animated background moving wallpaper aurora matrix equalizer music visualizer stars space christmas winter"), (num!(rim), "glow border outline ring"), (num!(follow), "cursor interactive animation glow trail pet cat frog rusty kumek"),
         (num!(motion), "animation smooth spring speed"), (num!(arrive), "animation open"), (num!(starting), "animation launch loading jump"),
         (num!(attention), "animation flash blink"), (num!(press), "animation click"), (num!(clickShow), "click effect interactive empty space fireworks explosion splash party animation"), (num!(clickHue), "click effect"), (num!(showPower), "animation background brightness"),
         (num!(showSpeed), "animation background"), (num!(show1), "animation background"), (num!(show2), "animation background"), (num!(rest), "battery laptop")];
