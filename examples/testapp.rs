@@ -68,7 +68,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, l: LPARAM) -> LRESUL
     if m == WM_TIMER { KillTimer(Some(h), wp.0); SetWindowPos(h, None, X.v(), Y.v(), 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE); }
     DefWindowProcW(h, m, wp, l)
 }
-unsafe extern "system" fn stays(code: i32, wp: WPARAM, l: LPARAM) -> LRESULT { LRESULT((code == HCBT_MINMAX as i32 && l.0 & 0xFFFF != SW_SHOWNORMAL.0 as isize) as isize) }
+unsafe extern "system" fn stays(code: i32, _: WPARAM, l: LPARAM) -> LRESULT { LRESULT((code == HCBT_MINMAX as i32 && l.0 & 0xFFFF != SW_SHOWNORMAL.0 as isize) as isize) }
 fn main() { std::process::exit(unsafe { wWinMain() }); }
 unsafe fn wWinMain() -> i32 {
     let argv: Vec<WString> = std::env::args_os().map(|a| WString(a.encode_wide().collect())).collect(); let argc = argv.len();
