@@ -490,16 +490,19 @@ pub(super) fn hoverOf(b: &Bar, it: &Item) -> Hover {
 }
 
 // "Show desktop" for one monitor: minimizes its windows, and brings the same ones back the next time.
+struct Cleared { h: HWND, most: bool, went: bool } // most: it was maximized. went: it has been minimized since, which not every window allows
+static g_cleared: G<BTreeMap<WString, Vec<Cleared>>> = G::new(BTreeMap::new());
+pub(super) fn clearedLook() { for v in g_cleared.get().values_mut() { for c in v { c.went |= unsafe { IsIconic(c.h) }.as_bool(); } } }
 fn clearMonitor(b: &mut Bar) {
-    static gone: G<BTreeMap<WString, Vec<(HWND, bool)>>> = G::new(BTreeMap::new()); // and whether they were maximized
     unsafe {
         let mut here: Vec<(u64, HWND)> = g_windows.get().iter().filter(|w| w.mon == b.mon && !IsIconic(w.hwnd).as_bool()).map(|w| (w.used, w.hwnd)).collect();
         here.sort_by_key(|w| w.0); // the one used last comes back last, on top of the others
-        let now: Vec<(HWND, bool)> = here.iter().map(|w| (w.1, IsZoomed(w.1).as_bool())).collect();
-        let was = gone.get().entry(b.id.clone()).or_default();
+        let was = g_cleared.get().entry(b.id.clone()).or_default();
+        // One that did not go away the last time, such as Task Manager, does not keep the others from coming back.
+        let now: Vec<Cleared> = here.iter().filter(|w| !was.iter().any(|c| c.h == w.1 && !c.went)).map(|w| Cleared { h: w.1, most: IsZoomed(w.1).as_bool(), went: false }).collect();
         logf!("show desktop on the {}: {}", monitorLabel(b.mon, true), if now.is_empty() { "windows come back" } else { "windows go away" });
         if now.is_empty() {
-            for &(h, most) in was.iter() {
+            for &Cleared { h, most, .. } in was.iter() {
                 if !IsWindow(Some(h)).as_bool() || !IsIconic(h).as_bool() { continue; }
                 // SW_SHOWNOACTIVATE would forget that a window was maximized, and it came back small.
                 let _ = ShowWindowAsync(h, if most { SW_SHOWMAXIMIZED } else { SW_SHOWNOACTIVATE });
@@ -507,7 +510,7 @@ fn clearMonitor(b: &mut Bar) {
             was.clear();
             return;
         }
-        for &(h, _) in &now { let _ = ShowWindowAsync(h, SW_SHOWMINNOACTIVE); }
+        for c in &now { let _ = ShowWindowAsync(c.h, SW_SHOWMINNOACTIVE); }
         *was = now;
     }
 }
@@ -521,7 +524,13 @@ fn moveAll(b: &mut Bar) {
     let to = g_bars.get()[(at + 1) % g_bars.get().len()].mon;
     let mut v: Vec<HWND> = Vec::new();
     for w in g_windows.get().iter() { if w.mon == b.mon { v.push(w.hwnd); } }
-    if to != b.mon { for h in v { launchForget(h); moveToMonitor(h, to); } }
+    if to == b.mon { return; }
+    for h in v {
+        let low = unsafe { IsIconic(h) }.as_bool(); // moving brings it up, and nobody asked to see it
+        launchForget(h);
+        moveToMonitor(h, to);
+        if low { let _ = unsafe { ShowWindowAsync(h, SW_SHOWMINNOACTIVE) }; }
+    }
 }
 pub(super) fn clickItem(b: &mut Bar, it: &Item) {
     if it.kind != Kind::Tray { trayPopupClose(); }
@@ -592,7 +601,7 @@ fn darkIn(ms: u32) {
 pub(super) fn emptyAction(b: &mut Bar, what: i32) { // kEmpty in design.cpp has their names
     unsafe {
         match what {
-            1 => pressWinKey(b'D' as u16),
+            1 => showDesktop(),
             2 => launchTaskManager(b.mon),
             3 => openDesigner(&b.id, false),
             4 => openDesigner(&b.id, true),
@@ -675,6 +684,12 @@ pub(super) fn moveWindows(it: &Item, to: HMONITOR) {
     activateWindow(it.hwnd);
 }
 
+/// Another program, mostly our settings window, changed the files, or one can be read again
+pub fn barsSettingsAgain() {
+    g_cfg.get().load(); // the pins: a copy of the settings brings its own
+    barsIconsChanged();
+    barsDesignChanged();
+}
 pub fn barsIconsChanged() {
     appChoicesLoad();
     rulesLoad();

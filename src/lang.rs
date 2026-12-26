@@ -180,16 +180,22 @@ static POLISH: &[(&str, &str)] = &[
         ("The bars are running", "Paski działają"), ("The bars are not running", "Paski nie są uruchomione"),
         ("Stopping them brings the Windows taskbar back.", "Zatrzymanie przywraca pasek zadań Windows."), ("The Windows taskbar is in use.", "Używany jest pasek zadań Windows."),
         ("Your settings", "Twoje ustawienia"), ("Keep a copy", "Zachowaj kopię"),
-        ("Designs of all monitors, your pictures, behaviour and the rules for apps, in one file.", "Motywy, obrazy, zachowanie i reguły dla aplikacji w jednym pliku."),
+        ("Everything you have set up, in one file: designs, pictures, behaviour, rules, pins and chosen icons.", "Wszystko, co ustawisz, w jednym pliku: motywy, obrazy, zachowanie, reguły, przypięcia i wybrane ikony."),
+        ("Saved, but without some of the icons or designs of your own.", "Zapisano, ale bez niektórych wybranych ikon lub własnych motywów."),
+        ("Another program is using your settings. Try again in a moment.", "Inny program używa teraz Twoich ustawień. Spróbuj ponownie za chwilę."),
+        ("Another program is using your settings. They can be changed as soon as it lets go of them.", "Inny program używa teraz Twoich ustawień. Będzie można je zmienić, gdy tylko je zwolni."),
+        ("A file with your settings was damaged. The version before your last change is in use.", "Plik z ustawieniami był uszkodzony. Używana jest wersja sprzed ostatniej zmiany."),
         ("Save a copy\u{2026}", "Zapisz kopię\u{2026}"), ("Saved.", "Zapisano."), ("The file could not be saved.", "Nie udało się zapisać pliku."),
         ("My settings.rustybarset", "Moje ustawienia.rustybarset"), ("My design.rustybar", "Mój motyw.rustybar"),
-        ("Use a copy", "Użyj kopii"), ("Replaces what is set now. Ctrl + Z takes the designs back.", "Zastępuje obecne ustawienia. Ctrl + Z cofa motywy."), ("Open a copy\u{2026}", "Otwórz kopię\u{2026}"),
+        ("Use a copy", "Użyj kopii"), ("Replaces what is set now. Ctrl + Z takes all of it back until you close this window.", "Zastępuje obecne ustawienia. Ctrl + Z cofa wszystko, dopóki nie zamkniesz tego okna."), ("Open a copy\u{2026}", "Otwórz kopię\u{2026}"),
         ("That file is not a copy of RustyBar settings.", "Ten plik nie jest kopią ustawień RustyBar."),
+        ("The copy could not be used. Your settings are as they were.", "Nie udało się użyć kopii. Twoje ustawienia są takie jak przedtem."),
+        ("Your bars use these settings now. Some pictures or apps in the copy could not be used.", "Twoje paski używają teraz tych ustawień. Niektórych obrazów lub aplikacji z kopii nie dało się użyć."),
         ("This copy has buttons that open programs or addresses. Use it only if it is your own.", "Ta kopia ma przyciski, które otwierają programy lub adresy. Użyj jej tylko, jeśli jest Twoja."),
         ("Your bars use these settings now.", "Twoje paski używają teraz tych ustawień."),
         ("Default settings", "Ustawienia domyślne"), ("Load default settings\u{2026}", "Wczytaj domyślne\u{2026}"),
         ("The design, the behaviour and where apps open, as they were at first. Saved designs, pictures, pins and rules for single apps stay.", "Motyw, zachowanie i miejsce otwierania aplikacji jak na początku. Zapisane motywy, obrazy, przypięcia i reguły pojedynczych aplikacji zostają."),
-        ("Load the default settings for every bar? This changes the design, the behaviour and where apps open.\n\nCtrl + Z brings the design and behaviour back until you close this window.", "Wczytać domyślne ustawienia każdego paska? Zmieni to motyw, zachowanie i miejsce otwierania aplikacji.\n\nCtrl + Z przywraca motyw i zachowanie, dopóki nie zamkniesz tego okna."),
+        ("Load the default settings for every bar? This changes the design, the behaviour and where apps open.\n\nCtrl + Z brings them back until you close this window.", "Wczytać domyślne ustawienia każdego paska? Zmieni to motyw, zachowanie i miejsce otwierania aplikacji.\n\nCtrl + Z przywraca je, dopóki nie zamkniesz tego okna."),
         ("Your bars use the default settings now.", "Paski używają teraz ustawień domyślnych."),
         ("Folder with the settings", "Folder z ustawieniami"), ("Also has the log, with program names but no window titles.", "Jest tam też dziennik: nazwy programów, bez tytułów okien."), ("Open", "Otwórz"),
         ("Windows key", "Klawisz Windows"), ("Start, on the monitor of the window in use", "Start na monitorze używanego okna"),
@@ -247,6 +253,7 @@ static POLISH: &[(&str, &str)] = &[
         ("One of its pictures is missing. Save it as a file to pass on the pictures too.", "Brakuje jednego z obrazów. Aby przekazać też obrazy, zapisz motyw jako plik."),
         ("Its buttons open nothing until you say what, on the Own parts page.", "Jego przyciski nic nie otwierają, dopóki nie ustawisz tego na stronie Własne elementy."),
         ("Name for this design", "Nazwa tego motywu"), ("Save as my own", "Zapisz jako własny"), ("Saved as \u{201C}%1\u{201D}.", "Zapisano jako \u{201E}%1\u{201D}."), ("That name does not work for a file.", "Ta nazwa nie nadaje się na nazwę pliku."),
+        ("You already have a design called \u{201C}%1\u{201D}. Replace it?", "Masz już motyw o nazwie \u{201E}%1\u{201D}. Zastąpić go?"),
         ("Surprise me", "Zaskocz mnie"), ("Colours from my wallpaper", "Kolory z mojej tapety"), ("There is no wallpaper picture to take colours from.", "Nie ma tapety, z której można wziąć kolory."),
         ("Copy", "Kopiuj"), ("Copied as text. Anyone with RustyBar can paste it.", "Skopiowano jako tekst. Każdy, kto ma RustyBar, może go wkleić."),
         ("Paste", "Wklej"), ("Pasted.", "Wklejono."), ("There is no RustyBar design on the clipboard.", "W schowku nie ma motywu RustyBar."),
@@ -404,9 +411,11 @@ static g_chosen: AtomicI32 = AtomicI32::new(0); // 0 as Windows, 1 English, 2 Po
 static g_polish: AtomicBool = AtomicBool::new(false);
 fn file() -> WString { dataDir() + "\\language.txt" }
 pub fn languageChosen() -> i32 { g_chosen.load(Relaxed) }
+fn chosenIn(t: &WString) -> i32 { if t.starts("pl") { 2 } else if t.starts("en") { 1 } else { 0 } }
+/// language.txt of a copy, with only what we would write ourselves
+pub fn languageText(t: &WString) -> &'static str { ["auto", "en", "pl"][chosenIn(t) as usize] }
 pub fn languageLoad() { // from language.txt, or else the language of Windows
-    let t = readText(file()).substrn(0, 2);
-    let chosen = if t == "pl" { 2 } else if t == "en" { 1 } else { 0 };
+    let chosen = match readBytes(&file(), true) { Err(No::Busy) => languageChosen(), Ok(b) => chosenIn(&wide(&b)), _ => 0 };
     g_chosen.store(chosen, Relaxed);
     // Tests look for English texts, so with their own folder of settings only a choice counts.
     let polishNow = chosen == 2 || (chosen == 0 && unsafe { (GetUserDefaultUILanguage() & 0x3ff) as u32 == LANG_POLISH && GetEnvironmentVariableW(windows::core::w!("RUSTYBAR_HOME"), None) == 0 });
@@ -414,7 +423,7 @@ pub fn languageLoad() { // from language.txt, or else the language of Windows
     if polishNow { polish(); }
 }
 pub fn languageChoose(n: i32) -> bool {
-    if !writeText(file(), if n == 2 { "pl" } else if n == 1 { "en" } else { "auto" }) { return false; }
+    if !writeText(file(), ["auto", "en", "pl"][max(0, min(n, 2)) as usize]) { return false; }
     languageLoad();
     true
 }

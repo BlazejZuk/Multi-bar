@@ -11,7 +11,7 @@ pub use windows::Win32::Foundation::*;
 pub use windows::Win32::Graphics::Gdi::*;
 pub use windows::Win32::UI::WindowsAndMessaging::*;
 
-pub use crate::{apps::*, bar::*, boxes::*, calendar::*, canvas::*, clicks::*, config::*, custom::*, design::*, designer::*, drop::*, effects::*, follow::*, frames::*,
+pub use crate::{apps::*, bar::*, boxes::*, calendar::*, canvas::*, clicks::*, config::*, copies::*, custom::*, design::*, designer::*, drop::*, effects::*, files::*, follow::*, frames::*,
     jumplist::*, lang::*, launch::*, app::*, media::*, mixer::*, motion::*, notes::*, notify::*, oldname::*, own::*, panel::*, pictures::*, places::*, popup::*, preview::*, render::*, rules::*,
     shell::*, show::*, sound::*, status::*, tray::*, util::*};
 pub use crate::design_h::*;

@@ -9,7 +9,7 @@ use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
 use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows::Win32::UI::Controls::{TOOLTIPS_CLASSW, TTF_ABSOLUTE, TTF_TRACK, TTM_ADDTOOLW, TTM_DELTOOLW, TTM_SETMAXTIPWIDTH, TTM_TRACKACTIVATE, TTM_TRACKPOSITION, TTS_ALWAYSTIP, TTS_NOPREFIX, TTTOOLINFOW, WM_MOUSELEAVE};
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetDoubleClickTime, ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, GetDoubleClickTime, ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VK_LBUTTON, VK_RBUTTON};
 use windows::Win32::UI::Shell::{SHAppBarMessage, ShellExecuteW, ABE_BOTTOM, ABE_LEFT, ABE_RIGHT, ABE_TOP, ABM_NEW, ABM_QUERYPOS, ABM_REMOVE, ABM_SETPOS, ABN_POSCHANGED, APPBARDATA};
 
 // Functions of this file take a bar as a pointer where C++ has Bar&, if other ways to the same bar are used meanwhile: a &mut would promise that there are none.
@@ -557,17 +557,23 @@ unsafe extern "system" fn barProc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             if b.down < 0 { iconMouse(b, p, msg); return DONE; }
             let it = b.items[b.down as usize].clone();
             let drag = b.dragging;
-            let same = within && hitItem(b, p) == b.down;
+            // A hand that clicks fast slips a little, and "show desktop" is only 8 pixels wide. Less than what starts a drag still is a click.
+            let slip = !drag && (p.x - b.downPt.x).abs() <= b.px(8) && (p.y - b.downPt.y).abs() <= b.px(8);
+            let same = slip || (within && hitItem(b, p) == b.down);
             cancelDrag(b);
             let _ = ReleaseCapture();
             if drag { let s = pt(p.x + b.rc.left, p.y + b.rc.top); drop(b, it, s); }
             else if same { clickItem(b, &it); }
+            else if it.kind == Kind::Desktop { logf!("show desktop: the mouse went away before it was let go"); }
             refreshWindows();
             barsRepaint();
             return DONE;
         }
         WM_CAPTURECHANGED => {
-            if HWND(lp.0 as *mut c_void) != h && b.down >= 0 { cancelDrag(b); }
+            if HWND(lp.0 as *mut c_void) != h && b.down >= 0 {
+                if b.items[b.down as usize].kind == Kind::Desktop { logf!("show desktop: something else took the mouse during the click"); }
+                cancelDrag(b);
+            }
             return DONE;
         }
         WM_MBUTTONUP => { // another window of the same app, unless the design says otherwise
@@ -816,6 +822,11 @@ pub fn barsSync() {
         b.mon == s.mon && b.device == s.device && b.dpi == s.dpi && b.primary == s.primary &&
         b.space_ == s.space && sameRect(&b.monRc, &s.monRc) && sameRect(&b.strip, &s.strip) && same(&b.d, &s.d));
     if still || v.is_empty() { return; }
+    // Not in the middle of a click, which would be lost with the windows of the bars. A little later is soon enough.
+    if g_bars.get().iter().any(|b| b.down >= 0) && unsafe { (GetAsyncKeyState(VK_LBUTTON.0 as i32) | GetAsyncKeyState(VK_RBUTTON.0 as i32)) as u16 & 0x8000 != 0 } { // the right one is the left one for some people
+        unsafe { SetTimer(Some(g_mainWnd.v()), 3, 100, None); }
+        return;
+    }
     // Only another design or another place on the same monitors: the windows stay, and everything moves over.
     let keep = sameSize && g_bars.get().iter().zip(&v).all(|(b, s)|
         b.mon == s.mon && b.device == s.device && b.dpi == s.dpi && b.primary == s.primary && (b.space_ == s.space || (b.space_ != Space::AppBar && s.space != Space::AppBar)) &&
@@ -843,7 +854,7 @@ pub fn barsSync() {
 }
 pub fn barsDesignChanged() {
     languageLoad();
-    randomForget();
+    looksForget();
     g_designs.get().loadShown();
     loadTheme();
     barsSync();
@@ -970,6 +981,7 @@ pub fn barsTick() {
     } else { hideWindowsTaskbars(); }
 
     barsFullscreen();
+    clearedLook();
     static s_misses: G<i32> = G::new(0);
     let mut miss = false;
     let mut i = 0;

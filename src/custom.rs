@@ -22,8 +22,8 @@ pub fn picturesOf(d: &Design) -> Vec<WString> {
 struct Brought {
     to: Option<Txt>,
     name: WString, problem: WString,
-    package: Option<Box<dyn FnOnce(bool, &WString)>>, // for a file with designs: name is its text
-    good: bool,
+    package: Option<Box<dyn FnOnce(Option<Package>)>>, // for a file with designs
+    is: Option<Package>, // that file, when it could be read
 }
 static g_brought: Parcels<Brought> = Parcels::new();
 static g_bringing: G<bool> = G::new(false);
@@ -33,7 +33,7 @@ unsafe extern "system" fn broughtProc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
     if msg != WM_APP { return DefWindowProcW(h, msg, wp, lp); }
     let Some(mut b) = g_brought.take(wp) else { return LRESULT(0) };
     g_bringing.set(false);
-    if let Some(package) = b.package.take() { package(b.good, &b.name); }
+    if let Some(package) = b.package.take() { package(b.is.take()); }
     else if b.name.empty() { note(&b.problem); }
     else if let Some(to) = b.to {
         *g_d.get().txtMut(to) = b.name.clone();
@@ -75,13 +75,13 @@ fn bringing() -> Option<HWND> {
 fn sendBrought(wnd: HWND, b: Brought) {
     let _ = g_brought.post(wnd, WM_APP, b);
 }
-/// a file with designs and their pictures; its text
-pub fn bringPackage(file: &WString, then: Box<dyn FnOnce(bool, &WString)>) {
+/// a file with designs and their pictures
+pub fn bringPackage(file: &WString, then: Box<dyn FnOnce(Option<Package>)>) {
     let Some(wnd) = bringing() else { return };
     let (file, then, wnd) = (file.clone(), Sent(then), Sent(wnd));
     std::thread::spawn(move || {
-        let mut b = Brought { to: None, name: WString::new(), problem: WString::new(), package: Some(then.take()), good: false };
-        b.good = openPackage(&file, &mut b.name);
+        let mut b = Brought { to: None, name: WString::new(), problem: WString::new(), package: Some(then.take()), is: None };
+        b.is = openPackage(&file);
         sendBrought(wnd.take(), b);
     });
 }
@@ -92,9 +92,38 @@ fn bringTo(file: &WString, to: Option<Txt>) {
     note("Reading the picture\u{2026}");
     let (file, wnd) = (file.clone(), Sent(wnd));
     std::thread::spawn(move || {
-        let mut b = Brought { to, name: WString::new(), problem: WString::new(), package: None, good: false };
+        let mut b = Brought { to, name: WString::new(), problem: WString::new(), package: None, is: None };
         b.name = importPicture(&file, &mut b.problem);
         sendBrought(wnd.take(), b);
+    });
+}
+/// Settings from before 0.13 can have the path of a picture. It is brought in once, like any other, and only from a drive of this PC.
+/// In the background; the windows of RustyBar are told when something has changed.
+pub fn oldPicturesBring() {
+    let old = |d: &Design| pictureFields().into_iter().map(|p| d.txt(p).clone()).filter(|t| !t.empty() && !isKept(t)).collect::<Vec<_>>();
+    let mut paths: Vec<WString> = vec![];
+    let Kept::Text(t) = keptRead("design.txt") else { return };
+    let (now, saved) = (Designs::parse(&t), savedDesigns());
+    for d in std::iter::once(&now.all).chain(now.own.values()).chain(saved.iter().map(|n| &n.d)) { paths.extend(old(d)); }
+    paths.sort();
+    paths.dedup();
+    if paths.len() != { paths.retain(onDrive); paths.len() } { logf!("a picture that is not on a drive of this PC stays away"); }
+    if paths.is_empty() { return; }
+    std::thread::spawn(move || {
+        let mut names: BTreeMap<WString, WString> = BTreeMap::new();
+        for p in paths { let n = importPicture(&p, &mut WString::new()); if !n.empty() { names.insert(p, n); } }
+        logf!("pictures from old settings: {} brought in", names.len());
+        if names.is_empty() { return; }
+        let swap = |d: &mut Design| { let mut any = false; for p in pictureFields() { if let Some(n) = names.get(d.txt(p)) { *d.txtMut(p) = n.clone(); any = true; } } any };
+        for mut n in savedDesigns() { if swap(&mut n.d) { saveDesign(&n.name, &n.d); } }
+        let Kept::Text(t) = keptRead("design.txt") else { return }; // again: that took a while
+        let mut now = Designs::parse(&t);
+        let mut any = swap(&mut now.all);
+        for d in now.own.values_mut() { any |= swap(d); }
+        if !any || !now.save() { return; }
+        tellBars();
+        let open = designerWindow();
+        if !open.0.is_null() { unsafe { let _ = PostMessageW(Some(open), RegisterWindowMessageW(windows::core::w!("RustyBar.DesignChanged")), WPARAM(0), LPARAM(0)); } }
     });
 }
 /// asks for a file and brings it in

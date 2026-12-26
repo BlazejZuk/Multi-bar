@@ -62,7 +62,12 @@ waits for "Use on my bars".
 - Three keys of your own, for example to move the window in use to the other monitor.
 - Buttons can show the name of the app instead of the window title, and apps you name can stay off the bars.
 - Everything is in English and Polish. It follows the language of Windows; General > Language changes it.
-- General > Keep a copy saves the designs, the behaviour and the rules for all apps in one file, with your pictures in it.
+- General > Keep a copy saves everything you have set up in one file: designs, also the saved ones, pictures, behaviour, pins, chosen
+  icons, all rules for apps, and the language. "Use a copy" replaces what is set now, all of it or nothing, and Ctrl + Z takes it back until you close
+  the window. Copies of older versions still open. Pins and designs belong to their monitor, so on another PC those of a monitor it does not have wait in the files.
+  A copy tells which apps you have and where they are. To share a look, share a design instead ("Save file…" in the designer).
+- A copy or a design from somebody else can only use the pictures inside it. RustyBar asks before it uses a copy with buttons that open something new;
+  in a single design such buttons open nothing until you say what.
 - Behaviour > A look that changes by itself > Another design: another one every day, or a random one each time the PC starts, from the ready-made
   designs, your own or both. "Another one now" picks again. Sleep does not count as a start.
 - With only one monitor connected, settings that need two are grey. They keep what you chose for when the other one is back, and so do
@@ -131,7 +136,9 @@ sixth in a day, it stays closed, leaves you the Windows taskbar and says so. Exi
 - Windows does not let a normal program move windows that run as administrator, and while such a window
   is in front the Windows key opens Start on the main monitor.
 
-Settings and a log (program names and positions, no window titles) are in %APPDATA%\RustyBar.
+Settings and a log (program names and positions, no window titles) are in %APPDATA%\RustyBar. Beside a file that was changed lies the
+version before, with `.old` at the end of its name. If a file is damaged, that one is used, and the damaged one is kept as `.damaged` at the next change.
+While another program holds a file, RustyBar saves nothing over it and reads it as soon as it is free.
 
 ## Coming from MultiBar
 RustyBar was called MultiBar (or Multi-bar) up to 0.14. At its first start it closes MultiBar if that is running, copies its settings,

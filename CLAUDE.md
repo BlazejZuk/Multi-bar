@@ -16,6 +16,10 @@ Windows is the only target. Linux is just where Claude compiles and tests it.
   `test/displays.sh` restarts fake displays that ended. Run Wine with a clean environment, as test/env.sh does; it crashes otherwise.
 - `examples/pctest.rs` is the test for a real PC with two monitors (see its head comment). It uses its own settings
   folder (`RUSTYBAR_HOME`), clicks and types only into our own windows, and stops when a file named `stop` appears there.
+- `tests/files.rs` tries the format of every settings file, in a folder of its own: `cargo test --test files`, on Linux with the RUSTFLAGS of `test/setup.sh`,
+  `--target x86_64-pc-windows-gnu --no-run` and the exe under Wine. `test/files.sh` tries the same on real bars. Files are never opened directly:
+  `src/files.rs` does that. What a person has set up goes through `keptRead` and `keptWrite` (nothing is saved over a file that could not be read; `.old`, `.damaged`), the rest
+  through `readText` and `writeText`. A new settings file also belongs in `src/copies.rs` ("Keep a copy"), which decides as well what a copy or design from somebody else may bring.
 - One `Design` struct and one `Field` table (`src/design_h.rs`) drive storage, limits, the real bar, the preview and
   the designer's pages. A new setting is one line in the struct and one in the table, plus its use in `render.rs`.
 - What moves: `frames.rs` ticks with the monitor (WM_FRAME, only when somebody calls `frameNext`), `motion.rs` keeps the state
@@ -29,6 +33,8 @@ Windows is the only target. Linux is just where Claude compiles and tests it.
   The log has "designer pictures" and "bar pictures" with their drawing times.
 - A preview is `preview.txt`: the bars show it (`loadShown`) while the settings window exists, and it is never saved. `test/preview.sh` tries it, `test/pages.sh`
   that all pages show the same state, `test/random.sh` the random design per session (remembered in a volatile registry key, so it ends with the session).
+- `test/small.sh` has checks for single bugs that were found by using the program: a monitor that was off, clicks that slip, texts with words of our files.
+  A window that is minimized tells other programs nothing about its old place in Wine, so what is minimized while its monitor is off needs a real PC.
 - With one monitor, what needs two is drawn by `resting` (`src/designer/b.rs`): greyed, no input, its value kept. A setting that needs two belongs in `needsTwo`; `test/alone.sh` tries it.
 - What is chosen for all monitors goes to every one that is connected, also to those with a design of their own (`toEvery`, `commit` in `src/designer/a.rs`);
   one that is away keeps its own. `test/every.sh` tries it.

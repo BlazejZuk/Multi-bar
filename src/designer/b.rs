@@ -934,6 +934,7 @@ pub fn useDesign(n: &Design) {
 }
 // For the bars at once, also when something else is still being tried out in the designer.
 pub fn useNow(n: &Design) {
+    catchUp();
     useDesign(n);
     putDesign();
     let mut next = g_saved.get().clone();
@@ -946,7 +947,7 @@ pub fn useNow(n: &Design) {
         next.own.insert(g_target.get().clone(), g_d.get().clone());
     }
     if sameAll(&next, g_saved.get()) { return; }
-    if !next.save() { note("The settings could not be saved."); return; }
+    if !next.save() { notSaved("The settings could not be saved."); return; }
     g_saved.set(next);
     tellBars();
 }

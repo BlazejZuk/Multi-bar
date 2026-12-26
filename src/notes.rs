@@ -80,9 +80,10 @@ fn paint(g: &Graphics, c: &RECT) {
         drawText(g, &r.name, &rc(left, y, right - wide - px(8), y + px(18)), &font, px(11) as f32, false, t.dim, 0, false);
         drawText(g, &r.when, &rc(right - wide - px(2), y, right, y + px(18)), &font, px(11) as f32, false, t.dim, 2, false);
         y += px(18);
-        drawText(g, &r.note.title, &rc(left, y, right, y + r.title), &font, px(13) as f32, true, t.text, 0, r.title > px(18));
+        let draw = |s: &WString, q: RECT, size: i32, bold: bool, line: i32| if q.bottom - q.top > line { drawLines(g, s, &q, &font, px(size) as f32, bold, t.text) } else { drawText(g, s, &q, &font, px(size) as f32, bold, t.text, 0, false) };
+        draw(&r.note.title, rc(left, y, right, y + r.title), 13, true, px(18));
         y += r.title;
-        drawText(g, &r.note.text, &rc(left, y, right, y + r.body), &font, px(12) as f32, false, t.text, 0, r.body > px(17));
+        draw(&r.note.text, rc(left, y, right, y + r.body), 12, false, px(17));
     }
     let link = g_link.v();
     let edge = Pen::new(Color::argb(90, 128, 128, 128), 1.0);

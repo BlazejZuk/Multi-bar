@@ -215,7 +215,23 @@ pub fn showDesktop() {
         logf!("show desktop: asked Explorer, {}", if done.is_ok() { "ok" } else { "FAILED" });
         if done.is_ok() { return; }
     } else { logf!("show desktop: pressed the keys"); }
+    g_desktopAsked.set((unsafe { GetTickCount64() }, desktopNow()));
     pressWinKey(b'D' as u16);
+}
+// Whether the keys did anything, for the log: that they sometimes do not has been reported, but never been seen by us.
+static g_desktopAsked: G<(u64, Vec<HWND>)> = G::new((0, Vec::new()));
+fn desktopNow() -> Vec<HWND> { // the window in front, and all that can be seen
+    let mut v = vec![unsafe { GetForegroundWindow() }];
+    v.extend(g_windows.get().iter().map(|w| w.hwnd).filter(|&h| !unsafe { IsIconic(h) }.as_bool()));
+    v
+}
+pub fn desktopTick() {
+    let at = g_desktopAsked.get().0;
+    if at == 0 { return; }
+    if desktopNow() != g_desktopAsked.get().1 { g_desktopAsked.get().0 = 0; return; }
+    if unsafe { GetTickCount64() } < at + 1500 { return; }
+    g_desktopAsked.get().0 = 0;
+    if g_desktopAsked.get().1.len() > 1 { logf!("show desktop: nothing changed after the keys"); }
 }
 
 pub fn isStartHost(h: HWND) -> bool {

@@ -68,6 +68,7 @@ fn main() {
                 }
             }
         }
+        if *m == "wheel" { to(n(2), n(3)); mouse_event(MOUSEEVENTF_WHEEL, 0, 0, n(4), 0); Sleep(100); } // wheel X Y <120 is one step up>
         if *m == "move" { to(n(2) - 3, n(3)); to(n(2), n(3)); }
         if *m == "click" {
             to(n(2), n(3));

@@ -82,7 +82,7 @@ unsafe fn tick() {
     let all = !g_calm.v() || { look.set(look.v().wrapping_add(1)); look.v() % 3 == 0 };
     if all { barsTick(); }
     turn.set(turn.v().wrapping_add(1));
-    if turn.v() % 4 == 0 { barsPreviewCheck(); barsSync(); }
+    if turn.v() % 4 == 0 { if keptAnyBusy() && keptFree() { barsSettingsAgain(); } barsPreviewCheck(); barsSync(); }
     if turn.v() % 60 == 0 { keptTidy(); } // it asks Explorer; a change of the monitors has a message of its own
     static minute: G<u16> = G::new(99);
     let t = GetLocalTime();
@@ -110,7 +110,7 @@ unsafe extern "system" fn mainProc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
         SetTimer(Some(h), T_REBUILD, 1000, None);
         return LRESULT(0);
     }
-    if msg == g_msgDesign.v() && msg != 0 { barsIconsChanged(); barsDesignChanged(); return LRESULT(0); }
+    if msg == g_msgDesign.v() && msg != 0 { barsSettingsAgain(); return LRESULT(0); }
     if msg == g_msgReport.v() && msg != 0 { barsReport(); return LRESULT(0); }
     if msg == g_msgShellHook.v() && msg != 0 {
         let w = HWND(lp.0 as *mut _);
@@ -126,7 +126,7 @@ unsafe extern "system" fn mainProc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                 static front: G<HWND> = G::new(HWND(std::ptr::null_mut())); // not every change of the window in front comes with an event
                 let fg = GetForegroundWindow();
                 if fg != front.v() { front.set(fg); refreshSoon(); }
-                launchDesktopTick(); barsCovered(false); launchTick(); activateTick(); panelTick(); trayKeepFront(); previewTick(); barsTipTick();
+                launchDesktopTick(); barsCovered(false); launchTick(); activateTick(); desktopTick(); panelTick(); trayKeepFront(); previewTick(); barsTipTick();
                 static watch: G<bool> = G::new(false); // the edge of the screen should answer at once, but only bars that hide need that
                 if watch.v() != barsHide() { watch.set(!watch.v()); if watch.v() { SetTimer(Some(h), T_EDGE, 15, None); } else { let _ = KillTimer(Some(h), T_EDGE); } }
                 pace(h);
@@ -227,7 +227,9 @@ pub fn wWinMain(inst: HINSTANCE, _: PWSTR) -> i32 { // main.rs calls it
         g_msgShellHook.set(RegisterWindowMessageW(wz!("SHELLHOOK")));
         g_msgDesign.set(RegisterWindowMessageW(wz!("RustyBar.DesignChanged")));
         g_msgReport.set(RegisterWindowMessageW(wz!("RustyBar.Report")));
-        if !g_cfg.get().firstRun { g_designs.get().save(); } // takes over the choices made before 0.8
+        // Takes over the choices made before 0.8 and the design of MultiBar
+        let old = match keptRead("design.txt") { Kept::Missing => true, Kept::Text(t) => t.find(kOldHead, 0) != NPOS, _ => false };
+        if !g_cfg.get().firstRun && !keptAnyBusy() && old { g_designs.get().save(); }
         let _ = RegisterShellHookWindow(main);
         if RegisterHotKey(Some(main), HOTKEY_EXIT, MOD_CONTROL | MOD_ALT | MOD_SHIFT | MOD_NOREPEAT, b'Q' as u32).is_err() { logf!("exit hotkey is taken"); }
 
@@ -258,6 +260,7 @@ pub fn wWinMain(inst: HINSTANCE, _: PWSTR) -> i32 { // main.rs calls it
         hook(EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED);
         SetTimer(Some(main), T_TICK, 500, None);
         SetTimer(Some(main), T_FAST, 150, None);
+        oldPicturesBring();
 
         let trace = GetEnvironmentVariableW(wz!("RUSTYBAR_HOME"), None) > 0; // the tests want to know what holds us up
         let mut took: BTreeMap<u32, Took> = BTreeMap::new(); // by message; timers of the main window by their number

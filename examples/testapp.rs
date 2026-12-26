@@ -1,5 +1,7 @@
-// A stand-in app for tests. testapp <title> <x> <y> [delay=ms] [jump=ms] [single] [max] [cls=Name] [w=..] [h=..] [blankicon] [goneicon] [cover] [lazy=ms] [late=ms]
+// A stand-in app for tests. testapp <title> <x> <y> [delay=ms] [jump=ms] [single] [max] [cls=Name] [w=..] [h=..] [blankicon] [goneicon] [cover] [lazy=ms] [late=ms] [stays] [hold=path]
 //   lazy: answers nothing for that long after it is minimized; late: makes itself small that long after it was taken out of the maximized state
+//   stays: cannot be minimized, as programs with administrator rights cannot by us
+//   hold: nobody else can read or write that file for three seconds, as when a virus scanner has it
 //   jump: moves itself back to x,y after that long, like apps that restore their old position
 //   single: a second copy only brings the first one's window forward
 #![windows_subsystem = "windows"]
@@ -66,6 +68,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, l: LPARAM) -> LRESUL
     if m == WM_TIMER { KillTimer(Some(h), wp.0); SetWindowPos(h, None, X.v(), Y.v(), 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE); }
     DefWindowProcW(h, m, wp, l)
 }
+unsafe extern "system" fn stays(code: i32, _: WPARAM, l: LPARAM) -> LRESULT { LRESULT((code == HCBT_MINMAX as i32 && l.0 & 0xFFFF != SW_SHOWNORMAL.0 as isize) as isize) }
 fn main() { std::process::exit(unsafe { wWinMain() }); }
 unsafe fn wWinMain() -> i32 {
     let argv: Vec<WString> = std::env::args_os().map(|a| WString(a.encode_wide().collect())).collect(); let argc = argv.len();
@@ -86,6 +89,11 @@ unsafe fn wWinMain() -> i32 {
         if a.isAt(0, 2, "h=") { ht = wtoi(&a[2..]); }
         if a.isAt(0, 4, "cls=") { cls = a.substr(4); }
         if a.isAt(0, 5, "file=") { dragged.set(a.substr(5)); }
+        if a.isAt(0, 5, "hold=") {
+            use windows::Win32::Storage::FileSystem::*;
+            if let Ok(f) = CreateFileW(&a.substr(5).h(), 0x80000000, FILE_SHARE_NONE, None, OPEN_EXISTING, FILE_FLAGS_AND_ATTRIBUTES(0), None) { Sleep(3000); CloseHandle(f); }
+            return 0;
+        }
         if *a == "single" { single = true; }
         if *a == "max" { mx = true; }
     }
@@ -106,6 +114,7 @@ unsafe fn wWinMain() -> i32 {
         }
     } }
     for i in 4..argc { if argv[i] == "tray" { SetPropW(h, &w("tray").h(), one); addTray(h); } }
+    for i in 4..argc { if argv[i] == "stays" { SetWindowsHookExW(WH_CBT, Some(stays), None, windows::Win32::System::Threading::GetCurrentThreadId()); } }
     if cls == "Windows.UI.Core.CoreWindow" { SetPropW(h, &w("start").h(), one); }
     ShowWindow(h, if mx { SW_MAXIMIZE } else { SW_SHOW });
     let (hw, send) = (Some(WPARAM(h.0 as usize)), |b: HWND, m: u32, wp: Option<WPARAM>, l: isize| { SendMessageW(b, m, wp, Some(LPARAM(l))); });

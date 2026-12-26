@@ -86,6 +86,7 @@ pub const StringTrimmingEllipsisCharacter: i32 = 3;
 pub const StringFormatFlagsNoFitBlackBox: i32 = 0x4;
 pub const StringFormatFlagsMeasureTrailingSpaces: i32 = 0x800;
 pub const StringFormatFlagsNoWrap: i32 = 0x1000;
+pub const StringFormatFlagsLineLimit: i32 = 0x2000;
 pub const ImageLockModeRead: u32 = 1;
 pub const ImageLockModeWrite: u32 = 2;
 pub const FlushIntentionSync: i32 = 1;
