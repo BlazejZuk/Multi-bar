@@ -128,12 +128,12 @@ static kFields: &[Field] = &[
     NUM!(showPower, 5, 100, "Animation", "Strength", "%", Some(|d| d.show != 0)),
     ONE!(rim, 4, "Animation", "Light along the edge", "None|Runs round|Breathes|Rainbow", None),
     COL!(rimColour, "Animation", "Its colour", Some(|d| d.rim == 1 || d.rim == 2)),
-    ONE!(follow, 13, "Animation", "Follows the mouse", "Nothing|Light|Comet|Water|Sparks|Grass|Dots|Columns|Lightning|Fire|Bubbles|Colours the whole bar|A cat", None),
-    ONE!(followHue, 3, "Animation", "Its colours", "One colour|Change along the bar|Change as the mouse moves", Some(|d| d.follow != 0 && d.follow != 12)),
-    COL!(followColour, "Animation", "Its colour ", Some(|d| d.follow != 0 && (d.followHue == 0 || d.follow == 12))),
+    ONE!(follow, 15, "Animation", "Follows the mouse", "Nothing|Light|Comet|Water|Sparks|Grass|Dots|Columns|Lightning|Fire|Bubbles|Colours the whole bar|Rusty the cat|Kumek the frog|Rusty and Kumek", None),
+    ONE!(followHue, 3, "Animation", "Its colours", "One colour|Change along the bar|Change as the mouse moves", Some(|d| d.follow != 0 && d.follow < 12)),
+    COL!(followColour, "Animation", "Its colour ", Some(|d| d.follow != 0 && (d.followHue == 0 || d.follow >= 12))),
     NUM!(followSize, 40, 250, "Animation", "Its size", "%", Some(|d| d.follow != 0 && d.follow != 11)),
     NUM!(followPower, 10, 100, "Animation", "Its strength", "%", Some(|d| d.follow != 0)),
-    NUM!(followStay, 20, 400, "Animation", "How long its trail stays", "%", Some(|d| d.follow != 0 && d.follow != 8 && d.follow != 12)),
+    NUM!(followStay, 20, 400, "Animation", "How long its trail stays", "%", Some(|d| d.follow != 0 && d.follow != 8 && d.follow < 12)),
     ONE!(clickShow, 13, "Animation", "A click on empty space", "Nothing|Ripple|Sparks|Confetti|Wave along the bar|Lightning|Water|Bouncing balls|Pixels|Hearts|Ink|Whirl|Another one every time", Some(|d| d.motion != 4)),
     ONE!(clickHue, 3, "Animation", "Colours of the click", "The accent colour|Two of your own|All colours", Some(|d| d.motion != 4 && d.clickShow != 0)),
     COL!(click1, "Animation", "The click's first colour", Some(|d| d.motion != 4 && d.clickShow != 0 && d.clickHue == 1)),
@@ -485,9 +485,17 @@ fn makeReady() -> Vec<NamedDesign> {
         d.mode = 1; d.back = c(0xFF0A0D18); d.back2 = c(0xFF1A2036); d.gradient = 2; d.show = 6; d.showPower = 55; d.follow = 8; d.followHue = 0; d.followColour = c(0xFF8FA8FF); d.accent = c(0xFF9DB4FF); d.text = c(0xFFE8EEFF);
         d.labels = 0; d.group = 1; d.hairline = 0; d.height = 50; d.press = 1;
     });
-    add("Cat on the bar", "It runs after the mouse, then sleeps", |d| {
+    add("Cat on the bar", "Rusty runs after the mouse, then sleeps", |d| {
         d.mode = 1; d.back = c(0xFF241C2E); d.back2 = c(0xFF37283F); d.gradient = 2; d.follow = 12; d.followPower = 100; d.accent = c(0xFFFFB266); d.text = c(0xFFFFF1E0); d.hairline = 0; d.height = 52; d.buttonCorner = 10;
         d.labels = 0; d.group = 1; d.mark = 1; d.markSize = 5; d.hoverStyle = 2;
+    });
+    add("Frog pond", "Kumek hops after the mouse and catches flies", |d| {
+        d.mode = 1; d.back = c(0xFF0C2B33); d.back2 = c(0xFF14463F); d.gradient = 2; d.follow = 13; d.followPower = 100; d.accent = c(0xFF9BE36B); d.text = c(0xFFEFFBE8); d.hairline = 0; d.height = 52; d.buttonCorner = 16;
+        d.labels = 0; d.group = 1; d.mark = 1; d.markSize = 5; d.hoverStyle = 2; d.clickShow = 6;
+    });
+    add("Best friends", "Rusty and Kumek, together", |d| {
+        d.mode = 2; d.back = c(0xFFFFF1DC); d.back2 = c(0xFFE3F3D3); d.gradient = 2; d.follow = 14; d.followPower = 100; d.accent = c(0xFFD9772B); d.text = c(0xFF3B2A1C); d.hairline = 0; d.height = 54; d.buttonCorner = 14;
+        d.labels = 0; d.group = 1; d.hover = c(0x70FFFFFF); d.active = c(0xB0FFFFFF); d.mark = 1; d.markSize = 5; d.hoverStyle = 2;
     });
     add("Paint", "Black, and the mouse colours it", |d| {
         d.mode = 1; d.back = c(0xFF07070A); d.follow = 1; d.followHue = 1; d.followStay = 300; d.followSize = 130; d.accent = c(0xFFFFFFFF); d.text = c(0xFFFFFFFF); d.labels = 0; d.group = 1; d.left = WString::new(); d.centre = w("start apps");

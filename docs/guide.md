@@ -86,7 +86,8 @@ It is the section Designer of that window. Right-click an empty spot > Design th
   light that runs along the edge, and how buttons arrive, start, ask for attention and react to a click. The ready-made
   designs show what is possible. Point at one and it reacts like the real bar.
 - Animation > Follows the mouse on the bar: a light, a comet, water with waves, sparks, grass with flowers, dots, columns, lightning, fire,
-  bubbles, colours for the whole bar, or a cat that runs after the mouse and falls asleep. Their colours can change along the bar.
+  bubbles, colours for the whole bar, or an animal. Rusty the cat runs after the mouse and falls asleep. Kumek the frog hops after it,
+  catches a fly and croaks. Together, Kumek sleeps on Rusty's back. The colours of the other effects can change along the bar.
   Size, strength and how long the trail stays can be set. They cost nothing while the mouse is not on the bar.
 - Click an empty spot of the bar and something happens there: a ripple, sparks, confetti, a wave to both ends, lightning, water,
   bouncing balls, pixels, hearts, ink or a whirl, or another one every time. Quick clicks add up. Choose it, its colours, size

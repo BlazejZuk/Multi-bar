@@ -15,12 +15,15 @@ const kLightning: i32 = 8;
 const kFire: i32 = 9;
 const kBubbles: i32 = 10;
 const kColours: i32 = 11;
-const kCat: i32 = 12;
+const kCat: i32 = 12; // Rusty
+const kFrog: i32 = 13; // Kumek
+const kBoth: i32 = 14;
 const kCell: f32 = 4.0; // units between two points of warmth
 const kMostBits: usize = 220;
 
 fn restless(kind: i32) -> bool { kind == kLightning || kind == kFire } // moves also under a resting mouse, but not for ever
-fn warms(kind: i32) -> bool { kind != kComet && kind != kSparks && kind != kLightning && kind != kBubbles && kind != kCat && kind != kColours }
+fn warms(kind: i32) -> bool { kind != kComet && kind != kSparks && kind != kLightning && kind != kBubbles && kind != kColours && !lives(kind) }
+fn lives(kind: i32) -> bool { kind == kCat || kind == kFrog || kind == kBoth } // an animal, which stays on the bar
 fn thickOf(b: &BarView) -> f32 { (if b.side() { b.size.cx } else { b.size.cy }) as f32 * 96.0 / b.dpi as f32 }
 fn rgb(r: f32, g: f32, b: f32) -> Tone { Tone { r, g, b } }
 
@@ -79,6 +82,63 @@ fn stepCat(f: &mut Follow, to: f32, dt: f64, in_: bool, size: f32) {
     if f.speed.abs() > 12.0 { f.debt = if f.speed < 0.0 { -1.0 } else { 1.0 }; f.still = 0.0; } // debt: the way it looks
 }
 
+const kSleep: f32 = 7.0; // seconds without a step until they sleep
+const kFly: f32 = 2.0; // the frog sits for so long, then a fly comes
+const kCaught: f32 = kFly + 1.3;
+const kGulp: f32 = kCaught + 0.24;
+/// One square of the animals, in pixels; thick: of the bar, in pixels too
+fn squareOf(b: &BarView, thick: i32) -> i32 {
+    let q = lround((thick as f32 * 0.062 * b.d.followSize as f32 / 100.0) as f64);
+    min(max(1, q), max(1, thick / (kTall + 1)))
+}
+/// q: one of its squares, in units. False when it will not move again by itself; wait: seconds until something changes
+fn stepFrog(f: &mut Follow, mouse: f32, dt: f64, in_: bool, size: f32, q: f32, length: f32, wait: &mut f32) -> bool {
+    let both = f.kind == kBoth;
+    let look = if f.debt < 0.0 { -1.0f32 } else { 1.0 }; // of the cat
+    let bed = both && f.speed == 0.0 && f.still >= kSleep + 0.6; // the cat sleeps, and its back is warm
+    let fits = |x: f32| x >= 6.0 * q && x <= length - 6.0 * q;
+    let (goal, near_) = if bed { (f.x - 2.5 * q * look, 0.5 * q) } else if both {
+        let cat = if f.speed == 0.0 || !in_ { f.x } else { mouse - 13.0 * size * look };
+        (if fits(cat + 15.0 * q * look) { cat + 15.0 * q * look } else { cat - 15.0 * q * look }, 4.0 * q)
+    } else { (max(6.0 * q, min(length - 6.0 * q, mouse)), 13.0 * size) };
+    let catX = f.x;
+    let g = &mut f.frog;
+    if !g.there { *g = Frog { there: true, x: goal, ..Default::default() }; }
+    if g.lasts > 0.0 {
+        g.done += min(dt, 0.05) as f32 / g.lasts;
+        let k = min(1.0, g.done);
+        g.x = g.from + (g.to - g.from) * k;
+        g.up = g.low + ((if g.onCat { 5.0 } else { 0.0 }) - g.low) * k + 4.0 * k * (1.0 - k) * g.arc;
+        if k >= 1.0 { g.lasts = 0.0; g.still = 0.0; if both { g.left = if g.onCat { look < 0.0 } else { g.x < catX }; } }
+    } else {
+        g.still += dt as f32;
+        let far_ = goal - g.x;
+        if g.still > 0.07 && (g.onCat != bed || ((both || in_) && far_.abs() > near_)) {
+            let mut way = far_;
+            if !both { way -= far_.signum() * near_ * 0.8; }
+            let most = max(24.0 * q, min(240.0, way.abs() * 0.55)); // the farther, the longer its leaps
+            if way.abs() > most * 1.25 { way = most * way.signum(); }
+            g.from = g.x;
+            g.to = g.x + way;
+            g.low = g.up;
+            g.arc = min(8.0, 3.0 + way.abs() / q / 7.0);
+            g.lasts = 0.22 + 0.0007 * way.abs();
+            g.done = 0.0;
+            g.left = way < 0.0;
+            g.onCat = bed;
+        }
+    }
+    let t = g.still;
+    let ends = if g.onCat { 0.8 } else { kSleep };
+    let beat = (t + 1.1) % 3.1;
+    *wait = if g.lasts > 0.0 || t < 0.2 { 0.0 } else if g.onCat { ends - t } else if t >= kFly && t < kGulp + 0.3 { 0.02 } else if t >= 4.4 && t < 6.0 { 0.05 } else {
+        let next = if t < kFly { kFly } else if t < 4.4 { 4.4 } else { ends };
+        min(next + 0.001 - t, if beat < 2.9 { 2.901 - beat } else { 3.101 - beat })
+    };
+    if both { *wait = min(*wait, 0.1); }
+    g.lasts > 0.0 || t < ends || (both && !g.onCat)
+}
+
 pub fn followStirs(b: &BarView) -> bool {
     let f = &b.follow;
     let here = b.mouseAcross >= 0.0;
@@ -100,6 +160,7 @@ fn any() -> f32 {
 
 pub fn stepFollow(b: &mut BarView, dt: f64) -> bool {
     let thick = thickOf(b);
+    let square = squareOf(b, if b.side() { b.size.cx } else { b.size.cy }) as f32 * 96.0 / b.dpi as f32;
     let d = &b.d;
     let f = &mut b.follow;
     if f.kind != d.follow { *f = Follow::default(); f.kind = d.follow; }
@@ -115,7 +176,7 @@ pub fn stepFollow(b: &mut BarView, dt: f64) -> bool {
     if !here { x = f.seenX; up = f.seenUp; }
     let first = here && !f.in_;
     if first { // it comes in where the mouse does
-        if d.follow != kCat || f.fade <= 0.0 { f.x = x; f.up = up; }
+        if !lives(d.follow) || f.fade <= 0.0 { f.x = x; f.up = up; }
         f.seenX = x;
         f.seenUp = up;
     }
@@ -123,22 +184,29 @@ pub fn stepFollow(b: &mut BarView, dt: f64) -> bool {
     let (dx, dy) = (x - f.seenX, up - f.seenUp);
     let moved = (dx * dx + dy * dy).sqrt();
     let wasX = f.x;
-    f.still = if d.follow != kCat && (moved > 0.05 || first) { 0.0 } else { f.still + step }; // a cat minds only its own steps
+    f.still = if !lives(d.follow) && (moved > 0.05 || first) { 0.0 } else { f.still + step }; // a cat minds only its own steps
     f.seenX = x;
     f.seenUp = up;
     f.t += step;
     let on = here && !(restless(d.follow) && f.still > 20.0);
     let mut moving = false;
     let fade = if on { 1.0f32 } else { 0.0 };
-    if d.follow != kCat && f.fade != fade { f.fade = if on { min(1.0, f.fade + step / 0.12) } else { max(0.0, f.fade - step / (0.25 * max(1.0, stay))) }; moving = true; }
-    if d.follow == kCat {
-        if here { f.fade = 1.0; } else if f.fade > 0.0 { f.fade = 1.0; } // once there, it stays
+    if !lives(d.follow) && f.fade != fade { f.fade = if on { min(1.0, f.fade + step / 0.12) } else { max(0.0, f.fade - step / (0.25 * max(1.0, stay))) }; moving = true; }
+    if lives(d.follow) {
+        if here { f.fade = 1.0; } // once there, it stays
         if f.fade <= 0.0 { return false; }
-        stepCat(f, x, min(dt, 0.05), here, size);
-        let sleep = 7.0f32;
-        let beat = f.still % 2.6;
-        f.wait = if f.speed != 0.0 { 0.0 } else { min(sleep - f.still, if beat < 2.4 { 2.401 - beat } else { 2.601 - beat }) }; // to the next time it blinks
-        return f.still < sleep;
+        let (mut wait, mut more) = (1e9f32, false);
+        if d.follow != kFrog {
+            stepCat(f, x, min(dt, 0.05), here, size);
+            let beat = f.still % 2.6;
+            if f.still < kSleep { wait = if f.speed != 0.0 { 0.0 } else { min(kSleep - f.still, if beat < 2.4 { 2.401 - beat } else { 2.601 - beat }) }; more = true; } // to the next time it blinks
+        }
+        if d.follow != kCat {
+            let mut w = 0.0;
+            if stepFrog(f, x, dt, here, size, square, length, &mut w) { wait = min(wait, w); more = true; }
+        }
+        f.wait = if more { max(0.0, wait) } else { 0.0 };
+        return more;
     }
     f.way += moved;
     let quick = 1.0 - (-step / 0.035).exp();
@@ -224,7 +292,11 @@ pub fn followSpan(b: &BarView, lo: &mut i32, hi: &mut i32) -> bool {
     let (mut l, mut h) = (1e9f32, -1e9f32);
     let mut add = |x: f32, r: f32| { l = min(l, x - r); h = max(h, x + r); };
     if f.kind == kColours { *lo = 0; *hi = b.space; return f.fade > 0.0; }
-    if f.kind == kCat { add(f.x, 26.0 * size + 14.0); }
+    if lives(f.kind) {
+        let q = squareOf(b, if b.side() { b.size.cx } else { b.size.cy }) as f32 / u;
+        if f.kind != kFrog { add(f.x, 9.0 * q); }
+        if f.kind != kCat { add(f.frog.x, if f.frog.still > kFly && f.frog.still < kGulp && !f.frog.onCat { 19.0 * q } else { 7.0 * q }); } // with the fly
+    }
     if f.fade > 0.0 && f.kind == kComet { add(f.x, 30.0 * size); }
     if f.fade > 0.0 && f.kind == kLightning { add(f.x, 190.0 * size); }
     let air = if f.kind == kGrass { 16.0f32 } else if f.kind == kDots { 14.0 } else if f.kind == kWater { 24.0 } else { kCell * 2.0 };
@@ -283,13 +355,95 @@ static kCats: [&str; 4] = [ // looking right: two steps, sitting, sleeping. # fu
     ".##############.",
     "..###########++."),
 ];
+// The frog, looking right: sitting, in the air, sleeping. # skin, = spot, + belly, w and o its eye, a mouth
+const kLong: i32 = 12;
+const kTall: i32 = 10; // of the cat
+static kFrogs: [&str; 3] = [
+    concat!(
+    ".......##...",
+    "......#ww#..",
+    "......#wo##.",
+    "...#########",
+    "..#=####aaaa",
+    ".####=##+++.",
+    ".#######+++.",
+    "##.####..##."),
+    concat!(
+    "........##..",
+    ".......#ww#.",
+    "......##wo##",
+    "....########",
+    "..##=###aaaa",
+    ".####=##+++.",
+    "##..###+..##",
+    "#.........#."),
+    concat!(
+    "............",
+    "............",
+    ".......##...",
+    "...########.",
+    "..#=##=aa=##",
+    ".####=###aaa",
+    ".#######+++.",
+    "##.####..##."),
+];
+fn square(s: &Stage, q: i32, x: i32, up: i32, c: Tone, a: f32) { // x, up: its corner, in pixels
+    let (from, to) = if s.side { (s.clip.top, s.clip.bottom) } else { (s.clip.left, s.clip.right) };
+    for y in max(0, up)..min(s.thick(), up + q) {
+        for along in max(from, x)..min(to, x + q) { unsafe { put(&mut *s.at(along, y), c, a); } }
+    }
+}
+fn frog(b: &BarView, s: &Stage, skin: Tone) {
+    let g = &b.follow.frog;
+    if !g.there { return; }
+    let q = squareOf(b, s.thick());
+    let (leaps, t) = (g.lasts > 0.0, g.still);
+    let sleeps = !leaps && if g.onCat { t >= 0.79 } else { b.follow.kind == kFrog && t >= kSleep - 0.01 }; // with the cat only on its back
+    let p = kFrogs[if leaps { 1 } else if sleeps { 2 } else { 0 }].as_bytes();
+    let tall = p.len() as i32 / kLong;
+    let x0 = (g.x * s.u - b.at) as i32 - kLong * q / 2;
+    let up0 = lround((g.up * q as f32) as f64);
+    let shut = !leaps && ((t + 1.1) % 3.1 > 2.9 || (t > kGulp && t < kGulp + 0.25)); // it blinks, and when it swallows
+    let (white, black) = (rgb(1.0, 1.0, 1.0), rgb(0.0, 0.0, 0.0));
+    let (light, dark, mouth) = (mix(skin, rgb(1.0, 1.0, 0.8), 0.62), mix(skin, black, 0.3), mix(skin, black, 0.6));
+    let a = b.d.followPower as f32 / 100.0;
+    let at = |i: i32| x0 + (if g.left { kLong - 1 - i } else { i }) * q;
+    for j in 0..tall {
+        for i in 0..kLong {
+            let c = match p[(j * kLong + i) as usize] {
+                b'#' => skin, b'=' => dark, b'+' => light, b'a' => mouth,
+                b'w' | b'o' if shut => dark,
+                b'w' => white, b'o' => rgb(0.08, 0.1, 0.08), _ => continue,
+            };
+            square(s, q, at(i), up0 + (tall - 1 - j) * q, c, a);
+        }
+    }
+    if leaps || g.onCat { return; }
+    if t > 4.4 && t < 6.0 && (t - 4.4) % 0.8 < 0.45 { // it croaks
+        for (i, j) in [(9, 2), (10, 2), (11, 2), (9, 1), (10, 1), (11, 1), (12, 2), (12, 1)] { square(s, q, at(i), up0 + j * q, light, a); }
+    }
+    if t > kFly && t < kGulp { // a fly comes too close
+        let k = (t - kFly) / (kCaught - kFly);
+        let air = |k: f32| (16.0 + 5.0 * (1.0 - k) + 1.4 * (k * 17.0).sin(), 4.0 + 5.0 * (1.0 - k) + 1.6 * (k * 23.0).sin());
+        let (mut x, mut y) = air(min(k, 1.0));
+        if k > 1.0 {
+            let back = clamp01((t - kCaught) / (kGulp - kCaught) * 2.0 - 1.0); // out at once, then back with it
+            x += (11.0 - x) * back;
+            y += (3.0 - y) * back;
+            let n = max(1, (x - 11.0).ceil() as i32);
+            for i in 0..=n { square(s, q, at(11 + i), up0 + lround(((3.0 + (y - 3.0) * i as f32 / n as f32) * q as f32) as f64), rgb(1.0, 0.45, 0.55), a); }
+        }
+        let body = if s.light { rgb(0.15, 0.15, 0.2) } else { rgb(0.85, 0.87, 0.95) };
+        let (left, up) = (x0 as f32 + (if g.left { kLong as f32 - 1.0 - x } else { x }) * q as f32, up0 + lround((y * q as f32) as f64));
+        square(s, q, left as i32, up, body, a);
+        if k < 1.0 { let wing = max(1, q * 2 / 3); let beat = if (t * 25.0) as i32 & 1 != 0 { q } else { q / 3 }; for x in [left as i32 - wing, left as i32 + q] { square(s, wing, x, up + beat, body, a * 0.5); } }
+    }
+}
 fn cat(b: &BarView, s: &Stage, fur: Tone) {
     let f = &b.follow;
     const W: i32 = 16;
-    const H: i32 = 10;
-    let T = s.thick() as f32 / s.u;
-    let mut q = max(1, lround((T * 0.62 * b.d.followSize as f32 / 100.0 / H as f32 * s.u) as f64)); // one of its squares, in pixels
-    q = min(q, max(1, s.thick() / (H + 1)));
+    const H: i32 = kTall;
+    let q = squareOf(b, s.thick()); // one of its squares, in pixels
     let runs = f.speed.abs() > 12.0;
     let sleeps = !runs && f.still >= 6.99;
     let left = f.debt < 0.0;
@@ -301,13 +455,7 @@ fn cat(b: &BarView, s: &Stage, fur: Tone) {
     let dark = mix(fur, rgb(0.0, 0.0, 0.0), 0.4);
     let eye = rgb(0.08, 0.1, 0.08);
     let a = b.d.followPower as f32 / 100.0;
-    let square = |i: i32, j: i32, c: Tone, much: f32| {
-        for k in 0..q * q {
-            let (along, up) = (x0 + i * q + k % q, jump + j * q + k / q);
-            if up < 0 || up >= s.thick() || along < (if s.side { s.clip.top } else { s.clip.left }) || along >= (if s.side { s.clip.bottom } else { s.clip.right }) { continue; }
-            unsafe { put(&mut *s.at(along, up), c, much); }
-        }
-    };
+    let square = |i: i32, j: i32, c: Tone, much: f32| square(s, q, x0 + i * q, jump + j * q, c, much);
     for j in 0..H {
         for i in 0..W {
             let c = p[(j * W + (if left { W - 1 - i } else { i })) as usize];
@@ -337,14 +485,14 @@ pub fn paintFollow(b: &BarView, whole: &Stage) {
     let whole_ = max(1.0, b.len / u);
     let start = b.at / u;
     let power = d.followPower as f32 / 100.0;
-    let ownLook = (d.followHue == 0 || f.kind == kCat) && d.followColour == 0;
+    let ownLook = (d.followHue == 0 || lives(f.kind)) && d.followColour == 0;
     let mut one = if d.followColour != 0 { tone(colourOf(d.followColour)) } else { tone(b.theme.accent) };
     if ownLook {
         if f.kind == kGrass { one = rgb(0.36, 0.80, 0.30); }
         if f.kind == kFire { one = rgb(1.0, 0.36, 0.08); }
         if f.kind == kWater { one = rgb(0.20, 0.60, 1.0); }
         if f.kind == kLightning { one = rgb(0.55, 0.65, 1.0); }
-        if f.kind == kCat { one = rgb(0.96, 0.60, 0.25); }
+        if lives(f.kind) { one = rgb(0.96, 0.60, 0.25); }
     }
     let black = rgb(0.0, 0.0, 0.0);
     let bright1 = rgb(1.0, 1.0, 1.0);
@@ -572,7 +720,10 @@ pub fn paintFollow(b: &BarView, whole: &Stage) {
                 power * f.fade * (0.22 + 0.6 * q * q) * (1.0 - 0.25 * up)
             });
         }
-        kCat => cat(b, whole, one),
+        kCat | kFrog | kBoth => {
+            if f.kind != kFrog { cat(b, whole, one); }
+            if f.kind != kCat { frog(b, whole, if ownLook { rgb(0.42, 0.78, 0.30) } else { one }); }
+        }
         _ => {}
     }
 }

@@ -133,7 +133,7 @@ fn designsPage(r: &RECT, mut y: i32) -> i32 {
     y - top
 }
 
-fn usualHue(follow: i32) -> i32 { if follow == 3 || follow == 5 || follow == 9 || follow == 12 { 0 } else { 1 } }   // water, grass, fire and a cat have colours of their own
+fn usualHue(follow: i32) -> i32 { if follow == 3 || follow == 5 || follow == 9 || follow >= 12 { 0 } else { 1 } }   // water, grass, fire and animals have colours of their own
 // What can follow the mouse: a pretend mouse shows it, until the real one comes.
 fn followTiles(r: &RECT, y: i32) -> i32 {
     #[derive(Clone, Default)] struct Tile { back: Vec<u32>, pic: Vec<u32>, over: Vec<u32>, v: BarView }
