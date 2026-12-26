@@ -128,3 +128,15 @@ fn highContrastKeepsThePlaceAndLeavesNothingBehindTheText() {
         assert!(d.image.empty() && d.border >= 1);
     }
 }
+
+#[test]
+fn aQuestionAboutATrayIconStaysAsLongAsItsMessage() { // Explorer says no to a shorter one, and the icon was missing on the bars
+    let mut sent: Vec<u8> = (0..1484u32).map(|i| i as u8).collect();
+    sent[4..8].copy_from_slice(&0u32.to_ne_bytes()); // NIM_ADD
+    sent[20..24].copy_from_slice(&0xB7u32.to_ne_bytes()); // with a notification (0x10)
+    let asked = rb::tray::asChange(&sent);
+    assert_eq!(asked.len(), sent.len());
+    assert_eq!(asked[4..8], 1u32.to_ne_bytes()); // NIM_MODIFY
+    assert_eq!(asked[20..24], 0xA7u32.to_ne_bytes());
+    assert_eq!((&asked[..4], &asked[8..20], &asked[24..]), (&sent[..4], &sent[8..20], &sent[24..]));
+}

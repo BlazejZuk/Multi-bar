@@ -176,13 +176,20 @@ fn underWine() -> bool {
 }
 // Explorer says no to adding an icon either because it already has it, which is fine, or
 // because the icon is not valid. Changing an icon only works if Explorer has it.
-fn explorerHas(m: &IconMsg, sender: WPARAM, self_: HWND) -> bool {
+fn explorerHas(sent: &[u8], sender: WPARAM, self_: HWND) -> bool {
     if explorerTray().0.is_null() || underWine() { return true; }
-    let mut q = *m;
-    q.message = NIM_MODIFY.0;
-    q.uFlags &= !NIF_INFO.0; // no second notification
-    let c = COPYDATASTRUCT { dwData: 1, cbData: size_of::<IconMsg>() as u32, lpData: &mut q as *mut IconMsg as *mut c_void };
+    let mut q = asChange(sent);
+    let c = COPYDATASTRUCT { dwData: 1, cbData: q.len() as u32, lpData: q.as_mut_ptr() as *mut c_void };
     forward(WM_COPYDATA, sender, LPARAM(&c as *const COPYDATASTRUCT as isize), self_).0 != 0
+}
+/// The message of a program that adds an icon, as one that changes it. Windows sends more than IconMsg has, and newer versions
+/// of Explorer say no to anything shorter, so all of it has to stay.
+pub fn asChange(sent: &[u8]) -> Vec<u8> {
+    let mut q = sent.to_vec();
+    let (what, flags) = (offset_of!(IconMsg, message), offset_of!(IconMsg, uFlags));
+    q[what..what + 4].copy_from_slice(&NIM_MODIFY.0.to_ne_bytes());
+    q[flags] &= !(NIF_INFO.0 as u8); // no second notification
+    q
 }
 
 fn samePicture(a: &BitmapPtr, b: &BitmapPtr) -> bool {
@@ -217,7 +224,7 @@ unsafe extern "system" fn hostProc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             std::ptr::copy_nonoverlapping(data, &mut m as *mut IconMsg as *mut u8, min(size, size_of::<IconMsg>()));
             m.szTip[127] = 0;
             let r = forward(msg, wp, lp, h).0 != 0;
-            if m.message == NIM_ADD.0 && !r && !explorerHas(&m, wp, h) {
+            if m.message == NIM_ADD.0 && !r && !explorerHas(std::slice::from_raw_parts(data, size), wp, h) {
                 logf!("tray icon refused by Explorer: window {:x} id {:x} flags {:x} state {:x}", m.hWnd, m.uID, m.uFlags, m.dwState & m.dwStateMask);
                 return LRESULT(0);
             }

@@ -503,6 +503,12 @@ fn isThere(id: u32, h: HWND, now: u64) { // what was started then had a window a
         l.existingAt = now;
     }
 }
+// Start and its search say that they are in front while they are still invisible and on the monitor where they were open last.
+// Windows brings them over just before it shows them, so only then it is known where they are.
+pub fn launchStartShown(h: HWND) {
+    if g_startMon.v().0.is_null() || g_fromDesktop.v() || ticks() > g_startUntil.v() || !isStartHost(h) { return; }
+    g_startMon.set(unsafe { MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) });
+}
 pub fn launchStartOpens() { g_startIgnored.set(0); }
 pub fn launchStartClosed() {
     g_startMon.set(NO_MONITOR);

@@ -11,7 +11,7 @@ use windows::Win32::Storage::FileSystem::{CreateFileW, DeleteFileW, GetFileAttri
 use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoUninitialize, IServiceProvider, CLSCTX_INPROC_SERVER, CLSCTX_LOCAL_SERVER, COINIT_MULTITHREADED};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::SystemInformation::GetTickCount64;
-use windows::Win32::System::Threading::{CreateProcessW, GetCurrentProcessId, GetExitCodeProcess, OpenMutexW, OpenProcess, Sleep, WaitForSingleObject, INFINITE, PROCESS_CREATION_FLAGS, PROCESS_INFORMATION, PROCESS_QUERY_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, STARTUPINFOW, SYNCHRONIZATION_SYNCHRONIZE};
+use windows::Win32::System::Threading::{CreateProcessW, GetCurrentProcessId, GetExitCodeProcess, OpenMutexW, OpenProcess, Sleep, WaitForSingleObject, INFINITE, PROCESS_CREATION_FLAGS, PROCESS_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, STARTUPINFOW, SYNCHRONIZATION_SYNCHRONIZE};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, RegisterHotKey, SendInput, INPUT, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, MOD_NOREPEAT, MOD_SHIFT, MOD_WIN, VIRTUAL_KEY, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT};
 use windows::Win32::UI::Shell::{IAppVisibility, IShellDispatch4, SHAppBarMessage, Shell, ABM_GETSTATE, ABS_AUTOHIDE, APPBARDATA};
 
@@ -204,21 +204,17 @@ pub fn pressWinKey(key: u16) { // Win+key, or just Win when 0
 
 /// Shows the desktop, or brings the windows back, on all monitors
 pub fn showDesktop() {
-    // Windows drops our keys while a program with administrator rights is in front. Explorer can be asked for the same then.
-    let deaf = unsafe {
-        let mut pid = 0u32;
-        GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut pid));
-        pid != 0 && match OpenProcess(PROCESS_QUERY_INFORMATION, false, pid) { Ok(p) => { let _ = CloseHandle(p); false } Err(_) => true }
-    };
-    if deaf {
-        let done = unsafe { CoCreateInstance::<_, IShellDispatch4>(&Shell, None, CLSCTX_INPROC_SERVER).and_then(|s| s.ToggleDesktop()) };
-        logf!("show desktop: asked Explorer, {}", if done.is_ok() { "ok" } else { "FAILED" });
-        if done.is_ok() { return; }
-    } else { logf!("show desktop: pressed the keys"); }
-    g_desktopAsked.set((unsafe { GetTickCount64() }, desktopNow()));
-    pressWinKey(b'D' as u16);
+    // Explorer can be asked for it. Win+D does the same, but Windows drops our keys while a program with administrator rights is
+    // in front, and sometimes for no reason that we can see, above all with the mouse at the very edge of the screen.
+    let was = desktopNow();
+    let done = unsafe { CoCreateInstance::<_, IShellDispatch4>(&Shell, None, CLSCTX_INPROC_SERVER).and_then(|s| s.ToggleDesktop()) };
+    match &done {
+        Ok(()) => logf!("show desktop: asked Explorer"),
+        Err(e) => { logf!("show desktop: Explorer cannot be asked (0x{:08x}), pressed the keys", e.code().0 as u32); pressWinKey(b'D' as u16); }
+    }
+    g_desktopAsked.set((unsafe { GetTickCount64() }, was));
 }
-// Whether the keys did anything, for the log: that they sometimes do not has been reported, but never been seen by us.
+// Whether that did anything, for the log.
 static g_desktopAsked: G<(u64, Vec<HWND>)> = G::new((0, Vec::new()));
 fn desktopNow() -> Vec<HWND> { // the window in front, and all that can be seen
     let mut v = vec![unsafe { GetForegroundWindow() }];
@@ -231,7 +227,7 @@ pub fn desktopTick() {
     if desktopNow() != g_desktopAsked.get().1 { g_desktopAsked.get().0 = 0; return; }
     if unsafe { GetTickCount64() } < at + 1500 { return; }
     g_desktopAsked.get().0 = 0;
-    if g_desktopAsked.get().1.len() > 1 { logf!("show desktop: nothing changed after the keys"); }
+    if g_desktopAsked.get().1.len() > 1 { logf!("show desktop: nothing changed"); }
 }
 
 pub fn isStartHost(h: HWND) -> bool {
