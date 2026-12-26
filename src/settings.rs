@@ -286,13 +286,16 @@ pub fn iconsPage(r: &RECT, y: i32) -> i32 {
         if own { box_(&rect(q.left + px(5), q.top + h / 2 - px(3), px(6), px(6)), 3.0, lk().accent); }
         if let Some(i) = if drawn(&q) { iconOf(&a, &q) } else { None } { if let Some(g) = gg() { g.DrawImage(&i, q.left + px(15), q.top + px(9), px(28), px(28)); } }
         sayAsIs(&a.name, &rc(q.left + px(53), q.top, if own { back.left - px(4) } else { q.right - px(10) }, q.bottom), lk().text, 0, 13.0, false, false);
-        if own && button("\u{D7}", &back, false, true) { setOwnIcon(&a, &WString::new()); iconsChanged(); }
+        if own && button("\u{D7}", &back, false, true) { plainIcon(&a); iconsChanged(); }
         else if clicked(&q) && !(own && inside(&back)) {
             g_later.set(Some(Box::new(move || {
                 let mut p = WString::new();
                 if !pickFile(g_wnd.v(), false, kIcons, "", &mut p) { return; }
-                if setOwnIcon(&a, &p) { iconsChanged(); }
-                else { note("There is no picture in that file that RustyBar can use."); }
+                note("Reading the picture\u{2026}");
+                setOwnIcon(&a, &p, Box::new(|good| {
+                    if good { note("Here it is."); iconsChanged(); } else { note("There is no picture in that file that RustyBar can use."); }
+                    redraw();
+                }));
             })));
         }
     }

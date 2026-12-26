@@ -685,8 +685,10 @@ pub fn barsIconsChanged() {
 fn chooseIcon(b: &mut Bar, app: &App) {
     let mut p = WString::new();
     if !pickFile(b.wnd, false, kIcons, "", &mut p) { return; } // the bars can be rebuilt meanwhile
-    if setOwnIcon(app, &p) { barsIconsChanged(); }
-    else { unsafe { MessageBoxW(None, &tr("There is no picture in that file that RustyBar can use.").h(), &w(APP_TITLE).h(), MB_ICONINFORMATION | MB_TOPMOST); } }
+    setOwnIcon(app, &p, Box::new(|good| {
+        if good { barsIconsChanged(); }
+        else { unsafe { MessageBoxW(None, &tr("There is no picture in that file that RustyBar can use.").h(), &w(APP_TITLE).h(), MB_ICONINFORMATION | MB_TOPMOST); } }
+    }));
 }
 
 // AppendMenuW and InsertMenuW for the menu below
@@ -875,7 +877,7 @@ pub(super) fn menuFor(bar: &mut Bar, it: Item, at: POINT) {
         Close_ => for &h in &it.all { unsafe { let _ = PostMessageW(Some(h), WM_SYSCOMMAND, WPARAM(SC_CLOSE as usize), LPARAM(0)); } },
         Home => { let mut r = ruleOf(&app); r.monitor = if r.monitor == b.id { WString::new() } else { b.id.clone() }; setRule(&app, &r); return; }
         Picture_ => { chooseIcon(b, &app); return; }
-        Plain_ => { setOwnIcon(&app, &WString::new()); barsIconsChanged(); return; }
+        Plain_ => { plainIcon(&app); barsIconsChanged(); return; }
         Labels => d.labels = not(d.labels),
         Group => d.group = not(d.group),
         Centre => centreApps(d),

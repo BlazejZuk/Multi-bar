@@ -34,7 +34,12 @@ Windows is the only target. Linux is just where Claude compiles and tests it.
 - Bring a minimized window back only through `activateWindow` in `launch.rs`: SW_RESTORE asked twice takes a maximized window out of that state.
   `test/states.sh` tries that with slow apps, and "show desktop" at the outermost pixel. Wine does not tell other programs whether a minimized window was maximized.
 - `src/settings.rs` has the sections of the settings window beside the designer, `src/ui_h.rs` what they draw with.
-- `src/pictures.rs` reads pictures from outside in a helper process with low trust (`--picture`) and keeps them in a format of our
+- `src/shell.rs` has the second copy (`runWatchdog`): after a crash it shows the taskbar and starts the bars again (`--again`), at most as often as
+  `kReturns` says; the bars start a new one if it ends itself. Exit (code 0) and Task Manager (1) end RustyBar for good. `test/crash.sh` tries all of that.
+- Any program can send our windows a message. What a message carries goes through `Parcels` (our own) or `pointedAt` (from Windows) in `src/base.rs`,
+  never a pointer straight from wParam or lParam. Paths have no fixed length: `ofAnyLength`, `exePath` and the like in `src/util.rs`.
+- Nothing that waits belongs on the thread of the bars. The mouse hook of the panels has a thread of its own (`clicksTell` in `popup.rs`).
+- `src/pictures.rs` reads pictures and chosen icons from outside in a helper process with low trust (`--picture`, `--icon`) and keeps them in a format of our
   own; the bars only read that. `custom.rs` is the page for them, `paint.rs` the drawing on it. Never open a file from outside elsewhere.
 - `src/panel.rs` is the window for our own panels (sound, calendar, notifications in `notes.rs`); a new panel is one `PanelKind`. They exist because Windows
   opens its own on the main monitor and cuts them off on a monitor with other scaling (19 ways to move them failed).

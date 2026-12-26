@@ -22,7 +22,7 @@ Click an app on a bar and it opens on that monitor. Drag its button to the other
 ![The browser opens on the right monitor, then on the left one; the chat window moves over when its button is dragged](docs/pictures/open-and-move.gif)
 
 RustyBar hides the Windows taskbar while it runs and brings it back when you close it. It changes no Windows settings.
-If it ever crashes, a second copy of it that waits in the background brings the Windows taskbar back.
+If it ever crashes, a second copy of it that waits in the background brings the Windows taskbar back and starts the bars again.
 
 ## Make it yours
 

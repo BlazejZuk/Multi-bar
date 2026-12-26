@@ -45,7 +45,7 @@ fn at0(p: Option<&[u32]>, i: usize) -> u32 { p.map_or(0, |p| p[i]) }
 fn main() {
     let args: Vec<WString> = std::env::args_os().map(|a| { use std::os::windows::ffi::OsStrExt; WString(a.encode_wide().collect()) }).collect();
     let argc = args.len();
-    if argc > 3 && args[1] == "--picture" { unsafe { ExitProcess(runPictureHelper(HANDLE(wcstoll(&args[2], 10).0 as usize as *mut _), HANDLE(wcstoll(&args[3], 10).0 as usize as *mut _)) as u32) } }
+    if argc > 3 && (args[1] == "--picture" || args[1] == "--icon") { unsafe { ExitProcess(runPictureHelper(HANDLE(wcstoll(&args[2], 10).0 as usize as *mut _), HANDLE(wcstoll(&args[3], 10).0 as usize as *mut _), args[1] == "--icon") as u32) } }
     if argc < 2 { std::process::exit(1); }
     gdip::startup();
     const W: i32 = 1700;
@@ -53,6 +53,33 @@ fn main() {
     const fits: i32 = 5;
     let mut rows: Vec<Vec<u32>> = Vec::new();
     for i in 2..argc {
+        if let Some(from) = args[i].starts("icon=").then(|| args[i].substr(5)) { // as the icon of an app
+            let a = seconds();
+            let file = importIcon(&from);
+            let px = if file.empty() { None } else { keptIcon(&file, 32) };
+            println!("icon {}: {}, corner {:08X}, middle {:08X}, {:.0} ms", baseName(&from), if px.is_some() { "kept" } else { "refused" }, at0(px.as_deref(), 0), at0(px.as_deref(), 16 * 32 + 16), (seconds() - a) * 1000.0);
+            if px.is_none() { continue; }
+            // Damaged, and read here instead of in the helper, so that a crash is seen
+            let raw = readFile(&from);
+            let (mut read, mut refused) = (0, 0);
+            srand(7);
+            let (dir, start) = (dataDir() + "\\damaged", if raw.starts_with(b"MZ") { u32::from_le_bytes(raw[60..64].try_into().unwrap()) as usize } else { 0 });
+            for i in 0..200usize {
+                let mut bad = raw.clone();
+                for _ in 0..=i % 4 { let v = rand() as u8; let n = bad.len() - start; bad[start + (rand() << 15 | rand()) % if i % 2 != 0 { min(600, n) } else { n }] = v; }
+                if i % 5 == 0 { let n = (rand() << 15 | rand()) % bad.len(); bad.truncate(max(n, 1)); }
+                writeFile(&dir, &bad);
+                unsafe {
+                    let in_ = CreateFileW(&dir.h(), GENERIC_READ.0, FILE_SHARE_READ, None, OPEN_EXISTING, FILE_FLAGS_AND_ATTRIBUTES(0), None).unwrap();
+                    let out = CreateFileW(&(dir.clone() + ".out").h(), GENERIC_READ.0 | GENERIC_WRITE.0, FILE_SHARE_NONE, None, CREATE_ALWAYS, FILE_FLAGS_AND_ATTRIBUTES(0), None).unwrap();
+                    if runPictureHelper(in_, out, true) == 0 { read += 1; } else { refused += 1; }
+                    let _ = CloseHandle(in_);
+                    let _ = CloseHandle(out);
+                }
+            }
+            println!("damaged {}: {} read, {} refused", baseName(&from), read, refused);
+            continue;
+        }
         let mut problem = WString::new();
         let a = seconds();
         let name = importPicture(&args[i], &mut problem);

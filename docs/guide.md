@@ -4,8 +4,8 @@ A separate taskbar for every monitor, for Windows 11 only. Each bar has its own 
 the windows on its monitor. Apps open on the monitor whose bar you used.
 
 It hides the Windows taskbar while it runs and shows it again when it exits. It changes no Windows
-settings. A second, idle copy of RustyBar (you will see two in Task Manager) brings the Windows
-taskbar back if the first one crashes.
+settings. A second, idle copy of RustyBar (you will see two in Task Manager) looks after the first one: if it
+crashes, the Windows taskbar comes back at once and your bars a moment later.
 
 ## Using it
 - Click a pin: open the app on this monitor. Middle-click: open another window here.
@@ -113,6 +113,9 @@ It is the section Designer of that window. Right-click an empty spot > Design th
 ## Getting the Windows taskbar back
 Any one of: right-click an empty spot > Exit; Ctrl+Alt+Shift+Q; end both RustyBar entries in Task
 Manager and run `RustyBar.exe --restore`; restart the PC.
+
+After a crash RustyBar starts again by itself, but not without end: at the third crash within five minutes, or the
+sixth in a day, it stays closed, leaves you the Windows taskbar and says so. Exit and Task Manager always close it for good.
 
 ## Known limits
 - A bar at the left, right or top can cover desktop icons there. Drag them away from it once.

@@ -105,6 +105,9 @@ settings; rm -f "$CFG/design.txt"; convert -size 64x64 xc:'#FF3366' $PFX/drive_c
 bar; p click 74 776 r; sleep .6; shot $PFX/f_icon0.png; p click 120 741; sleep 3; key mousemove 200 723 click 1; env DISPLAY=$DISPLAY xdotool type 'C:\t\pic.png'; key key Return; sleep 1; app 'C:\t\left.exe' One 100 100; shot $PFX/f_icon.png
 check "an app gets the chosen icon on both bars" "$(colour $PFX/f_icon.png 74 776) $(colour $PFX/f_icon.png 1354 776)" "FF3366 FF3366"
 endbar; bar; sleep .5; shot $PFX/f_icon.png; check "and keeps it" "$(colour $PFX/f_icon.png 1354 776)" FF3366
+check "in our own format" "$(ls "$CFG/icons" | grep -c 'mbpic$') $(tr -d '\r' < "$CFG/icons.txt" | grep -c 'mbpic$')" "1 1"
+endbar; cp $PFX/drive_c/t/pic.png "$CFG/icons/7.png"; sed -i 's/[^\\]*mbpic/7.png/' "$CFG/icons.txt"; bar; sleep 1; shot $PFX/f_icon.png # as it was kept up to 0.15
+check "an older one is taken over" "$(colour $PFX/f_icon.png 1354 776) $(ls "$CFG/icons" | grep -c 'mbpic$') $(ls "$CFG/icons" | grep -c png)" "FF3366 1 0"
 closeall; endbar; rm -rf "$CFG/icons.txt" "$CFG/icons"
 # apps with a monitor of their own
 settings; rm -f "$CFG/design.txt" "$CFG/monitors.txt"; bar

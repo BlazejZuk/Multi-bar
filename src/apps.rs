@@ -5,9 +5,10 @@ use std::ffi::c_void;
 use windows::core::BOOL;
 use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
 use windows::Win32::Storage::EnhancedStorage::{PKEY_AppUserModel_ID, PKEY_AppUserModel_RelaunchCommand};
-use windows::Win32::Storage::FileSystem::{CopyFileW, CreateDirectoryW, DeleteFileW, GetFileAttributesW, FILE_FLAGS_AND_ATTRIBUTES, INVALID_FILE_ATTRIBUTES};
+use windows::Win32::Storage::FileSystem::{DeleteFileW, GetFileAttributesW, FILE_FLAGS_AND_ATTRIBUTES, INVALID_FILE_ATTRIBUTES};
 use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, IPersistFile, CLSCTX_INPROC_SERVER, STGM_READ};
 use windows::Win32::System::Environment::ExpandEnvironmentStringsW;
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::SystemInformation::{GetTickCount, GetTickCount64};
 use windows::Win32::System::Threading::{GetCurrentProcessId, OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_FORMAT, PROCESS_QUERY_LIMITED_INFORMATION};
 use windows::Win32::System::Variant::VT_LPWSTR;
@@ -15,15 +16,9 @@ use windows::Win32::UI::HiDpi::{GetAwarenessFromDpiAwarenessContext, GetDpiForMo
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, GetLastInputInfo, LASTINPUTINFO, VK_LBUTTON};
 use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow};
 use windows::Win32::UI::Shell::{
-    IShellItem2, IShellItemImageFactory, IShellLinkW, PathFindExtensionW, SHCreateItemFromParsingName, SHGetFileInfoW, ShellLink, SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON,
+    IShellItem2, IShellItemImageFactory, IShellLinkW, SHCreateItemFromParsingName, SHGetFileInfoW, ShellLink, SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON,
     SIGDN_NORMALDISPLAY, SIIGBF_ICONONLY,
 };
-
-// By hand: the windows crate takes only names of exactly 260 units.
-#[link(name = "user32")]
-extern "system" {
-    fn PrivateExtractIconsW(file: *const u16, index: i32, cx: i32, cy: i32, icons: *mut HICON, ids: *mut u32, n: u32, flags: u32) -> u32;
-}
 
 pub static g_windows: G<Vec<Win>> = G::new(Vec::new()); // in first-seen order
 
@@ -216,7 +211,13 @@ fn fromHBitmap(hb: HBITMAP) -> BitmapPtr {
 
 // Draw on black and on white; the difference between the two is the transparency.
 // This handles every icon format, old mask-only ones included.
-pub fn iconToBitmap(ic: HICON) -> BitmapPtr {
+pub fn iconToBitmap(ic: HICON) -> BitmapPtr { let (w, h, px) = iconPixels(ic)?; bitmapOf(&px, w, h) }
+fn bitmapOf(px: &[u32], w: i32, h: i32) -> BitmapPtr {
+    let b = Arc::new(Bitmap::new(w, h, PixelFormat32bppPARGB));
+    if filled(&b, px, w, h) { Some(b) } else { None }
+}
+/// its size and its pixels, premultiplied
+pub fn iconPixels(ic: HICON) -> Option<(i32, i32, Vec<u32>)> {
     unsafe {
         let mut ii = ICONINFO::default();
         if ic.0.is_null() || GetIconInfo(ic, &mut ii).is_err() { return None; }
@@ -230,7 +231,7 @@ pub fn iconToBitmap(ic: HICON) -> BitmapPtr {
         let bi = infoOf(w, h);
         let mut bits: *mut c_void = std::ptr::null_mut();
         let dc = CreateCompatibleDC(None);
-        let mut out: BitmapPtr = None;
+        let mut out = None;
         if let Ok(dib) = CreateDIBSection(Some(dc), &bi, DIB_RGB_COLORS, &mut bits, None, 0) {
             let old = SelectObject(dc, dib.into());
             let n = (w * h) as usize;
@@ -250,9 +251,7 @@ pub fn iconToBitmap(ic: HICON) -> BitmapPtr {
             // Nothing to see: an empty icon, or one that its program has already destroyed.
             if black.iter().any(|&c| c >> 24 > 8) {
                 multiplied(&mut black);
-                let b = Arc::new(Bitmap::new(w, h, PixelFormat32bppPARGB));
-                filled(&b, &black, w, h);
-                out = Some(b);
+                out = Some((w, h, black));
             }
             SelectObject(dc, old);
             let _ = DeleteObject(dib.into());
@@ -339,62 +338,83 @@ pub fn anyHome(monitor: impl Ws) -> bool {
     homes.rows.iter().any(|r| r.value.starts(&monitor))
 }
 pub fn hasOwnIcon(a: &App) -> bool { !g_ownIcons.get().of(a).empty() }
-/// PathFindExtensionW in small letters: ".ico", or empty
-fn extensionOf(file: &WString) -> WString {
-    let f = file.z();
-    lower(unsafe { WString::fromPcw(PCWSTR(PathFindExtensionW(PCWSTR(f.as_ptr())).0)) })
-}
-fn iconFromFile(file: &WString, px: i32) -> BitmapPtr {
-    let e = extensionOf(file);
-    if e == ".ico" || e == ".exe" || e == ".dll" {
-        let mut ic = HICON::default();
-        let f = file.z();
-        if unsafe { PrivateExtractIconsW(f.as_ptr(), 0, px, px, &mut ic, std::ptr::null_mut(), 1, 0) } < 1 || ic.0.is_null() { return None; }
-        let b = iconToBitmap(ic);
-        unsafe { let _ = DestroyIcon(ic); }
-        return b;
-    }
-    let in_ = Bitmap::fromFile(file);
-    if in_.GetLastStatus() != Ok_ || in_.GetWidth() == 0 || in_.GetHeight() == 0 { return None; }
-    let out = Arc::new(Bitmap::new(px, px, PixelFormat32bppPARGB));
-    let g = Graphics::fromImage(&out);
-    g.SetInterpolationMode(InterpolationModeHighQualityBicubic);
-    g.SetPixelOffsetMode(PixelOffsetModeHalf);
-    let (iw, ih) = (in_.GetWidth() as u32 as f32, in_.GetHeight() as u32 as f32);
-    let f = min(px as f32 / iw, px as f32 / ih);
-    let (w, h) = (iw * f, ih * f);
-    g.DrawImageF(&in_, RectF::new((px as f32 - w) / 2.0, (px as f32 - h) / 2.0, w, h));
-    drop(g);
-    Some(out)
-}
+// The pictures come from outside, so the helper process of pictures.rs reads them, and what it makes of them is all that is ever
+// opened here. Until 0.15 the file itself was read, from a copy or from the program: those are brought in once, when they are first needed.
+pub fn iconsDir() -> WString { dataDir() + "\\icons\\" }
+fn isOurs(file: &WString) -> bool { let d = iconsDir(); lower(file.substrn(0, d.size())) == lower(&d) && file.find_first_of("\\/:", d.size()) == NPOS } // directly in the folder
 fn ownIcon(a: &App, px: i32) -> BitmapPtr {
     let file = g_ownIcons.get().of(a);
     if file.empty() { return None; }
     let key = ws!("{}", px) + &file;
     if let Some(b) = g_ownPictures.get().get(&key) { return b.clone(); }
-    let b = iconFromFile(&file, px);
+    let kept = isOurs(&file) && file.ends(".mbpic");
+    let b = if kept { keptIcon(&file, px).and_then(|p| bitmapOf(&p, px, px)) } else { None };
+    if !kept {
+        static asked: G<BTreeSet<WString>> = G::new(BTreeSet::new());
+        if asked.get().insert(file.clone()) { bringIcon(NewIcon { app: None, from: file, file: WString::new(), then: None }); }
+    }
     g_ownPictures.get().insert(key, b.clone());
     b
 }
-pub fn setOwnIcon(a: &App, from: &WString) -> bool {
-    let mut file = from.clone();
-    if !from.empty() {
-        if iconFromFile(from, 32).is_none() { return false; }
-        let e = extensionOf(from);
-        if e != ".exe" && e != ".dll" { // a copy, so that the picture may be moved or deleted
-            let dir = dataDir() + "\\icons";
-            unsafe {
-                let _ = CreateDirectoryW(&dir.h(), None);
-                file = dir + "\\" + ws!("{}", GetTickCount64()) + e;
-                if CopyFileW(&from.h(), &file.h(), true).is_err() { return false; }
-            }
+struct NewIcon {
+    app: Option<App>, // None: for all that have it already
+    from: WString, file: WString, // where it comes from, and what was made of it: empty if nothing
+    then: Option<Box<dyn FnOnce(bool)>>,
+}
+static g_newIcons: Parcels<NewIcon> = Parcels::new();
+unsafe extern "system" fn iconProc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if msg != WM_APP { return DefWindowProcW(h, msg, wp, lp); }
+    if let Some(n) = g_newIcons.take(wp) { iconCame(n); }
+    LRESULT(0)
+}
+fn bringIcon(n: NewIcon) { // in the background, because the helper takes a moment
+    static wnd: G<HWND> = G::new(HWND(std::ptr::null_mut()));
+    unsafe {
+        if wnd.v().0.is_null() {
+            let inst = HINSTANCE(GetModuleHandleW(None).unwrap_or_default().0);
+            let class = windows::core::w!("RustyBar.Icons");
+            let wc = WNDCLASSW { lpfnWndProc: Some(iconProc), hInstance: inst, lpszClassName: class, ..Default::default() };
+            RegisterClassW(&wc);
+            wnd.set(CreateWindowExW(WINDOW_EX_STYLE(0), class, windows::core::w!(""), WINDOW_STYLE(0), 0, 0, 0, 0, Some(HWND_MESSAGE), None, Some(inst), None).unwrap_or_default());
         }
     }
-    appChoicesLoad();
-    let (old, ours) = (g_ownIcons.get().of(a), dataDir() + "\\icons\\");
-    if old.starts(&ours) { unsafe { let _ = DeleteFileW(&old.h()); } } // only our copy
-    g_ownIcons.get().set(a, &file)
+    let both = Sent((wnd.v(), n));
+    std::thread::spawn(move || {
+        let (to, mut n) = both.take();
+        n.file = importIcon(&n.from);
+        let _ = g_newIcons.post(to, WM_APP, n);
+    });
 }
+fn iconCame(n: NewIcon) {
+    let good = !n.file.empty();
+    match &n.app {
+        Some(a) => if good { useIcon(a, &n.file); },
+        None if good => {
+            appChoicesLoad(); // somebody can have chosen another one meanwhile
+            let those: Vec<App> = g_ownIcons.get().rows.iter().filter(|r| r.value == n.from).map(|r| r.app.clone()).collect();
+            for a in &those { useIcon(a, &n.file); }
+            g_ownPictures.get().clear();
+            if g_mainWnd.v().0.is_null() { iconsChanged(); } else { barsIconsChanged(); }
+        }
+        None => { // it stays in the list, but the app shows its own. Or another of our processes was faster
+            appChoicesLoad();
+            if g_ownIcons.get().rows.iter().any(|r| r.value == n.from) { logf!("icons: one that was chosen earlier cannot be read"); }
+        }
+    }
+    if let Some(then) = n.then { then(good); }
+}
+/// file: one of importIcon, or empty for the app's own icon again
+fn useIcon(a: &App, file: &WString) -> bool {
+    appChoicesLoad();
+    let old = g_ownIcons.get().of(a);
+    let good = g_ownIcons.get().set(a, file);
+    // Only our own files, and one that the same picture gave to another app has to stay
+    if good && isOurs(&old) && !g_ownIcons.get().rows.iter().any(|r| r.value == old) { unsafe { let _ = DeleteFileW(&old.h()); } }
+    good
+}
+pub fn plainIcon(a: &App) -> bool { useIcon(a, &WString::new()) }
+/// Takes a picture, an icon or a program from anywhere. then: hears whether there was a picture in it
+pub fn setOwnIcon(a: &App, from: &WString, then: Box<dyn FnOnce(bool)>) { bringIcon(NewIcon { app: Some(a.clone()), from: from.clone(), file: WString::new(), then: Some(then) }); }
 
 /// What a function of the shell gave: the text, and its memory is freed. None: it failed or gave nothing
 unsafe fn given(r: windows::core::Result<PWSTR>) -> Option<WString> {

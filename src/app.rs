@@ -178,7 +178,7 @@ pub fn wWinMain(inst: HINSTANCE, _: PWSTR) -> i32 { // main.rs calls it
         let arg = |i: i32| if argc > i { WString::fromPtr((*argv.add(i as usize)).0) } else { WString::new() };
         let cmd = arg(1);
         let watched = if cmd == "--again" { wcstoll(&arg(2), 10).0.clamp(0, u32::MAX as i64) as u32 } else { 0 }; // by the copy that starts the bars again after a crash
-        if cmd == "--picture" && argc > 3 { ExitProcess(runPictureHelper(HANDLE(wcstoll(&arg(2), 10).0 as usize as *mut _), HANDLE(wcstoll(&arg(3), 10).0 as usize as *mut _)) as u32); }
+        if (cmd == "--picture" || cmd == "--icon") && argc > 3 { ExitProcess(runPictureHelper(HANDLE(wcstoll(&arg(2), 10).0 as usize as *mut _), HANDLE(wcstoll(&arg(3), 10).0 as usize as *mut _), cmd == "--icon") as u32); }
         errorsTell();
         if cmd == "--watch" && argc > 2 { return runWatchdog(wcstoll(&arg(2), 10).0.min(u32::MAX as i64) as u32); }
         if cmd == "--restore" { showWindowsTaskbars(); return 0; }

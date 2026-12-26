@@ -3,12 +3,19 @@
 # The video needs ffmpeg to make one, and gstreamer1.0-libav for Wine to read it.
 cd "$(dirname "$0")/.."; . test/env.sh; . test/helpers.sh; T=$PFX/drive_c/t/pics; mkdir -p $T; export MBHOME='C:\t\pictures'; H=$PFX/drive_c/t/pictures; rm -rf $H; mkdir -p $H
 convert -depth 8 -size 60x40 xc:red xc:lime xc:blue -set delay 20 -loop 0 $T/anim.gif; convert -size 900x600 plasma: $T/photo.jpg; head -c 300 $T/photo.jpg > $T/cut.jpg; echo no > $T/text.png; ffmpeg -loglevel error -y -f lavfi -i testsrc=size=640x360:rate=30 -t 2 -pix_fmt yuv420p $T/clip.mp4
-w test/pictures.exe 'C:\t' 'C:\t\pics\anim.gif' 'C:\t\pics\photo.jpg' 'C:\t\pics\cut.jpg' 'C:\t\pics\text.png' 'C:\t\pics\clip.mp4' | tr -d '\r' > /tmp/pictures$DISPLAY
+convert -size 32x32 xc:red -bordercolor none \( -size 64x64 xc:none -fill lime -draw 'rectangle 16,16 47,47' \) $T/two.ico; convert -size 80x40 xc:blue $T/wide.png; head -c 60 $T/two.ico > $T/cut.ico
+printf MZ > $T/cut.exe; cp RustyBar.exe $T/bar.exe
+w test/pictures.exe 'C:\t' 'icon=C:\t\pics\two.ico' 'icon=C:\t\pics\wide.png' 'icon=C:\t\pics\bar.exe' 'icon=C:\t\pics\cut.ico' 'icon=C:\t\pics\cut.exe' 'icon=C:\t\pics\clip.mp4' 'icon=C:\t\pics\gone.png' 'C:\t\pics\anim.gif' 'C:\t\pics\photo.jpg' 'C:\t\pics\cut.jpg' 'C:\t\pics\text.png' 'C:\t\pics\clip.mp4' | tr -d '\r' > /tmp/pictures$DISPLAY
 has() { check "$1" "$(grep -c "$2" /tmp/pictures$DISPLAY)" 1; }
 has "an animation comes in with its frames and times" "^anim.gif: kept, 60 x 40, 3 frames, 600 ms"
 has "a photo comes in" "^photo.jpg: kept, 900 x 600, 1 frames"
 has "half a photo is no trouble" "^cut.jpg: "
 has "a file that is no picture is refused" "^text.png: refused"
+has "an icon comes in with its largest size" "^icon two.ico: kept, corner 00000000, middle FF00FF00"
+has "a picture that is not square becomes an icon in the middle" "^icon wide.png: kept, corner 00000000, middle FF0000FF"
+has "the icon of a program comes in" "^icon bar.exe: kept, corner 00"
+check "what holds no picture does not become an icon" "$(grep -c '^icon .*: refused' /tmp/pictures$DISPLAY)" 4
+check "damaged icons and programs do not crash it" "$(grep -c '^damaged .*: [0-9]* read' /tmp/pictures$DISPLAY)" 3
 has "our own format gives back what it was given" "own format: the same comes back"
 has "damaged files do not crash it" "^damaged files: "
 has "names cannot lead to other folders" "elsewhere: 0"
