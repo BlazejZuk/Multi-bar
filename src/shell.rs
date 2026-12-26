@@ -1,5 +1,5 @@
 //! Port of src/shell.cpp
-// Everything that touches the Windows taskbar itself. MultiBar only hides and
+// Everything that touches the Windows taskbar itself. RustyBar only hides and
 // shows its windows; it changes no Windows setting, so an Explorer restart or a
 // reboot also brings the original back.
 use crate::common::*;
@@ -9,15 +9,15 @@ use std::sync::Mutex;
 use windows::core::{w as wz, BOOL, HRESULT, IUnknown, IUnknown_Vtbl};
 use windows::Win32::Storage::FileSystem::{CreateFileW, DeleteFileW, GetFileAttributesW, CREATE_ALWAYS, FILE_FLAGS_AND_ATTRIBUTES, FILE_SHARE_MODE, INVALID_FILE_ATTRIBUTES};
 use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoUninitialize, IServiceProvider, CLSCTX_INPROC_SERVER, CLSCTX_LOCAL_SERVER, COINIT_MULTITHREADED};
-use windows::Win32::System::LibraryLoader::{GetModuleFileNameW, GetModuleHandleW};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::SystemInformation::GetTickCount64;
-use windows::Win32::System::Threading::{CreateProcessW, GetCurrentProcessId, OpenMutexW, OpenProcess, Sleep, WaitForSingleObject, INFINITE, PROCESS_CREATION_FLAGS, PROCESS_INFORMATION, PROCESS_SYNCHRONIZE, STARTUPINFOW, SYNCHRONIZATION_SYNCHRONIZE};
+use windows::Win32::System::Threading::{CreateProcessW, GetCurrentProcessId, GetExitCodeProcess, OpenMutexW, OpenProcess, Sleep, WaitForSingleObject, INFINITE, PROCESS_CREATION_FLAGS, PROCESS_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, STARTUPINFOW, SYNCHRONIZATION_SYNCHRONIZE};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, RegisterHotKey, SendInput, INPUT, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, MOD_NOREPEAT, MOD_SHIFT, MOD_WIN, VIRTUAL_KEY, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT};
-use windows::Win32::UI::Shell::{IAppVisibility, SHAppBarMessage, ABM_GETSTATE, ABS_AUTOHIDE, APPBARDATA};
+use windows::Win32::UI::Shell::{IAppVisibility, IShellDispatch4, SHAppBarMessage, Shell, ABM_GETSTATE, ABS_AUTOHIDE, APPBARDATA};
 
 /// GetLastError() of a call that failed: the windows crate has taken it into its error
 fn lastError(e: &windows::core::Error) -> u32 { e.code().0 as u32 & 0xFFFF }
-fn monitorInfo(m: HMONITOR) -> (bool, MONITORINFO) {
+pub(crate) fn monitorInfo(m: HMONITOR) -> (bool, MONITORINFO) {
     let mut mi = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
     let ok = unsafe { GetMonitorInfoW(m, &mut mi) }.as_bool();
     (ok, mi)
@@ -108,33 +108,77 @@ pub fn showWindowsTaskbars() {
     }
 }
 
-// A second copy of the program waits for this one to end, however it ends, and
-// then puts the Windows taskbar back.
-// This is all there is for a crash, in C++ too: no exception filter. A panic aborts the process, and the watchdog sees it end like any other end.
-pub fn startWatchdog() {
-    unsafe {
-        let mut exe = [0u16; MAX_PATH as usize];
-        GetModuleFileNameW(None, &mut exe);
-        let mut cmd = (w("\"") + WString::upTo0(&exe) + ws!("\" --watch {}", GetCurrentProcessId())).z();
-        let si = STARTUPINFOW { cb: size_of::<STARTUPINFOW>() as u32, ..Default::default() };
-        let mut pi = PROCESS_INFORMATION::default();
-        match CreateProcessW(PCWSTR(exe.as_ptr()), Some(PWSTR(cmd.as_mut_ptr())), None, None, false, PROCESS_CREATION_FLAGS(0), None, PCWSTR::null(), &si, &mut pi) {
-            Ok(()) => {
-                let _ = CloseHandle(pi.hThread);
-                let _ = CloseHandle(pi.hProcess);
-            }
-            Err(e) => logf!("watchdog failed to start: {}", lastError(&e)),
-        }
+// A second copy of the program waits for this one to end, however it ends, and then puts the
+// Windows taskbar back. After a crash it also starts the bars again, and goes on watching those.
+// It never does that when somebody ended the program: Exit gives 0, and Task Manager gives 1.
+// A panic aborts the process, so it looks like any other crash from there.
+const kReturns: [(usize, u64); 2] = [(2, 5 * 60 * 1000), (5, 24 * 60 * 60 * 1000)]; // so often at most within that many ms
+fn mayReturn(returns: &[u64], now: u64) -> bool { kReturns.iter().all(|&(most, within)| returns.iter().filter(|&&t| now.wrapping_sub(t) < within).count() < most) }
+fn wasCrash(code: u32) -> bool { // what Windows gives a program that failed starts with 0xC or higher; 3 is abort() of the C library
+    (code >= 0xC0000000 && code != 0xC000013A /* ended from a console */ && code != 0xC0000142 /* started while Windows shuts down */) || code == 3
+}
+fn endingSession() -> bool { unsafe { GetSystemMetrics(SM_SHUTTINGDOWN) != 0 } }
+fn barsAreUp() -> bool { unsafe { OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, false, wz!("RustyBar.Running")).map(|m| { let _ = CloseHandle(m); }).is_ok() } }
+unsafe fn another(args: &str) -> Option<HANDLE> { // this program once more
+    let exe = exePath();
+    let mut cmd = (w("\"") + &exe + "\" " + args).z();
+    let si = STARTUPINFOW { cb: size_of::<STARTUPINFOW>() as u32, ..Default::default() };
+    let mut pi = PROCESS_INFORMATION::default();
+    if let Err(e) = CreateProcessW(&toStart(&exe).h(), Some(PWSTR(cmd.as_mut_ptr())), None, None, false, PROCESS_CREATION_FLAGS(0), None, PCWSTR::null(), &si, &mut pi) {
+        logf!("a second copy does not start: {}", lastError(&e));
+        return None;
     }
+    let _ = CloseHandle(pi.hThread);
+    Some(pi.hProcess)
+}
+/// known: the number of the copy that started this one after a crash and watches it already, or 0
+pub fn startWatchdog(known: u32) {
+    let begin = || unsafe { another(&format!("--watch {}", GetCurrentProcessId())) };
+    let there = if known != 0 { unsafe { OpenProcess(PROCESS_SYNCHRONIZE, false, known) }.ok() } else { None };
+    let Some(first) = there.or_else(begin).map(Sent) else { return };
+    // Without it a crash would leave no taskbar at all, so one that is gone is replaced
+    std::thread::spawn(move || unsafe {
+        let mut p = first.take();
+        for _ in 0..5 {
+            WaitForSingleObject(p, INFINITE);
+            let _ = CloseHandle(p);
+            if endingSession() { return; }
+            logf!("the watchdog is gone, starting another");
+            let Some(next) = begin() else { return };
+            p = next;
+        }
+    });
 }
 pub fn runWatchdog(pid: u32) -> i32 {
     unsafe {
-        if let Ok(p) = OpenProcess(PROCESS_SYNCHRONIZE, false, pid) { WaitForSingleObject(p, INFINITE); let _ = CloseHandle(p); }
-        // A new copy may already have taken over.
-        if let Ok(m) = OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, false, wz!("MultiBar.Running")) { let _ = CloseHandle(m); return 0; }
-        for _ in 0..5 { showWindowsTaskbars(); Sleep(200); }
+        let mut bars = OpenProcess(PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok();
+        let mut returns: Vec<u64> = Vec::new(); // when it was started again
+        loop {
+            let mut code = 0u32;
+            if let Some(p) = bars.take() {
+                WaitForSingleObject(p, INFINITE);
+                let _ = GetExitCodeProcess(p, &mut code);
+                let _ = CloseHandle(p);
+            }
+            if barsAreUp() { return 0; } // a new copy has already taken over
+            let crash = wasCrash(code) && !endingSession();
+            let now = GetTickCount64();
+            if crash && mayReturn(&returns, now) {
+                logf!("RustyBar ended by an error ({:08x}), starting it again", code);
+                showWindowsTaskbars(); // in case that does not work either
+                returns.push(now);
+                bars = another(&format!("--again {}", GetCurrentProcessId()));
+                if bars.is_some() { continue; }
+            }
+            for _ in 0..5 { showWindowsTaskbars(); Sleep(200); }
+            if crash {
+                logf!("RustyBar ended by an error ({:08x}) and stays closed", code);
+                languageLoad();
+                MessageBoxW(None, &tr("RustyBar was closed by an error several times, so it stays closed for now. The Windows taskbar is back.\n\nYou can start RustyBar again at any time.").h(), wz!("RustyBar"), MB_OK | MB_ICONWARNING);
+            }
+            return 0;
+        }
     }
-    0
 }
 
 const kOurs: usize = 0x4D42; // marks key presses that we made ourselves
@@ -156,6 +200,34 @@ pub fn pressWinKey(key: u16) { // Win+key, or just Win when 0
     if key != 0 { in_.push(keyInput(key, DOWN)); in_.push(keyInput(key, KEYEVENTF_KEYUP)); }
     in_.push(keyInput(VK_LWIN.0, KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP));
     unsafe { SendInput(&in_, size_of::<INPUT>() as i32); }
+}
+
+/// Shows the desktop, or brings the windows back, on all monitors
+pub fn showDesktop() {
+    // Explorer can be asked for it. Win+D does the same, but Windows drops our keys while a program with administrator rights is
+    // in front, and sometimes for no reason that we can see, above all with the mouse at the very edge of the screen.
+    let was = desktopNow();
+    let done = unsafe { CoCreateInstance::<_, IShellDispatch4>(&Shell, None, CLSCTX_INPROC_SERVER).and_then(|s| s.ToggleDesktop()) };
+    match &done {
+        Ok(()) => logf!("show desktop: asked Explorer"),
+        Err(e) => { logf!("show desktop: Explorer cannot be asked (0x{:08x}), pressed the keys", e.code().0 as u32); pressWinKey(b'D' as u16); }
+    }
+    g_desktopAsked.set((unsafe { GetTickCount64() }, was));
+}
+// Whether that did anything, for the log.
+static g_desktopAsked: G<(u64, Vec<HWND>)> = G::new((0, Vec::new()));
+fn desktopNow() -> Vec<HWND> { // the window in front, and all that can be seen
+    let mut v = vec![unsafe { GetForegroundWindow() }];
+    v.extend(g_windows.all().iter().map(|w| w.hwnd).filter(|&h| !unsafe { IsIconic(h) }.as_bool()));
+    v
+}
+pub fn desktopTick() {
+    let at = g_desktopAsked.get().0;
+    if at == 0 { return; }
+    if desktopNow() != g_desktopAsked.get().1 { g_desktopAsked.get().0 = 0; return; }
+    if unsafe { GetTickCount64() } < at + 1500 { return; }
+    g_desktopAsked.get().0 = 0;
+    if g_desktopAsked.get().1.len() > 1 { logf!("show desktop: nothing changed"); }
 }
 
 pub fn isStartHost(h: HWND) -> bool {
@@ -200,7 +272,7 @@ fn startOn(mon: HMONITOR, show: bool) -> HRESULT {
         let mm: MonitorManager = match sp.QueryService(&SID_MonitorManager) { Ok(v) => v, Err(e) => return e.code() };
         let mut raw: *mut c_void = std::ptr::null_mut();
         let mut hr = mm.GetFromHandle(mon, &mut raw);
-        let im: Option<IUnknown> = if raw.is_null() { None } else { Some(IUnknown::from_raw(raw)) };
+        let _im: Option<IUnknown> = if raw.is_null() { None } else { Some(IUnknown::from_raw(raw)) };
         if hr.is_err() { return hr; }
         let la: Launcher = match sp.QueryService(&SID_Launcher) { Ok(v) => v, Err(e) => return e.code() };
         hr = la.ConnectToMonitor(raw);
@@ -282,7 +354,9 @@ pub fn openSearch(mon: HMONITOR) {
 // and the same shortcut is registered as ours, which also gives us the right to put a window
 // in front. Every other shortcut, such as Win+E, is left alone. While a program that runs as
 // administrator is in front, Windows hides keys from us and its own behaviour stays.
-static g_digits: Mutex<VecDeque<i32>> = Mutex::new(VecDeque::new()); // numbers pressed and not handled yet
+const kKeyT: u32 = b'T' as u32;
+const kKeyB: u32 = b'B' as u32;
+static g_digits: Mutex<VecDeque<i32>> = Mutex::new(VecDeque::new()); // numbers pressed and not handled yet, and those two
 
 fn press(keys: &[(u16, KEYBD_EVENT_FLAGS)]) -> bool {
     let in_: Vec<INPUT> = keys.iter().map(|k| keyInput(k.0, k.1)).collect();
@@ -332,6 +406,14 @@ unsafe extern "system" fn keyHook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT 
             press(&[(kMask, DOWN), (kMask, KEYEVENTF_KEYUP)]);
             return LRESULT(1);
         }
+        // To the bar by keyboard: Windows would bring it to its own taskbar, which is hidden.
+        if (k.vkCode == kKeyT || k.vkCode == kKeyB) && (isDown(LWIN) || isDown(RWIN)) && !isDown(CONTROL) && !isDown(MENU) && !isDown(SHIFT) {
+            if digit.v() == k.vkCode { return LRESULT(1); }
+            digit.set(k.vkCode);
+            g_digits.lock().unwrap().push_back(k.vkCode as i32);
+            press(&[(kMask, DOWN), (kMask, KEYEVENTF_KEYUP)]);
+            return LRESULT(1);
+        }
     }
     CallNextHookEx(None, code, wp, lp)
 }
@@ -375,6 +457,11 @@ pub fn onWinNumber(newWindow: bool) {
     loop {
         let Some(n) = g_digits.lock().unwrap().pop_front() else { return };
         let mon = monitorInUse();
+        if n == kKeyT as i32 || n == kKeyB as i32 {
+            logf!("windows key + {} on {}", n as u8 as char, deviceOf(mon));
+            barsKeys(n == kKeyT as i32, mon);
+            continue;
+        }
         logf!("windows key + {} on {}", n % 10, deviceOf(mon));
         barsNumber(n, newWindow, mon);
     }

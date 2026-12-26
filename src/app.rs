@@ -4,7 +4,7 @@ use windows::core::w as wz;
 use windows::Win32::Globalization::lstrcmpW;
 use windows::Win32::System::Environment::{GetCommandLineW, GetEnvironmentVariableW};
 use windows::Win32::System::Ole::OleInitialize;
-use windows::Win32::System::Power::{RegisterPowerSettingNotification, POWERBROADCAST_SETTING};
+use windows::Win32::System::Power::RegisterPowerSettingNotification;
 use windows::Win32::System::SystemInformation::{GetLocalTime, GetTickCount, GetTickCount64};
 use windows::Win32::System::Threading::{CreateMutexW, ExitProcess, GetCurrentProcess, GetCurrentThread, GetProcessTimes, GetThreadTimes};
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
@@ -12,7 +12,7 @@ use windows::Win32::UI::Controls::{InitCommonControlsEx, ICC_BAR_CLASSES, INITCO
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, RegisterHotKey, LASTINPUTINFO, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT};
 use windows::Win32::UI::Shell::CommandLineToArgvW;
 
-pub static g_mainWnd: G<HWND> = G::new(HWND(std::ptr::null_mut()));
+pub static g_mainWnd: AllThreads<HWND> = AllThreads::none();
 static g_msgTaskbarCreated: G<u32> = G::new(0);
 static g_msgShellHook: G<u32> = G::new(0);
 static g_msgReport: G<u32> = G::new(0);
@@ -49,10 +49,11 @@ unsafe extern "system" fn onEvent(_: HWINEVENTHOOK, ev: u32, h: HWND, obj: i32, 
     if obj != OBJID_WINDOW.0 || child != CHILDID_SELF as i32 || h.0.is_null() { return; }
     if ev != EVENT_OBJECT_DESTROY && GetAncestor(h, GA_ROOT) != h { return; }
     if ev == EVENT_OBJECT_DESTROY { launchGone(h); }
-    if ev == EVENT_OBJECT_SHOW || ev == EVENT_OBJECT_UNCLOAKED { launchOnShown(h); }
+    if ev == EVENT_OBJECT_SHOW || ev == EVENT_OBJECT_UNCLOAKED { launchUnseen(h); launchOnShown(h); }
+    if ev == EVENT_OBJECT_UNCLOAKED { launchStartShown(h); }
     if ev == EVENT_OBJECT_SHOW && className(h).isAt(0, 6, "Shell_") { barsTick(); } // Windows taskbar came back
-    if ev == EVENT_SYSTEM_FOREGROUND { launchOnForeground(h); setFlash(h, false); barsFullscreen(); if isNotificationCentre(h) { notifySeen(); } panelTick(); }
-    if ev == EVENT_SYSTEM_MOVESIZEEND { launchForget(h); if let Some(w) = findWin(h) { w.moved = GetTickCount64(); } }
+    if ev == EVENT_SYSTEM_FOREGROUND { launchOnForeground(h); launchUnseen(h); setFlash(h, false); barsFullscreen(); if isNotificationCentre(h) { notifySeen(); } panelTick(); }
+    if ev == EVENT_SYSTEM_MOVESIZEEND { launchForget(h); changeWin(h, |w| w.moved = GetTickCount64()); }
     // Most of these are menus, tooltips and parts of windows, which have no button.
     if ev == EVENT_OBJECT_NAMECHANGE || ev == EVENT_OBJECT_DESTROY || ev == EVENT_OBJECT_HIDE || ev == EVENT_OBJECT_CLOAKED { if findWin(h).is_none() { return; } }
     else if (ev == EVENT_OBJECT_SHOW || ev == EVENT_OBJECT_UNCLOAKED) && findWin(h).is_none() && !isAppWindow(h, false) && !isAppWindow(h, true) { return; }
@@ -73,6 +74,7 @@ fn pace(h: HWND) {
         if barsHide() { SetTimer(Some(h), T_EDGE, if g_calm.v() { 100 } else { 15 }, None); }
     }
 }
+pub fn rebuildSoon(ms: u32) { unsafe { SetTimer(Some(g_mainWnd.v()), T_REBUILD, ms, None); } }
 pub fn paceCheck() { if g_calm.v() { pace(g_mainWnd.v()); } }
 
 unsafe fn tick() {
@@ -82,7 +84,7 @@ unsafe fn tick() {
     let all = !g_calm.v() || { look.set(look.v().wrapping_add(1)); look.v() % 3 == 0 };
     if all { barsTick(); }
     turn.set(turn.v().wrapping_add(1));
-    if turn.v() % 4 == 0 { barsSync(); }
+    if turn.v() % 4 == 0 { if keptAnyBusy() && keptFree() { barsSettingsAgain(); } barsPreviewCheck(); barsSync(); }
     if turn.v() % 60 == 0 { keptTidy(); } // it asks Explorer; a change of the monitors has a message of its own
     static minute: G<u16> = G::new(99);
     let t = GetLocalTime();
@@ -110,7 +112,7 @@ unsafe extern "system" fn mainProc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
         SetTimer(Some(h), T_REBUILD, 1000, None);
         return LRESULT(0);
     }
-    if msg == g_msgDesign.v() && msg != 0 { barsIconsChanged(); barsDesignChanged(); return LRESULT(0); }
+    if msg == g_msgDesign.v() && msg != 0 { barsSettingsAgain(); return LRESULT(0); }
     if msg == g_msgReport.v() && msg != 0 { barsReport(); return LRESULT(0); }
     if msg == g_msgShellHook.v() && msg != 0 {
         let w = HWND(lp.0 as *mut _);
@@ -126,7 +128,7 @@ unsafe extern "system" fn mainProc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                 static front: G<HWND> = G::new(HWND(std::ptr::null_mut())); // not every change of the window in front comes with an event
                 let fg = GetForegroundWindow();
                 if fg != front.v() { front.set(fg); refreshSoon(); }
-                launchDesktopTick(); launchTick(); activateTick(); panelTick(); trayKeepFront(); previewTick(); barsTipTick();
+                launchDesktopTick(); barsCovered(false); launchTick(); activateTick(); desktopTick(); panelTick(); trayKeepFront(); previewTick(); barsTipTick();
                 static watch: G<bool> = G::new(false); // the edge of the screen should answer at once, but only bars that hide need that
                 if watch.v() != barsHide() { watch.set(!watch.v()); if watch.v() { SetTimer(Some(h), T_EDGE, 15, None); } else { let _ = KillTimer(Some(h), T_EDGE); } }
                 pace(h);
@@ -139,17 +141,17 @@ unsafe extern "system" fn mainProc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
         WM_DISPLAYCHANGE => { logf!("displays changed: {}", GetSystemMetrics(SM_CMONITORS)); stableIdsForget(); SetTimer(Some(h), T_REBUILD, 1000, None); return LRESULT(0); }
         WM_SETTINGCHANGE => {
             if lp.0 != 0 && lstrcmpW(PCWSTR(lp.0 as *const u16), wz!("ImmersiveColorSet")) == 0 { SetTimer(Some(h), T_REBUILD, 500, None); }
+            if wp.0 == SPI_SETHIGHCONTRAST.0 as usize { SetTimer(Some(h), T_REBUILD, 500, None); }
             return LRESULT(0);
         }
+        WM_SYSCOLORCHANGE => { SetTimer(Some(h), T_REBUILD, 500, None); return LRESULT(0); } // high contrast can come with other colours
         WM_STATUS_CHANGED => { barsRepaint(); return LRESULT(0); }
         WM_FRAME => { framesStart(); barsFrame(); softFrame(); return LRESULT(0); }
-        WM_STARTED => { launchStarted(lp); return LRESULT(0); }
+        WM_STARTED => { launchStarted(wp); return LRESULT(0); }
         WM_POWERBROADCAST => {
             if wp.0 == PBT_POWERSETTINGCHANGE as usize {
-                let s = lp.0 as *const POWERBROADCAST_SETTING;
-                if (*s).PowerSetting == kScreen && (*s).DataLength as usize >= size_of::<u32>() {
-                    barsRest(std::ptr::read_unaligned(std::ptr::addr_of!((*s).Data) as *const u32) == 0);
-                }
+                #[repr(C)] #[derive(Clone, Copy)] struct Setting { which: GUID, size: u32, state: u32 } // POWERBROADCAST_SETTING with what it says about the screen
+                if let Some(s) = pointedAt::<Setting>(lp) { if s.which == kScreen && s.size as usize >= size_of::<u32>() { barsRest(s.state == 0); } }
             }
             return LRESULT(1);
         }
@@ -179,57 +181,71 @@ pub fn wWinMain(inst: HINSTANCE, _: PWSTR) -> i32 { // main.rs calls it
         let argv = CommandLineToArgvW(GetCommandLineW(), &mut argc);
         let arg = |i: i32| if argc > i { WString::fromPtr((*argv.add(i as usize)).0) } else { WString::new() };
         let cmd = arg(1);
+        let watched = if cmd == "--again" { wcstoll(&arg(2), 10).0.clamp(0, u32::MAX as i64) as u32 } else { 0 }; // by the copy that starts the bars again after a crash
+        if (cmd == "--picture" || cmd == "--icon") && argc > 3 { ExitProcess(runPictureHelper(HANDLE(wcstoll(&arg(2), 10).0 as usize as *mut _), HANDLE(wcstoll(&arg(3), 10).0 as usize as *mut _), cmd == "--icon") as u32); }
+        errorsTell();
         if cmd == "--watch" && argc > 2 { return runWatchdog(wcstoll(&arg(2), 10).0.min(u32::MAX as i64) as u32); }
-        if cmd == "--picture" && argc > 3 { ExitProcess(runPictureHelper(HANDLE(wcstoll(&arg(2), 10).0 as usize as *mut _), HANDLE(wcstoll(&arg(3), 10).0 as usize as *mut _)) as u32); }
         if cmd == "--restore" { showWindowsTaskbars(); return 0; }
-        languageLoad();
-        if cmd == "--design" || cmd == "--settings" { return runDesigner(inst, &arg(2), cmd == "--settings"); }
+        if cmd == "--design" || cmd == "--settings" { languageLoad(); return runDesigner(inst, &arg(2), cmd == "--settings"); }
 
         // The handle stays open until the program ends: the watchdog looks for this mutex.
-        let mutex = CreateMutexW(None, false, wz!("MultiBar.Running"));
+        let mutex = CreateMutexW(None, false, wz!("RustyBar.Running"));
         if mutex.is_err() || GetLastError() == ERROR_ALREADY_EXISTS {
+            if let Ok(m) = mutex { let _ = CloseHandle(m); } // or the watchdog would take this window for bars that are up
+            if cmd == "--again" { return 0; } // somebody was faster
+            languageLoad();
             return runDesigner(inst, &WString::new(), true); // started again while the bars are up: most likely to change something
+        }
+        let alone = oldVersionClose(); // first: what it saves last comes along with its folder
+        languageLoad();
+        if !alone {
+            logf!("MultiBar does not end");
+            MessageBoxW(None, &tr("MultiBar, the old version, is still running. Close it first, then start RustyBar again.").h(), wz!("RustyBar"), MB_OK | MB_ICONINFORMATION);
+            return 0;
         }
         let _ = OleInitialize(None); // plain COM would not allow dropping things on a bar
         gdip::startup();
         let ic = INITCOMMONCONTROLSEX { dwSize: size_of::<INITCOMMONCONTROLSEX>() as u32, dwICC: ICC_BAR_CLASSES };
         let _ = InitCommonControlsEx(&ic);
 
-        g_cfg.get().importFromDualBar();
         g_cfg.get().load();
         rulesLoad();
         g_designs.get().load();
-        if g_cfg.get().firstRun && cmd != "--quiet" {
+        if g_cfg.get().firstRun && cmd != "--quiet" && cmd != "--again" {
             let r = MessageBoxW(None,
-                &tr("Multi-bar will hide the Windows taskbar and show its own bar on every monitor.\n\n\
+                &tr("RustyBar will hide the Windows taskbar and show its own bar on every monitor.\n\n\
                 It does not change any Windows settings. To get the normal taskbar back at any time:\n\
                 \x20 \u{2022}  right-click an empty part of the bar and choose Exit, or\n\
-                \x20 \u{2022}  press Ctrl + Alt + Shift + Q.\n\nStart Multi-bar?").h(), wz!("Multi-bar"), MB_OKCANCEL | MB_ICONINFORMATION);
+                \x20 \u{2022}  press Ctrl + Alt + Shift + Q.\n\nStart RustyBar?").h(), wz!("RustyBar"), MB_OKCANCEL | MB_ICONINFORMATION);
             if r != IDOK { return 0; }
         }
         logf!("---- {} {} started", APP_NAME, APP_VERSION);
 
-        let class = wz!("MultiBar.Main");
+        let class = wz!("RustyBar.Main");
         let wc = WNDCLASSW { lpfnWndProc: Some(mainProc), hInstance: inst, lpszClassName: class, ..Default::default() };
         RegisterClassW(&wc);
         // A hidden normal window, since message-only windows miss broadcasts.
-        g_mainWnd.set(CreateWindowExW(WS_EX_TOOLWINDOW, class, wz!("MultiBar"), WS_POPUP, 0, 0, 0, 0, None, None, Some(inst), None).unwrap_or_default());
+        g_mainWnd.set(CreateWindowExW(WS_EX_TOOLWINDOW, class, wz!("RustyBar"), WS_POPUP, 0, 0, 0, 0, None, None, Some(inst), None).unwrap_or_default());
         let main = g_mainWnd.v();
         g_msgTaskbarCreated.set(RegisterWindowMessageW(wz!("TaskbarCreated")));
         g_msgShellHook.set(RegisterWindowMessageW(wz!("SHELLHOOK")));
-        g_msgDesign.set(RegisterWindowMessageW(wz!("MultiBar.DesignChanged")));
-        g_msgReport.set(RegisterWindowMessageW(wz!("MultiBar.Report")));
-        if !g_cfg.get().firstRun { g_designs.get().save(); } // takes over the choices made before 0.8
+        g_msgDesign.set(RegisterWindowMessageW(wz!("RustyBar.DesignChanged")));
+        g_msgReport.set(RegisterWindowMessageW(wz!("RustyBar.Report")));
+        // Takes over the choices made before 0.8 and the design of MultiBar
+        let old = match keptRead("design.txt") { Kept::Missing => true, Kept::Text(t) => t.find(kOldHead, 0) != NPOS, _ => false };
+        if !g_cfg.get().firstRun && !keptAnyBusy() && old { g_designs.get().save(); }
         let _ = RegisterShellHookWindow(main);
         if RegisterHotKey(Some(main), HOTKEY_EXIT, MOD_CONTROL | MOD_ALT | MOD_SHIFT | MOD_NOREPEAT, b'Q' as u32).is_err() { logf!("exit hotkey is taken"); }
 
+        oldStartupTakeOver();
         // A new version often sits in a new folder. Windows should start the one that is in use.
-        if startsWithWindows() && GetEnvironmentVariableW(wz!("MULTIBAR_HOME"), None) == 0 { setStartsWithWindows(true); }
+        if startsWithWindows() && GetEnvironmentVariableW(wz!("RUSTYBAR_HOME"), None) == 0 { setStartsWithWindows(true); }
 
-        startWatchdog();
+        startWatchdog(watched);
         framesTell(main);
         let _ = RegisterPowerSettingNotification(HANDLE(main.0), &kScreen, DEVICE_NOTIFY_WINDOW_HANDLE);
         barsInit(inst);
+        g_designs.get().loadShown(); // the designer can be open already, with its preview on
         barsSync();
         trayInit(inst);
         trayAskForBadges();
@@ -248,8 +264,9 @@ pub fn wWinMain(inst: HINSTANCE, _: PWSTR) -> i32 { // main.rs calls it
         hook(EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED);
         SetTimer(Some(main), T_TICK, 500, None);
         SetTimer(Some(main), T_FAST, 150, None);
+        oldPicturesBring();
 
-        let trace = GetEnvironmentVariableW(wz!("MULTIBAR_HOME"), None) > 0; // the tests want to know what holds us up
+        let trace = GetEnvironmentVariableW(wz!("RUSTYBAR_HOME"), None) > 0; // the tests want to know what holds us up
         let mut took: BTreeMap<u32, Took> = BTreeMap::new(); // by message; timers of the main window by their number
         let mut m = MSG::default();
         while GetMessageW(&mut m, None, 0, 0).0 > 0 {

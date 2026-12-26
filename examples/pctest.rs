@@ -1,10 +1,10 @@
 // The big test for a real PC with two monitors. It works only with its own copies of testapp and a
-// settings folder of its own (MULTIBAR_HOME), and stops when a file named "stop" appears in the work folder.
-//   pctest <MultiBar.exe> <testapp.exe> <work folder> [part ...]     parts: see parts in main; none is all
+// settings folder of its own (RUSTYBAR_HOME), and stops when a file named "stop" appears in the work folder.
+//   pctest <RustyBar.exe> <testapp.exe> <work folder> [part ...]     parts: see parts in main; none is all
 // It never prints window titles of other programs.
 #![allow(non_snake_case, non_upper_case_globals, non_camel_case_types, dead_code, unused_must_use, unused_variables)]
-use mb::base::*;
-use mb::ws;
+use rb::base::*;
+use rb::ws;
 use std::os::windows::ffi::OsStrExt;
 use windows::core::{BOOL, PCWSTR, PWSTR};
 use windows::Win32::Foundation::*;
@@ -18,7 +18,7 @@ const Start_: i32 = 1; const Search_: i32 = 2; const TaskView_: i32 = 3; const W
 const Clock_: i32 = 10; const Bell_: i32 = 11; const Desktop_: i32 = 12; const Icon_: i32 = 13; const Space_: i32 = 14; const Line_: i32 = 15; const Music_: i32 = 16; const Load_: i32 = 17;
 #[derive(Clone, Default)] struct Item { rc: RECT, kind: i32, exe: S, windows: i32 }
 #[derive(Clone, Default)] struct Bar { rc: RECT, dpi: i32, away: bool, items: Vec<Item> }
-struct Mon { h: HMONITOR, rc: RECT, work: RECT, dpi: u32 }
+#[derive(Clone)] struct Mon { h: HMONITOR, rc: RECT, work: RECT, dpi: u32 }
 static exe: G<S> = G::new(S::new());
 static app: G<S> = G::new(S::new());
 static home: G<S> = G::new(S::new());
@@ -73,7 +73,7 @@ fn ours(h: HWND) -> bool {
     let h = if on(h) { unsafe { GetAncestor(h, GA_ROOT) } } else { HWND::default() };
     if !on(h) { return false; }
     let (c, e) = (cls(h), exeOf(h));
-    c == "TestApp" || (e == "solo.exe" && c == "WorkerW") || (e == "multibar.exe" && (c.isAt(0, 9, "MultiBar.") || c == "#32768"))
+    c == "TestApp" || (e == "solo.exe" && c == "WorkerW") || (e == "rustybar.exe" && (c.isAt(0, 9, "RustyBar.") || c == "#32768"))
 }
 fn shell(h: HWND) -> bool {
     let (c, e) = (cls(h), exeOf(h));
@@ -182,7 +182,7 @@ fn launcherOpen() -> bool {
     }
 }
 fn closeStart() { if launcherOpen() { keys(&[VK_ESCAPE]); if !until(800, || !launcherOpen()) { keys(&[VK_ESCAPE]); sleep(500); } } }
-fn explorerBar(second: bool) -> HWND {   // Windows' own taskbar, not the hidden one Multi-bar makes for tray icons
+fn explorerBar(second: bool) -> HWND {   // Windows' own taskbar, not the hidden one RustyBar makes for tray icons
     let mut h = HWND::default();
     loop {
         h = found(unsafe { FindWindowExW(None, Some(h), &w(if second { "Shell_SecondaryTrayWnd" } else { "Shell_TrayWnd" }).h(), None) });
@@ -191,7 +191,7 @@ fn explorerBar(second: bool) -> HWND {   // Windows' own taskbar, not the hidden
 }
 fn findWindow(c: &str) -> HWND { found(unsafe { FindWindowW(&w(c).h(), None) }) }
 
-// ---- Multi-bar
+// ---- RustyBar
 fn write(name: &str, text: impl Ws) {
     let text = text.ws();
     unsafe {
@@ -211,11 +211,11 @@ fn read(name: &str) -> S {
         t
     }
 }
-fn barsMain() -> HWND { findWindow("MultiBar.Main") }
+fn barsMain() -> HWND { findWindow("RustyBar.Main") }
 fn look() -> Vec<Bar> {
     unsafe {
         DeleteFileW(&(home.get().clone() + "\\report.txt").h());
-        SendMessageTimeoutW(barsMain(), RegisterWindowMessageW(&w("MultiBar.Report").h()), WPARAM(0), LPARAM(0), SMTO_ABORTIFHUNG, 3000, None);
+        SendMessageTimeoutW(barsMain(), RegisterWindowMessageW(&w("RustyBar.Report").h()), WPARAM(0), LPARAM(0), SMTO_ABORTIFHUNG, 3000, None);
     }
     let t = read("report.txt");
     let mut v: Vec<Bar> = Vec::new();
@@ -251,10 +251,10 @@ fn clickItem(mon: i32, kind: i32, name: &str, right: bool) -> bool {
 }
 fn startBars() {
     unsafe {
-        SetEnvironmentVariableW(&w("MULTIBAR_HOME").h(), &home.get().h());
+        SetEnvironmentVariableW(&w("RUSTYBAR_HOME").h(), &home.get().h());
         let si = STARTUPINFOW { cb: size_of::<STARTUPINFOW>() as u32, ..Default::default() };
         let mut c = (w("\"") + exe.get() + "\" --quiet").z();
-        CreateProcessW(&exe.get().h(), Some(PWSTR(c.as_mut_ptr())), None, None, false, PROCESS_CREATION_FLAGS(0), None, None, &si, bars.get());
+        CreateProcessW(&exe.get().h(), Some(PWSTR(c.as_mut_ptr())), None, None, false, PROCESS_CREATION_FLAGS(0), None, None, &si, &mut *bars.get());
     }
     until(8000, || on(barsMain()) && look()[0].dpi != 0);
     sleep(1500);
@@ -268,8 +268,8 @@ fn endBars() -> bool {
 fn close(h: HWND) { unsafe { PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0)); } }
 fn design(text: impl Ws) {
     let text = text.ws();
-    write("design.txt", if text.empty() { S::new() } else { w("multi-bar design 1\n") + text });
-    unsafe { PostMessageW(Some(barsMain()), RegisterWindowMessageW(&w("MultiBar.DesignChanged").h()), WPARAM(0), LPARAM(0)); }
+    write("design.txt", if text.empty() { S::new() } else { w("rustybar design 1\n") + text });
+    unsafe { PostMessageW(Some(barsMain()), RegisterWindowMessageW(&w("RustyBar.DesignChanged").h()), WPARAM(0), LPARAM(0)); }
     sleep(1200);
 }
 fn folder() -> S { home.get().clone() + "\\apps\\" }
@@ -311,8 +311,8 @@ fn showGame(show: bool) {
 fn cleanUp() {
     unsafe { DeleteFileW(&(home.get().clone() + "\\stop").h()); }   // or the waiting below would stop again
     button(MOUSEEVENTF_LEFTUP);
-    let d = findWindow("MultiBar.Designer");
-    if on(d) && exeOf(d) == "multibar.exe" { unsafe { let mut pid = 0; GetWindowThreadProcessId(d, Some(&mut pid)); if let Ok(p) = OpenProcess(PROCESS_TERMINATE, false, pid) { TerminateProcess(p, 0); CloseHandle(p); } } }
+    let d = findWindow("RustyBar.Designer");
+    if on(d) && exeOf(d) == "rustybar.exe" { unsafe { let mut pid = 0; GetWindowThreadProcessId(d, Some(&mut pid)); if let Ok(p) = OpenProcess(PROCESS_TERMINATE, false, pid) { TerminateProcess(p, 0); CloseHandle(p); } } }
     closeApps();
     endBars();
     showGame(true);
@@ -356,7 +356,7 @@ fn launchOn(m: i32) {
 fn tLaunch() { for m in 0..nMons() { launchOn(m); } }
 fn tRight() { for _ in 0..4 { launchOn(1); } }   // clicks on the right monitor only
 fn tWindows() {
-    sleep(6500);   // for a few seconds, Multi-bar still places new windows of an app that was started from a bar
+    sleep(6500);   // for a few seconds, RustyBar still places new windows of an app that was started from a bar
     for m in 0..nMons() {
         open("left", "One", m, 200, 200, ""); open("solo", "Two", m, 900, 300, "");
         clickItem(m, Window_, "left.exe", false);
@@ -379,11 +379,11 @@ fn tWindows() {
     let mut i = Item::default();
     if item(0, Window_, &mut i, "left.exe", 0) {
         glide(900, 700); let p = mid(&i.rc); glide(p.x, p.y);
-        check("resting on a button shows a preview", until(2500, || popup("MultiBar.Preview")), "");
-        let h = findWindow("MultiBar.Preview"); let r = rectOf(h);
+        check("resting on a button shows a preview", until(2500, || popup("RustyBar.Preview")), "");
+        let h = findWindow("RustyBar.Preview"); let r = rectOf(h);
         info("preview size", ws!("{} x {}", r.right - r.left, r.bottom - r.top));
         glide(p.x, mons.get()[0].rc.top + 60);
-        check("and it goes away again", until(2500, || !popup("MultiBar.Preview")), "");
+        check("and it goes away again", until(2500, || !popup("RustyBar.Preview")), "");
     }
     closeApps();
 }
@@ -457,7 +457,7 @@ fn tFull() {
         open("left", "One", m, 200, 200, "");
         let g = open("solo", "Game", m, 0, 0, ws!("w={} h={}", q.right - q.left, q.bottom - q.top));
         unsafe { SetForegroundWindow(g); }
-        let barAt = |m: usize| { let r = look()[m].rc; let p = POINT { x: r.left + 5, y: mid(&r).y }; let h = unsafe { WindowFromPoint(p) }; on(h) && cls(h) == "MultiBar.Bar" };
+        let barAt = |m: usize| { let r = look()[m].rc; let p = POINT { x: r.left + 5, y: mid(&r).y }; let h = unsafe { WindowFromPoint(p) }; on(h) && cls(h) == "RustyBar.Bar" };
         let barThere = || barAt(m as usize);
         check("a full-screen window covers the bar", until(3000, || !barThere()), "");
         check("the other monitor keeps its bar", barAt((m as usize + 1) % mons.get().len()), "");
@@ -485,7 +485,7 @@ fn tTray() {
     check("a tray icon made the normal way arrives", log.find("tray icon added: solo.exe", 0) != NPOS, "");
     for m in 0..nMons() {
         clickItem(m, Tray_, "", false);
-        let mut h = HWND::default(); let up = until(2000, || shown(&mut h, "MultiBar.Tray"));
+        let mut h = HWND::default(); let up = until(2000, || shown(&mut h, "RustyBar.Tray"));
         check("the arrow opens the hidden icons on its monitor", up && monOf(h) == m, whereOr(h));
         clickItem(m, Tray_, "", false); sleep(600);
         check("and closes them", !(on(h) && unsafe { IsWindow(Some(h)) }.as_bool() && visible(h)), "");
@@ -494,17 +494,17 @@ fn tTray() {
         for m in 0..nMons() {
             let before = fg();
             let mut mainDpi = 96;
-            for x in mons.get() { if x.h == mainMonitor() { mainDpi = x.dpi; } }
+            for x in mons.copy() { if x.h == mainMonitor() { mainDpi = x.dpi; } }
             if !clickItem(m, kind, "", false) { continue; }
             if mons.get()[m as usize].dpi != mainDpi {   // Windows' own would be cut off here, so it is our panel
                 let mut h = HWND::default();
-                check!("the status icons open the panel for sound on their monitor", until(2500, || shown(&mut h, "MultiBar.Panel")) && monOf(h) == m, whereOr(h));
+                check!("the status icons open the panel for sound on their monitor", until(2500, || shown(&mut h, "RustyBar.Panel")) && monOf(h) == m, whereOr(h));
                 sleep(800); let r = rectOf(h); info("the panel is at", spot(POINT { x: r.left, y: r.top }) + " to " + spot(POINT { x: r.right, y: r.bottom }));
                 clickItem(m, kind, "", false); sleep(500);
-                check("and close it", !popup("MultiBar.Panel"), "");
+                check("and close it", !popup("RustyBar.Panel"), "");
                 continue;
             }
-            until(2500, || { let f = fg(); on(f) && f != before && cls(f) != "MultiBar.Bar" });
+            until(2500, || { let f = fg(); on(f) && f != before && cls(f) != "RustyBar.Bar" });
             sleep(500);
             let f = fg(); let r = rectOf(f);
             check(what, f != before && monOf(f) == m, where_(f) + ", " + spot(POINT { x: r.left, y: r.top }) + " to " + spot(POINT { x: r.right, y: r.bottom }));
@@ -516,9 +516,9 @@ fn tTray() {
     for m in 0..nMons() {
         if mons.get()[m as usize].h == mainMonitor() || !clickItem(m, Clock_, "", false) { continue; }
         let mut h = HWND::default();
-        check!("the clock of the other monitor opens a calendar there", until(2500, || shown(&mut h, "MultiBar.Panel")) && monOf(h) == m, whereOr(h));
+        check!("the clock of the other monitor opens a calendar there", until(2500, || shown(&mut h, "RustyBar.Panel")) && monOf(h) == m, whereOr(h));
         sleep(800); clickItem(m, Clock_, "", false); sleep(500);
-        check("and closes it", !popup("MultiBar.Panel"), "");
+        check("and closes it", !popup("RustyBar.Panel"), "");
     }
     closeApps();
 }
@@ -594,7 +594,7 @@ fn tHome() {   // an app with a monitor of its own
         closeApps();
     }
 }
-fn tComeback() {   // Multi-bar pretends that the last monitor is off while a file off.txt exists; we move the windows as Windows would
+fn tComeback() {   // RustyBar pretends that the last monitor is off while a file off.txt exists; we move the windows as Windows would
     let (mut last, mut first) = (0i32, 0i32);
     let left = |m: i32| mons.get()[m as usize].rc.left;
     for m in 0..nMons() { if left(m) > left(last) { last = m; } if left(m) < left(first) { first = m; } }
@@ -733,7 +733,7 @@ fn tDesigns() {
     }
     design("");
     sleep(1000);
-    for m in mons.get() {
+    for m in mons.copy() {
         let i = monitorInfo(m.h);
         check("afterwards the space for windows is as before", unsafe { EqualRect(&i.rcWork, &m.work) }.as_bool(), ws!("{} was {}", i.rcWork.bottom, m.work.bottom));
     }
@@ -748,7 +748,7 @@ fn tDesigner() {
         let mut c = (w("\"") + exe.get() + "\" --design").z();
         unsafe { CreateProcessW(&exe.get().h(), Some(PWSTR(c.as_mut_ptr())), None, None, false, PROCESS_CREATION_FLAGS(0), None, None, &si, &mut pi); }
         let mut h = HWND::default();
-        until(6000, || shown(&mut h, "MultiBar.Designer"));
+        until(6000, || shown(&mut h, "RustyBar.Designer"));
         sleep(1500);
         check("the designer opens", on(h) && monOf(h) == m, where_(h));
         if !on(h) { continue; }
@@ -812,7 +812,7 @@ fn tSoak() {
         for m in 0..nMons() {
             open("left", "Soak", m, 200 + i % 5 * 30, 200, "realbadge");
             let mut it = Item::default();
-            if item(m, Window_, &mut it, "left.exe", 0) { let p = mid(&it.rc); glide(p.x, p.y); until(1500, || popup("MultiBar.Preview")); glide(p.x, mons.get()[m as usize].rc.top + 60); }
+            if item(m, Window_, &mut it, "left.exe", 0) { let p = mid(&it.rc); glide(p.x, p.y); until(1500, || popup("RustyBar.Preview")); glide(p.x, mons.get()[m as usize].rc.top + 60); }
             clickItem(m, Tray_, "", false); sleep(150); clickItem(m, Tray_, "", false); sleep(100);
             if mons.get()[m as usize].h != mainMonitor() { clickItem(m, Clock_, "", false); sleep(300); clickItem(m, Clock_, "", false); sleep(100); }
             closeApps();
@@ -825,7 +825,7 @@ fn tSoak() {
     for i in 0..16 { round(i); }
     sleep(1500);
     let mut b = used();
-    if a.handles == 0 || b.handles == 0 { check("Multi-bar still runs and can be measured", false, ws!("{}", unsafe { GetLastError() }.0)); return; }
+    if a.handles == 0 || b.handles == 0 { check("RustyBar still runs and can be measured", false, ws!("{}", unsafe { GetLastError() }.0)); return; }
     let text = |x: u32, y: u32| ws!("{} to {}", x, y);
     check("drawing objects do not pile up", b.gdi <= a.gdi + 8, text(a.gdi, b.gdi));
     check("windows and menus do not pile up", b.user <= a.user + 8, text(a.user, b.user));
@@ -838,7 +838,7 @@ fn tCrash() {
     check("after a crash Windows' own taskbar comes back", until(6000, || { let a = explorerBar(false); on(a) && visible(a) }), "");
     sleep(1500);
     startBars();
-    check("and Multi-bar starts again", on(barsMain()) && !visible(explorerBar(false)), "");
+    check("and RustyBar starts again", on(barsMain()) && !visible(explorerBar(false)), "");
     check("a normal exit ends it", endBars(), "");
     sleep(800);
     let (a, b) = (explorerBar(false), explorerBar(true));
@@ -871,12 +871,12 @@ fn tGame() {   // the real full-screen program that is already running; only the
 fn main() { std::process::exit(wmain(std::env::args_os().map(|a| WString(a.encode_wide().collect())).collect())); }
 fn wmain(v: Vec<S>) -> i32 {
     let c = v.len();
-    if c < 4 { out("pctest <MultiBar.exe> <testapp.exe> <work folder> [bars launch windows start numbers full tray desktop home comeback menu designs designer soak crash right game=fm.exe]   (game= alone runs only its own part)\n"); return 1; }
+    if c < 4 { out("pctest <RustyBar.exe> <testapp.exe> <work folder> [bars launch windows start numbers full tray desktop home comeback menu designs designer soak crash right game=fm.exe]   (game= alone runs only its own part)\n"); return 1; }
     unsafe {
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         exe.set(v[1].clone()); app.set(v[2].clone()); home.set(v[3].clone());
-        if on(barsMain()) { out("Multi-bar is already running; exit it first\n"); return 1; }
+        if on(barsMain()) { out("RustyBar is already running; exit it first\n"); return 1; }
         SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED);
         unsafe extern "system" fn add(h: HMONITOR, _: HDC, _: *mut RECT, _: LPARAM) -> BOOL { let i = monitorInfo(h); mons.get().push(Mon { h, rc: i.rcMonitor, work: i.rcWork, dpi: 96 }); true.into() }
         EnumDisplayMonitors(None, None, Some(add), LPARAM(0));
@@ -889,7 +889,7 @@ fn wmain(v: Vec<S>) -> i32 {
         let mut s = w("labels=1\nseen=1\n");
         let (x, y) = (r0.left + 300, r0.top + 300);
         // Pins are stored per monitor; without a block the program would take over the pins of Windows.
-        for m in mons.get() {
+        for m in mons.copy() {
             let mut mi = MONITORINFOEXW::default(); mi.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32; GetMonitorInfoW(m.h, &mut mi as *mut _ as *mut MONITORINFO);
             let mut d = DISPLAY_DEVICEW { cb: size_of::<DISPLAY_DEVICEW>() as u32, ..Default::default() };
             EnumDisplayDevicesW(PCWSTR(mi.szDevice.as_ptr()), 0, &mut d, EDD_GET_DEVICE_INTERFACE_NAME);
@@ -902,8 +902,8 @@ fn wmain(v: Vec<S>) -> i32 {
         startBars();
         if c > 5 { showGame(false); }
         for m in 0..mons.get().len() { let d = look()[m].dpi as u32; mons.get()[m].dpi = d; }
-        for m in mons.get() { m.work = monitorInfo(m.h).rcWork; }
-        if !on(barsMain()) { out("Multi-bar did not start\n"); cleanUp(); return 1; }
+        for m in mons.get().iter_mut() { m.work = monitorInfo(m.h).rcWork; }
+        if !on(barsMain()) { out("RustyBar did not start\n"); cleanUp(); return 1; }
         let parts: [(&str, fn()); 15] = [("bars", tBars), ("launch", tLaunch), ("windows", tWindows), ("start", tStart), ("numbers", tNumbers), ("full", tFull),
             ("tray", tTray), ("desktop", tDesktop), ("home", tHome), ("comeback", tComeback), ("menu", tMenu), ("designs", tDesigns), ("designer", tDesigner), ("soak", tSoak), ("crash", tCrash)];
         for (name, f) in parts {

@@ -2,7 +2,7 @@
 # Choices for how a bar behaves: hiding from windows, opaque beside maximized ones, clicks and the wheel. Same setup as run.sh.
 cd "$(dirname "$0")/.."; . test/env.sh; . test/helpers.sh
 bar() { quit; { echo seen=1; for n in 0 1; do monitor $n; printf 'pin=Left\t%sleft.exe\t\t\tC:\\t\n' "$B"; done; } > "$CFG/settings.txt"
-{ echo 'multi-bar design 1'; printf '%s\n' "$@"; } > "$CFG/design.txt"; (w MultiBar.exe --quiet >/dev/null &); sleep 2.2; }
+{ echo 'rustybar design 1'; printf '%s\n' "$@"; } > "$CFG/design.txt"; (w RustyBar.exe --quiet >/dev/null &); sleep 2.2; }
 app() { (w "$@" >/dev/null &); sleep 1.5; }
 fg() { p list | grep -a ' fg' | cut -d'|' -f2 | tr -d '\r'; }
 colour() { shot $PFX/o.png; convert $PFX/o.png -crop 1x1+$1+$2 -format '%[hex:u]' info: | cut -c1-6; }
@@ -17,7 +17,7 @@ bar labels=0 back=#FFFF0000 faint=40; sleep .5; a=$(colour 600 780); p move 600 
 bar labels=0 group=1 groupClick=1 preview=0 emptyMiddle=4 lock=1 several=2; app 'C:\t\left.exe' One 100 100; app 'C:\t\left.exe' Two 300 150; app 'C:\t\left.exe' Three 500 200
 a="$(fg)"; p click 74 776; sleep .6; b="$(fg)"; p click 74 776; sleep .6; c="$(fg)"; check "clicks go from one window of an app to the next" "$(printf '%s\n' "$a" "$b" "$c" | sort | tr '\n' ' ')" "One Three Two "
 shot $PFX/o_number.png; p drag 74 776 1700 776; sleep 1; check "locked buttons cannot be dragged away" "$(on One) $(on Two)" "0 0"
-key mousemove 700 776 click 2; sleep 2; check "a middle click on empty space opens the settings" "$(p list | grep -ac MultiBar.Designer)" 1
+key mousemove 700 776 click 2; sleep 2; check "a middle click on empty space opens the settings" "$(p list | grep -ac RustyBar.Designer)" 1
 closeall; closeall; bar labels=1 labelsFor=1 middle=4 wheel=3 several=1 badges=1; app 'C:\t\left.exe' One 100 100; app 'C:\t\solo.exe' Two 300 150; shot $PFX/o_wide.png
 key mousemove 74 776 click 4; check "the wheel shows the window under the mouse" "$(fg)" One; key mousemove 74 776 click 5; check "and minimizes it" "$(st One | cut -d" " -f1)" min
 key mousemove 74 776 click 4; key mousemove 74 776 click 2; sleep 1; check "a middle click moves a window to the next monitor" "$(on One)" 1280
@@ -37,7 +37,7 @@ closeall; bar labels=0 appBox=1 boxShape=1 boxFill=100 boxColour=#FFFF0000 boxUs
 check "apps stand in boxes, the one in use in its own colour" "$a $(colour 60 762)" "FF0000 00FF00"; closeall
 bar labels=0 key1=11 key2=4; app 'C:\t\left.exe' Mine 200 200; key key ctrl+alt+shift+1; sleep .5
 check "a key of one's own moves the window in use" "$(on Mine)" 1280; key key ctrl+alt+shift+1; check "and back" "$(on Mine)" 0
-key key ctrl+alt+shift+2; sleep 2; check "another opens the settings" "$(p list | grep -ac MultiBar.Designer)" 1; closeall
+key key ctrl+alt+shift+2; sleep 2; check "another opens the settings" "$(p list | grep -ac RustyBar.Designer)" 1; closeall
 part() { shot $PFX/o.png; convert $PFX/o.png -crop 90x30+110+760 +repage $PFX/o_$1.png; }
 bar labels=1 pins=0; app 'C:\t\left.exe' Title 200 200; p move 900 300; part a; bar labels=1 pins=0 labelText=1; part b
 check "a button can show the name of the app instead" "$(compare -metric AE $PFX/o_a.png $PFX/o_b.png null: 2>&1 | awk '{ print ($1 > 20) }')" 1

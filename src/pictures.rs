@@ -8,10 +8,9 @@ use std::cell::RefCell;
 use std::ffi::c_void;
 use std::mem::{size_of, size_of_val, transmute};
 use std::ptr::{null, null_mut};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{OnceLock, Weak};
-use windows::core::{s, w as wide_, BOOL, HRESULT};
-use windows::Win32::Globalization::{MultiByteToWideChar, WideCharToMultiByte, CP_UTF8, MULTI_BYTE_TO_WIDE_CHAR_FLAGS};
+use windows::core::{s, w as wide_, HRESULT};
 use windows::Win32::Graphics::Imaging::*;
 use windows::Win32::Media::MediaFoundation::*; // only constants and interfaces: its functions are looked up by hand, see readVideo
 use windows::Win32::Security::*;
@@ -20,7 +19,7 @@ use windows::Win32::System::Com::StructuredStorage::{CreateStreamOnHGlobal, Prop
 use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, IStream, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, STREAM_SEEK_SET};
 use windows::Win32::System::Diagnostics::Debug::{SetErrorMode, SEM_FAILCRITICALERRORS, SEM_NOGPFAULTERRORBOX};
 use windows::Win32::System::JobObjects::*;
-use windows::Win32::System::LibraryLoader::{GetModuleFileNameW, GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32};
+use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32};
 use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
 use windows::Win32::System::SystemInformation::{GetSystemTimeAsFileTime, GetTickCount64};
 use windows::Win32::System::SystemServices::SE_GROUP_INTEGRITY;
@@ -31,6 +30,7 @@ use windows::Win32::System::IO::OVERLAPPED;
 // ---- limits ------------------------------------------------------------------------
 // What a picture may cost, whatever somebody brings along.
 const kMostSide: i32 = 3840;
+const kMostIcon: i32 = 256; // the side of an icon, which is all that is kept of a picture chosen as one
 const kMostFrames: i32 = 600;
 const kMostPixels: i64 = 20000000; // of all frames together: 80 MB on disk at worst
 const kMostFilm: i64 = 52000000; // the same for videos, whose pixels take less room
@@ -141,7 +141,7 @@ const kNoFlags: FILE_FLAGS_AND_ATTRIBUTES = FILE_FLAGS_AND_ATTRIBUTES(0);
 struct Writer { // frame by frame, so that a long animation never has to be in memory
     ok: bool,
     f_: HANDLE,
-    w_: i32, h_: i32, n_: i32,
+    w_: i32, h_: i32,
     film_: bool,
     at_: u32,
     bytes_: Vec<u8>,
@@ -151,7 +151,7 @@ impl Writer {
     fn new(f: HANDLE, w: i32, h: i32, frames: i32, film: bool) -> Self {
         let at = size_of::<Head>().wrapping_add(frames.wrapping_mul(4) as usize).wrapping_add((frames as usize).wrapping_mul(bandsOf(h) as usize).wrapping_mul(8)) as u32;
         let ok = goodSize(w as i64, h as i64, frames as i64) && (film || w as i64 * h as i64 * frames as i64 <= kMostPixels) && unsafe { SetFilePointer(f, at as i32, None, FILE_BEGIN) } != INVALID_SET_FILE_POINTER;
-        Writer { ok, f_: f, w_: w, h_: h, n_: frames, film_: film, at_: at, bytes_: Vec::new(), delays_: Vec::new(), table_: Vec::new() }
+        Writer { ok, f_: f, w_: w, h_: h, film_: film, at_: at, bytes_: Vec::new(), delays_: Vec::new(), table_: Vec::new() }
     }
     fn add(&mut self, px: &[u32], delay: i32) {
         self.delays_.push(max(kShortest, min(60000, delay)) as u32);
@@ -186,7 +186,7 @@ impl Writer {
 
 impl Drop for Picture { fn drop(&mut self) { if self.file != INVALID_HANDLE_VALUE { unsafe { let _ = CloseHandle(self.file); } } } }
 // Believes nothing the file says about itself.
-fn readPicture(path: &WString) -> Option<Arc<Picture>> {
+pub fn readPicture(path: &WString) -> Option<Arc<Picture>> {
     let mut p = Picture::default();
     p.file = openFile(path, GENERIC_READ.0, FILE_SHARE_READ | FILE_SHARE_DELETE, None, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL);
     let mut size = 0i64;
@@ -261,11 +261,14 @@ fn dir() -> WString {
 }
 const kExt: &str = ".mbpic";
 /// The value of a setting that names a picture: ":" and the name of a kept picture. Settings made
-/// before 0.13 can also hold the path of a file; those are read as they were.
+/// before 0.13 can hold the path of a file instead: oldPicturesBring brings those in.
 pub fn isKept(n: &WString) -> bool { // a plain file name, never a way into another folder
     n.size() > 1 && n.size() < 100 && n[0] == b':' as u16 && n.find_first_of("\\/:*?\"<>|", 1) == NPOS && n[1] != b'.' as u16
 }
 fn pathOf(name: &WString) -> WString { dir() + name.substr(1) + kExt }
+pub fn pictureIsHere(name: &WString) -> bool { isKept(name) && readPicture(&pathOf(name)).is_some() }
+/// a file in our format, going by how it begins; whoever opens it checks the rest
+pub fn isPicture(bytes: &[u8]) -> bool { bytes.starts_with(&kMagic) }
 /// to show to people
 pub fn pictureTitle(n: &WString) -> WString {
     if !isKept(n) { return baseName(n); }
@@ -275,7 +278,8 @@ pub fn pictureTitle(n: &WString) -> WString {
 pub fn openPicture(name: &WString) -> Option<Arc<Picture>> {
     static OPEN: G<BTreeMap<WString, (Weak<Picture>, u64)>> = G::new(BTreeMap::new()); // second: when it was found missing
     if !isKept(name) { return None; }
-    let o = OPEN.get().entry(name.clone()).or_default();
+    let mut open = OPEN.get();
+    let o = open.entry(name.clone()).or_default();
     if let Some(p) = o.0.upgrade() { return Some(p); }
     if o.1 != 0 && unsafe { GetTickCount64() } - o.1 < 3000 { return None; }
     let p = readPicture(&pathOf(name));
@@ -317,7 +321,12 @@ impl Side {
         Side { path, f }
     }
     fn shut(&mut self) { if self.f != INVALID_HANDLE_VALUE { unsafe { let _ = CloseHandle(self.f); } } self.f = INVALID_HANDLE_VALUE; }
-    fn keep(&mut self, title: &WString) -> WString { // named after what is in it, so that the same picture is kept once
+    /// The name of what is kept, or nothing
+    fn keep(&mut self, title: &WString) -> WString {
+        let mut name = WString::new();
+        if self.keepAs(|hash| { name = w(":") + cleanTitle(title) + ws!(" {:016x}", hash); pathOf(&name) }) { name } else { WString::new() }
+    }
+    fn keepAs(&mut self, place: impl FnOnce(u64) -> WString) -> bool { // named after what is in it, so that the same picture is kept once
         let mut hash = 1469598103934665603u64;
         let mut buf = vec![0u8; 1 << 20];
         let mut got = 0u32;
@@ -327,15 +336,15 @@ impl Side {
                 for &b in &buf[..got as usize] { hash = (hash ^ b as u64).wrapping_mul(1099511628211); }
             }
             self.shut();
-            if readPicture(&self.path).is_none() { return WString::new(); }
-            let name = w(":") + cleanTitle(title) + ws!(" {:016x}", hash);
-            if MoveFileExW(&self.path.h(), &pathOf(&name).h(), MOVEFILE_REPLACE_EXISTING).is_err() { // in use, so it is there already
-                if readPicture(&pathOf(&name)).is_none() { return WString::new(); }
+            if readPicture(&self.path).is_none() { return false; }
+            let to = place(hash);
+            if MoveFileExW(&self.path.h(), &to.h(), MOVEFILE_REPLACE_EXISTING).is_err() { // in use, so it is there already
+                if readPicture(&to).is_none() { return false; }
                 let _ = DeleteFileW(&self.path.h());
             }
-            let _ = SetFileAttributesW(&pathOf(&name).h(), FILE_ATTRIBUTE_NORMAL);
+            let _ = SetFileAttributesW(&to.h(), FILE_ATTRIBUTE_NORMAL);
             self.path.clear();
-            name
+            true
         }
     }
 }
@@ -354,19 +363,10 @@ pub fn keepPicture(title: &WString, w: i32, h: i32, frames: &[Frame]) -> WString
 }
 
 // First the text, as before 0.13, then for each picture a line with its size and name, and its file as it is.
+// A copy of all settings says in its first line how long its text is (kCopyHead), so nothing in it can be taken for its end.
 const kPicture: &[u8] = b"\r\n#picture ";
-fn narrow(t: &WString) -> Vec<u8> {
-    let mut s = vec![0u8; t.size() * 3 + 1];
-    let n = unsafe { WideCharToMultiByte(CP_UTF8, 0, t, Some(&mut s), None, None) };
-    s.truncate(n as usize);
-    s
-}
-fn wide(s: &[u8]) -> WString {
-    let mut t = WString(vec![0u16; s.len() + 1]);
-    let n = unsafe { MultiByteToWideChar(CP_UTF8, MULTI_BYTE_TO_WIDE_CHAR_FLAGS(0), s, Some(&mut t.0)) };
-    t.resize(n as usize);
-    t
-}
+pub const kCopyHead: &str = "rustybar settings 2 ";
+const kMostPackageText: usize = 32 << 20;
 /// std::string::find
 fn findBytes(s: &[u8], t: &[u8], from: usize) -> usize {
     if from > s.len() { return NPOS; }
@@ -397,13 +397,13 @@ fn copyBytes(from: HANDLE, to: HANDLE, mut n: i64) -> bool {
     }
     true
 }
-/// A design in one file together with its pictures, for somebody else or another PC
-pub fn savePackage(path: &WString, text: &WString, names: &[WString]) -> bool {
+/// A design, or a copy of all settings, in one file together with its pictures, for somebody else or another PC
+pub fn savePackage(path: &WString, text: &[u8], names: &[WString]) -> bool {
     unsafe {
         let side = path + ".new";
         let f = openFile(&side, GENERIC_WRITE.0, FILE_SHARE_NONE, None, CREATE_ALWAYS, kNoFlags);
         if f == INVALID_HANDLE_VALUE { return false; }
-        let mut ok = writeAll(f, &narrow(text));
+        let mut ok = writeAll(f, text);
         for n in names {
             if !isKept(n) { continue; }
             let p = openFile(&pathOf(n), GENERIC_READ.0, FILE_SHARE_READ, None, OPEN_EXISTING, kNoFlags);
@@ -418,56 +418,92 @@ pub fn savePackage(path: &WString, text: &WString, names: &[WString]) -> bool {
             ok = ok && writeAll(f, &head) && copyBytes(p, f, size);
             let _ = CloseHandle(p);
         }
+        ok = ok && FlushFileBuffers(f).is_ok();
         let _ = CloseHandle(f);
         if !ok || MoveFileExW(&side.h(), &path.h(), MOVEFILE_REPLACE_EXISTING).is_err() { let _ = DeleteFileW(&side.h()); return false; }
         true
     }
 }
-/// the names in the text are those the pictures have here
-pub fn openPackage(path: &WString, text: &mut WString) -> bool {
+pub struct Package {
+    pub text: Vec<u8>,
+    pub names: BTreeMap<WString, WString>, // of its pictures: in the text, and the one they have here. Empty: it was no picture
+    pub whole: bool, // no picture had to be left out
+}
+impl Package {
+    /// A design in it, with the names that its pictures have here
+    pub fn named(&self, t: &WString) -> WString {
+        let mut out = WString::new();
+        let mut a = 0;
+        while a < t.size() {
+            let b = min(t.findc('\n', a), t.size());
+            let mut end = b;
+            while end > a && t[end - 1] == b'\r' as u16 { end -= 1; }
+            let e = t.findc('=', a);
+            match if e < end { self.names.get(&t.substrn(e + 1, end - e - 1)) } else { None } {
+                Some(here) => { out += &t[a..e + 1]; out += here; out += &t[end..b]; }
+                None => out += &t[a..b],
+            }
+            if b < t.size() { out += "\n"; }
+            a = b + 1;
+        }
+        out
+    }
+    pub fn design(&self) -> WString { self.named(&wide(&self.text)) }
+}
+/// Where the text ends and the first picture can begin
+fn textEnd(head: &[u8], size: i64) -> Option<i64> {
+    if let Some(rest) = head.strip_prefix(kCopyHead.as_bytes()) {
+        let line = findBytes(rest, b"\r\n", 0);
+        if line == NPOS { return None; }
+        let (from, n) = ((kCopyHead.len() + line + 2) as i64, number(rest));
+        return if n >= 0 && n <= kMostPackageText as i64 && from + n <= min(size, head.len() as i64) { Some(from + n) } else { None };
+    }
+    let at = findBytes(head, kPicture, 0);
+    if at != NPOS { Some(at as i64) } else if size <= head.len() as i64 { Some(size) } else { None }
+}
+pub fn openPackage(path: &WString) -> Option<Package> {
     unsafe {
         let f = openFile(path, GENERIC_READ.0, FILE_SHARE_READ, None, OPEN_EXISTING, kNoFlags);
-        if f == INVALID_HANDLE_VALUE { return false; }
+        if f == INVALID_HANDLE_VALUE { return None; }
         let mut size = 0i64;
         let _ = GetFileSizeEx(f, &mut size);
-        let mut head = vec![0u8; 65536];
+        let mut head = vec![0u8; min(size, kMostPackageText as i64 + 100) as usize];
         let mut got = 0u32;
         let _ = ReadFile(f, Some(&mut head), Some(&mut got), None);
         head.truncate(got as usize);
-        let at = findBytes(&head, kPicture, 0);
-        *text = wide(&head[..at.min(head.len())]);
-        let mut sum = 0i64; // without room, or past what we keep, the design comes without its pictures
-        let mut next = if at == NPOS || !roomLeft() { size } else { at as i64 };
-        let mut i = 0;
-        while i < 40 && next < size { // a design has five places for pictures, a copy of all settings several designs
-            i += 1;
-            let mut line = vec![0u8; 400];
-            if SetFilePointerEx(f, next, None, FILE_BEGIN).is_err() || ReadFile(f, Some(&mut line), Some(&mut got), None).is_err() { break; }
-            line.truncate(got as usize);
-            let skip = kPicture.len();
-            let (end, gap) = (findBytes(&line, b"\r\n", skip), findBytes(&line, b" ", skip));
-            if !line.starts_with(kPicture) || end == NPOS || gap == NPOS || gap > end { break; }
-            let n = number(&line[skip..]);
-            let name = wide(&line[gap + 1..end]);
-            let to = next + end as i64 + 2;
-            if n <= 0 || n > kMostPixels * 5 || to + n > size || { sum += n; sum > kMostStored } || !isKept(&name) { break; }
-            next = to + n;
-            let mut s = Side::new();
-            if s.f == INVALID_HANDLE_VALUE || SetFilePointerEx(f, to, None, FILE_BEGIN).is_err() || !copyBytes(f, s.f, n) { break; }
-            let here = s.keep(&pictureTitle(&name)); // checks it, and names it after what is really in it
-            let is = w("=") + &name;
-            let mut a = 0;
-            loop {
-                a = text.find(&is, a);
-                if a == NPOS { break; }
-                let e = a + 1 + name.size();
-                if e < text.size() && text[e] != b'\r' as u16 && text[e] != b'\n' as u16 { a = e; continue; }
-                text.replace(a + 1, name.size(), &here);
-                a += 1 + here.size();
+        let Some(at) = textEnd(&head, size) else { let _ = CloseHandle(f); return None };
+        head.truncate(at as usize);
+        let mut p = Package { text: head, names: BTreeMap::new(), whole: true };
+        let mut sum = 0i64;
+        let mut next = at;
+        for _ in 0..1000 {
+            if next >= size { break; }
+            let (mut line, mut ok) = (vec![0u8; 400], false);
+            if SetFilePointerEx(f, next, None, FILE_BEGIN).is_ok() && ReadFile(f, Some(&mut line), Some(&mut got), None).is_ok() {
+                line.truncate(got as usize);
+                let skip = kPicture.len();
+                let (end, gap) = (findBytes(&line, b"\r\n", skip), findBytes(&line, b" ", skip));
+                if !line.starts_with(kPicture) { break; } // something else that somebody put at the end
+                if end != NPOS && gap != NPOS && gap < end {
+                    let n = number(&line[skip..]);
+                    let name = wide(&line[gap + 1..end]);
+                    let to = next + end as i64 + 2;
+                    if n > 0 && n <= kMostPixels * 5 && to + n <= size && isKept(&name) && roomLeft() && { sum += n; sum <= kMostStored } { // past what we keep, the design comes without the rest
+                        next = to + n;
+                        let mut s = Side::new();
+                        ok = s.f != INVALID_HANDLE_VALUE && SetFilePointerEx(f, to, None, FILE_BEGIN).is_ok() && copyBytes(f, s.f, n);
+                        if ok {
+                            let here = s.keep(&pictureTitle(&name)); // checks it, and names it after what is really in it
+                            p.whole &= !here.empty();
+                            p.names.insert(name, here);
+                        }
+                    }
+                }
             }
+            if !ok { p.whole = false; break; }
         }
         let _ = CloseHandle(f);
-        true
+        Some(p)
     }
 }
 /// the newest first
@@ -523,8 +559,10 @@ const kUnknown: i32 = 11;
 const kNoRoom: i32 = 12;
 const kLargeFilm: i32 = 13;
 #[derive(Clone, Copy, Default)] struct Fitted { w: i32, h: i32 }
+static g_forIcon: AtomicBool = AtomicBool::new(false); // the helper was asked for an icon: small, and the first frame is enough
+fn mostFrames() -> i32 { if g_forIcon.load(Ordering::Relaxed) { 1 } else { kMostFrames } }
 fn fitted(w: f64, h: f64, frames: i32, most: i64) -> Fitted { // within the limits, never larger than it was
-    let mut f = min(1.0, kMostSide as f64 / max(w, h));
+    let mut f = min(1.0, (if g_forIcon.load(Ordering::Relaxed) { kMostIcon } else { kMostSide }) as f64 / max(w, h));
     f = min(f, (most as f64 * 0.98 / (w * h * max(1, frames) as f64)).sqrt());
     Fitted { w: max(1, (w * f) as i32), h: max(1, (h * f) as i32) }
 }
@@ -572,7 +610,7 @@ fn readWithGdi(in_: &IStream, out: HANDLE) -> i32 {
     for i in 0..most {
         let d = delay[i as usize];
         if let Some(last) = show.last_mut() { if owed + 1.0 < kShortest as f64 { owed += d as f64; last.delay += d; continue; } }
-        if show.len() as i32 == kMostFrames { break; }
+        if show.len() as i32 == mostFrames() { break; }
         show.push(Shown { frame: i, delay: d });
         owed = d as f64;
     }
@@ -608,8 +646,7 @@ fn readWithWic(in_: &IStream, out: HANDLE) -> i32 {
         let Ok(file) = make.CreateDecoderFromStream(in_, null(), WICDecodeMetadataCacheOnDemand) else { return kUnknown };
         let Ok(mut n) = file.GetFrameCount() else { return kUnknown };
         if n == 0 { return kUnknown; }
-        let (mut w, mut h) = (0u32, 0u32);
-        n = min(n, kMostFrames as u32);
+        n = min(n, mostFrames() as u32);
         let mut to: Option<Writer> = None;
         let mut z = Fitted::default();
         let mut i = 0u32;
@@ -618,8 +655,7 @@ fn readWithWic(in_: &IStream, out: HANDLE) -> i32 {
             let Ok(frame) = file.GetFrame(i) else { break };
             if frame.GetSize(&mut fw, &mut fh).is_err() || fw == 0 || fh == 0 { break; }
             if i == 0 {
-                w = fw;
-                h = fh;
+                let (w, h) = (fw, fh);
                 if w as u64 * h as u64 > 120000000 { return kNoRoom; }
                 let mut k = 1;
                 while k < n { // frames that are only a part of the picture would need putting together: then the first one is all
@@ -816,12 +852,104 @@ fn readVideo(in_: &IStream, out: HANDLE) -> i32 {
 #[repr(C)] struct GdiplusInput { version: u32, callback: *mut c_void, noThread: i32, noCodecs: i32 }
 #[link(name = "gdiplus")]
 extern "system" { fn GdiplusStartup(token: *mut usize, input: *const GdiplusInput, out: *mut c_void) -> i32; } // gdip::startup does not say whether it worked
+
+// ---- icons in programs and .ico files ------------------------------------------------------
+// The first icon of the file, in its largest size, as PrivateExtractIcons finds it. That one takes only the name of a
+// file, which the helper cannot open, so the few tables on the way to the icon are read here. Everything they say is checked.
+struct Outside { f: HANDLE, size: u64 }
+impl Outside {
+    fn read(&self, at: u64, n: usize) -> Option<Vec<u8>> {
+        if n == 0 || n > 32 << 20 || at.checked_add(n as u64)? > self.size { return None; }
+        let mut v = vec![0u8; n];
+        unsafe { readAt(self.f, u32::try_from(at).ok()?, v.as_mut_ptr(), n) }.then_some(v)
+    }
+}
+fn u16At(b: &[u8], at: usize) -> Option<usize> { Some(u16::from_le_bytes(b.get(at..at.checked_add(2)?)?.try_into().ok()?) as usize) }
+fn u32At(b: &[u8], at: usize) -> Option<usize> { Some(u32::from_le_bytes(b.get(at..at.checked_add(4)?)?.try_into().ok()?) as usize) }
+#[derive(Clone, Copy)] struct OneIcon { side: usize, bits: usize, bytes: usize, at: usize } // at: its place in the file, or its number in a program
+/// The list of sizes: each line is 16 bytes in a file and 14 in a program, where a number takes the place of the address. The best comes first
+fn iconSizes(b: &[u8], line: usize) -> Option<Vec<OneIcon>> {
+    if u16At(b, 0)? != 0 || u16At(b, 2)? != 1 { return None; }
+    let mut v = Vec::new();
+    for i in 0..u16At(b, 4)? {
+        let o = 6 + i * line;
+        let Some(&side) = b.get(o) else { break };
+        let (Some(bits), Some(bytes), Some(at)) = (u16At(b, o + 6), u32At(b, o + 8), if line == 16 { u32At(b, o + 12) } else { u16At(b, o + 12) }) else { break };
+        v.push(OneIcon { side: if side == 0 { 256 } else { side as usize }, bits, bytes, at });
+    }
+    v.sort_by(|a, b| (b.side, b.bits).cmp(&(a.side, a.bits)));
+    Some(v)
+}
+/// Where the resources of a program are
+struct Resources<'a> { f: &'a Outside, sections: Vec<[usize; 3]>, top: usize } // address, length and place in the file of each
+impl Resources<'_> {
+    fn of(f: &Outside) -> Option<Resources<'_>> {
+        let start = u32At(&f.read(0, 64)?, 60)? as u64;
+        let head = f.read(start, 24)?;
+        if &head[..4] != b"PE\0\0" { return None; }
+        let (count, size) = (u16At(&head, 6)?, u16At(&head, 20)?);
+        let more = f.read(start + 24, size)?;
+        let top = u32At(&more, if u16At(&more, 0)? == 0x20B { 128 } else { 112 })?;
+        let table = f.read(start + 24 + size as u64, count.checked_mul(40)?)?;
+        let sections = table.chunks_exact(40).map(|s| Some([u32At(s, 12)?, u32At(s, 16)?, u32At(s, 20)?])).collect::<Option<Vec<_>>>()?;
+        (top != 0).then_some(Resources { f, sections, top })
+    }
+    fn at(&self, address: usize, n: usize) -> Option<Vec<u8>> {
+        let s = self.sections.iter().find(|s| address >= s[0] && address - s[0] < s[1])?;
+        if n > s[1] - (address - s[0]) { return None; }
+        self.f.read((s[2] + address - s[0]) as u64, n)
+    }
+    /// The entry with that number in a folder, or its first one: where it leads, counted from the top
+    fn entry(&self, folder: usize, number: Option<usize>) -> Option<usize> {
+        let head = self.at(self.top + folder, 16)?;
+        let n = u16At(&head, 12)? + u16At(&head, 14)?;
+        let all = self.at(self.top + folder + 16, n * 8)?;
+        (0..n).find(|i| number.is_none() || u32At(&all, i * 8) == number).and_then(|i| u32At(&all, i * 8 + 4))
+    }
+    fn data(&self, kind: usize, number: Option<usize>) -> Option<Vec<u8>> {
+        const FOLDER: usize = 0x80000000;
+        let mut at = self.entry(0, Some(kind))?;
+        for number in [number, None] { // then its language, of which the first will do
+            if at & FOLDER == 0 { return None; }
+            at = self.entry(at & !FOLDER, number)?;
+        }
+        if at & FOLDER != 0 { return None; }
+        let where_ = self.at(self.top + at, 16)?;
+        self.at(u32At(&where_, 0)?, u32At(&where_, 4)?)
+    }
+}
+fn keepIcon(data: &[u8], out: HANDLE) -> bool {
+    unsafe {
+        let Ok(ic) = CreateIconFromResourceEx(data, true, 0x00030000, 0, 0, LR_DEFAULTCOLOR) else { return false };
+        let px = iconPixels(ic);
+        let _ = DestroyIcon(ic);
+        let Some((w, h, px)) = px else { return false };
+        let mut to = Writer::new(out, w, h, 1, false);
+        to.add(&px, 100);
+        to.finish()
+    }
+}
+/// None: neither a program nor an icon file, or an icon that others may be able to read
+fn readIcon(f: &Outside, out: HANDLE) -> Option<i32> {
+    let head = f.read(0, 6)?;
+    if &head[..2] == b"MZ" {
+        let r = Resources::of(f)?;
+        let sizes = r.data(14, None).and_then(|b| iconSizes(&b, 14)).unwrap_or_default();
+        let done = sizes.iter().any(|i| r.data(3, Some(i.at)).is_some_and(|data| keepIcon(&data, out)));
+        return Some(if done { kFine } else { kUnknown });
+    }
+    let sizes = f.read(0, 6 + 16 * u16At(&head, 4)?).and_then(|b| iconSizes(&b, 16))?;
+    sizes.iter().any(|i| f.read(i.at as u64, i.bytes).is_some_and(|data| keepIcon(&data, out))).then_some(kFine)
+}
 /// what the helper process does
-pub fn runPictureHelper(in_: HANDLE, out: HANDLE) -> i32 {
+pub fn runPictureHelper(in_: HANDLE, out: HANDLE, icon: bool) -> i32 {
     unsafe {
         SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
         let mut size = 0i64;
-        if GetFileSizeEx(in_, &mut size).is_err() || size <= 0 || size > kMostFile { return kNoRoom; }
+        if GetFileSizeEx(in_, &mut size).is_err() || size <= 0 { return kNoRoom; }
+        g_forIcon.store(icon, Ordering::Relaxed);
+        if icon { if let Some(done) = readIcon(&Outside { f: in_, size: size as u64 }, out) { return done; } } // of a large program only a little is read
+        if size > kMostFile { return kNoRoom; }
         let Ok(mem) = GlobalAlloc(GMEM_MOVEABLE, size as usize) else { return kNoRoom };
         let p = GlobalLock(mem) as *mut u8;
         let read = !p.is_null() && readAt(in_, 0, p, size as usize);
@@ -843,7 +971,7 @@ pub fn runPictureHelper(in_: HANDLE, out: HANDLE) -> i32 {
         }
         let ways: [(fn(&IStream, HANDLE) -> i32, bool); 3] = [(readWithGdi, false), (readWithWic, false), (readVideo, true)];
         for (way, video) in ways {
-            if video && !film { break; }
+            if video && (!film || icon) { break; }
             let _ = s.Seek(0, STREAM_SEEK_SET, None);
             result = way(&s, out);
             if result != kUnknown { break; }
@@ -875,18 +1003,38 @@ unsafe fn lowToken() -> HANDLE {
 }
 /// Brings in a file from outside. Takes a moment, so not from the thread of a window.
 pub fn importPicture(path: &WString, problem: &mut WString) -> WString {
+    let Some(mut side) = readOutside(path, false, problem) else { return WString::new() };
+    let title = baseName(path);
+    let dot = title.rfindc('.');
+    let name = side.keep(&if dot != 0 && dot != NPOS { title.substrn(0, dot) } else { title });
+    if !name.empty() { problem.clear(); }
+    name
+}
+/// The same for the icon of an app, from a picture, an icon or a program. Returns the file with it, one of iconsDir()
+pub fn importIcon(path: &WString) -> WString {
+    let mut problem = WString::new();
+    let mut side = readOutside(path, true, &mut problem);
+    if side.is_none() && lower(path).starts(lower(windowsDir() + "\\")) { // Windows keeps the pictures of its own programs beside them
+        let there = windowsDir() + "\\SystemResources\\" + baseName(path) + ".mun";
+        if unsafe { GetFileAttributesW(&there.h()) } != INVALID_FILE_ATTRIBUTES { side = readOutside(&there, true, &mut problem); }
+    }
+    let mut file = WString::new();
+    unsafe { let _ = CreateDirectoryW(&iconsDir().h(), None); }
+    if side.is_some_and(|mut s| s.keepAs(|hash| { file = iconsDir() + ws!("{:016x}", hash) + kExt; file.clone() })) { file } else { WString::new() }
+}
+fn readOutside(path: &WString, icon: bool, problem: &mut WString) -> Option<Side> {
     unsafe {
         *problem = w("That picture could not be read.");
         let pass = SECURITY_ATTRIBUTES { nLength: size_of::<SECURITY_ATTRIBUTES>() as u32, lpSecurityDescriptor: null_mut(), bInheritHandle: TRUE };
-        if !roomLeft() { *problem = w("There is too little room left on the disk."); return WString::new(); }
+        if !roomLeft() { *problem = w("There is too little room left on the disk."); return None; }
         let in_ = openFile(path, GENERIC_READ.0, FILE_SHARE_READ, Some(&pass), OPEN_EXISTING, kNoFlags);
-        if in_ == INVALID_HANDLE_VALUE { return WString::new(); }
-        let mut side = Side::new();
+        if in_ == INVALID_HANDLE_VALUE { return None; }
+        let side = Side::new();
         let mut size = 0i64;
-        if side.f == INVALID_HANDLE_VALUE || GetFileSizeEx(in_, &mut size).is_err() || size > kMostFile {
+        if side.f == INVALID_HANDLE_VALUE || GetFileSizeEx(in_, &mut size).is_err() || (size > kMostFile && !icon) {
             if side.f != INVALID_HANDLE_VALUE { *problem = w("That file is too large. 200 MB is the most."); }
             let _ = CloseHandle(in_);
-            return WString::new();
+            return None;
         }
         let job = CreateJobObjectW(None, PCWSTR::null()).ok();
         let mut limit = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
@@ -899,10 +1047,8 @@ pub fn importPicture(path: &WString, problem: &mut WString) -> WString {
             JOB_OBJECT_UILIMIT_READCLIPBOARD | JOB_OBJECT_UILIMIT_WRITECLIPBOARD | JOB_OBJECT_UILIMIT_SYSTEMPARAMETERS | JOB_OBJECT_UILIMIT_DISPLAYSETTINGS };
         if let Some(job) = job { let _ = SetInformationJobObject(job, JobObjectBasicUIRestrictions, &ui as *const _ as *const c_void, size_of_val(&ui) as u32); }
 
-        let mut exe = [0u16; MAX_PATH as usize];
-        GetModuleFileNameW(None, &mut exe);
-        let exe = WString::upTo0(&exe);
-        let mut line = (w("\"") + &exe + ws!("\" --picture {} {}", in_.0 as usize, side.f.0 as usize)).z();
+        let exe = exePath();
+        let mut line = (w("\"") + &exe + ws!("\" --{} {} {}", if icon { "icon" } else { "picture" }, in_.0 as usize, side.f.0 as usize)).z();
         let both = [in_, side.f];
         let mut si = STARTUPINFOEXW::default();
         si.StartupInfo.cb = size_of::<STARTUPINFOEXW>() as u32;
@@ -916,7 +1062,7 @@ pub fn importPicture(path: &WString, problem: &mut WString) -> WString {
         let flags = CREATE_SUSPENDED | CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT;
         let low = lowToken();
         // An empty token would mean our own rights, so it has to be there before Windows is asked
-        let runs = limited && only && !low.0.is_null() && CreateProcessAsUserW(Some(low), &exe.h(), Some(PWSTR(line.as_mut_ptr())), None, None, true, flags, None, PCWSTR::null(), &si.StartupInfo, &mut pi).is_ok();
+        let runs = limited && only && !low.0.is_null() && CreateProcessAsUserW(Some(low), &toStart(&exe).h(), Some(PWSTR(line.as_mut_ptr())), None, None, true, flags, None, PCWSTR::null(), &si.StartupInfo, &mut pi).is_ok();
         if !runs { let e = GetLastError().0; logf!("pictures: the helper with low trust does not start ({})", e); } // and then nothing is read at all
         let mut code = kBroken as u32;
         if runs {
@@ -935,15 +1081,10 @@ pub fn importPicture(path: &WString, problem: &mut WString) -> WString {
         if let Some(job) = job { let _ = CloseHandle(job); }
         let _ = CloseHandle(in_);
         logf!("pictures: {} KB read, result {}", size / 1024, code);
-        if code == kUnknown as u32 { *problem = w("This kind of file is not a picture Multi-bar can read."); }
+        if code == kUnknown as u32 { *problem = w("This kind of file is not a picture RustyBar can read."); }
         if code == kNoRoom as u32 { *problem = w("That picture is too large."); }
         if code == kLargeFilm as u32 { *problem = w("That video is too large. 4K is the most: 4096 x 2160."); }
-        if code != kFine as u32 { return WString::new(); }
-        let title = baseName(path);
-        let dot = title.rfindc('.');
-        let name = side.keep(&if dot != 0 && dot != NPOS { title.substrn(0, dot) } else { title });
-        if !name.empty() { problem.clear(); }
-        name
+        (code == kFine as u32).then_some(side)
     }
 }
 
@@ -992,7 +1133,7 @@ fn blurred(px: &mut [u32], w: i32, h: i32, r: i32, around: bool) {
             let (n, rows, step) = if down { (h, w, w) } else { (w, h, 1) };
             let R = min(r, (n - 1) / 2);
             if R < 1 { continue; }
-            let line = LINE.get();
+            let mut line = LINE.get();
             line.resize(n as usize, 0);
             let line = line.as_mut_ptr();
             let part = _mm_set1_ps(1.0f32 / (2 * R + 1) as f32);
@@ -1028,11 +1169,11 @@ fn scaled(p: &Picture, frame: i32, x: f64, y: f64, sw: f64, sh: f64, w: i32, h: 
     static SRC: G<Vec<u32>> = G::new(Vec::new());
     static MID: G<Vec<u32>> = G::new(Vec::new());
     static SUM: G<Vec<u16>> = G::new(Vec::new());
-    let (src, mid, sum) = (SRC.get(), MID.get(), SUM.get());
+    let (mut src, mut mid, mut sum) = (SRC.get(), MID.get(), SUM.get());
     let (down, across) = (mixes(y, sh, h, p.h), mixes(x, sw, w, p.w));
     let last = &down[h as usize - 1];
     let (top, end) = (down[0].from, last.from + last.part.len() as i32);
-    if !p.rows(frame, top, end, src) { return false; }
+    if !p.rows(frame, top, end, &mut src) { return false; }
     let wide = w as usize;
     unsafe {
         let zero = _mm_setzero_si128();
@@ -1092,6 +1233,17 @@ pub fn firstFrame(name: &WString, most: i32, frame: i32) -> BitmapPtr {
     b.UnlockBits(&mut d);
     Some(b)
 }
+/// one of the files of importIcon, in the middle of a square
+pub fn keptIcon(file: &WString, side: i32) -> Option<Vec<u32>> {
+    let p = readPicture(file)?;
+    let f = side as f64 / max(p.w, p.h) as f64;
+    let (w, h) = (min(side, max(1, lround(p.w as f64 * f))), min(side, max(1, lround(p.h as f64 * f))));
+    let mut px = Vec::new();
+    if !scaled(&p, 0, 0.0, 0.0, p.w as f64, p.h as f64, w, h, &mut px) { return None; }
+    let mut out = vec![0u32; (side * side) as usize];
+    for y in 0..h as usize { let to = (y + ((side - h) / 2) as usize) * side as usize + ((side - w) / 2) as usize; out[to..to + w as usize].copy_from_slice(&px[y * w as usize..][..w as usize]); }
+    Some(out)
+}
 /// how bright it is, 0 to 255; -1: gone, or mostly see-through
 pub fn pictureLight(name: &WString) -> i32 {
     static KNOWN: G<BTreeMap<WString, i32>> = G::new(BTreeMap::new()); // a name always means the same picture
@@ -1135,7 +1287,7 @@ impl PictureLayer {
         self.cut_.resize(w as usize * h as usize, 0);
         #[derive(Clone, Copy, Default)] struct Part { end: i32, shift: i32 }
         let mut parts = [Part::default(); 3];
-        let mut n = 0;
+        let mut n;
         let soft = max(1, min(length / 8, mulDiv(96, scale96, 96)));
         if lay.middle { parts[0] = Part { end: length / 3, shift: 0 }; parts[1] = Part { end: length * 2 / 3, shift: (real - length) / 2 }; n = 2; }
         else { parts[0] = Part { end: length * 7 / 10, shift: 0 }; n = 1; }
@@ -1211,8 +1363,9 @@ impl PictureLayer {
             if ch > h && (!side || !slides) { let k = h as f64 / ch as f64; sy = (ph - ph * k) * at; sh = ph * k; ch = h; }
         }
         static ONCE: G<Vec<u32>> = G::new(Vec::new());
+        let mut once = ONCE.get();
         let keep = (pic.frames() > 1 || self.drift_ != 0.0) && cw as usize * ch as usize * 4 * pic.frames() as usize <= self.most;
-        let now: &mut Vec<u32> = if keep { &mut self.frames_[n as usize] } else { ONCE.get() };
+        let now: &mut Vec<u32> = if keep { &mut self.frames_[n as usize] } else { &mut once };
         if !keep || now.is_empty() {
             if !scaled(&pic, n, sx, sy, sw, sh, cw, ch, now) { return false; }
             if lay.blur != 0 { blurred(now, cw, ch, max(1, mulDiv(lay.blur, scale96, 96)), repeat); }
@@ -1221,7 +1374,7 @@ impl PictureLayer {
         self.shown_ = n;
         self.every_ = if side { ch } else { cw };
         self.off_ = self.offset(t);
-        let now: &[u32] = if keep { &self.frames_[n as usize] } else { ONCE.get() };
+        let now: &[u32] = if keep { &self.frames_[n as usize] } else { &once };
         let out = &mut self.out_;
         let off = self.off_;
         out.clear();

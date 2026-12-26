@@ -1,17 +1,11 @@
 //! Port of test/pictures.cpp
 //! Own pictures: brings files in the way the designer does, and draws them on a bar.
 //! pictures.exe <folder> [file...]: one line for each file, and <folder>\pictures.png with all of them.
-//! It is its own helper process, as MultiBar.exe is for the designer.
+//! It is its own helper process, as RustyBar.exe is for the designer.
 #![allow(non_snake_case, non_upper_case_globals)]
-use mb::app::*;
-use mb::canvas::*;
-use mb::common::*;
-use mb::design::*;
-use mb::design_h::*;
-use mb::motion::*;
-use mb::pictures::*;
-use mb::render::*;
-use mb::{gdip, util::*, ws};
+use rb::canvas::*;
+use rb::common::*;
+use rb::{files::narrow, gdip, ws};
 use std::cell::Cell;
 use std::rc::Rc;
 use windows::core::GUID;
@@ -45,7 +39,7 @@ fn at0(p: Option<&[u32]>, i: usize) -> u32 { p.map_or(0, |p| p[i]) }
 fn main() {
     let args: Vec<WString> = std::env::args_os().map(|a| { use std::os::windows::ffi::OsStrExt; WString(a.encode_wide().collect()) }).collect();
     let argc = args.len();
-    if argc > 3 && args[1] == "--picture" { unsafe { ExitProcess(runPictureHelper(HANDLE(wcstoll(&args[2], 10).0 as usize as *mut _), HANDLE(wcstoll(&args[3], 10).0 as usize as *mut _)) as u32) } }
+    if argc > 3 && (args[1] == "--picture" || args[1] == "--icon") { unsafe { ExitProcess(runPictureHelper(HANDLE(wcstoll(&args[2], 10).0 as usize as *mut _), HANDLE(wcstoll(&args[3], 10).0 as usize as *mut _), args[1] == "--icon") as u32) } }
     if argc < 2 { std::process::exit(1); }
     gdip::startup();
     const W: i32 = 1700;
@@ -53,6 +47,33 @@ fn main() {
     const fits: i32 = 5;
     let mut rows: Vec<Vec<u32>> = Vec::new();
     for i in 2..argc {
+        if let Some(from) = args[i].starts("icon=").then(|| args[i].substr(5)) { // as the icon of an app
+            let a = seconds();
+            let file = importIcon(&from);
+            let px = if file.empty() { None } else { keptIcon(&file, 32) };
+            println!("icon {}: {}, corner {:08X}, middle {:08X}, {:.0} ms", baseName(&from), if px.is_some() { "kept" } else { "refused" }, at0(px.as_deref(), 0), at0(px.as_deref(), 16 * 32 + 16), (seconds() - a) * 1000.0);
+            if px.is_none() { continue; }
+            // Damaged, and read here instead of in the helper, so that a crash is seen
+            let raw = readFile(&from);
+            let (mut read, mut refused) = (0, 0);
+            srand(7);
+            let (dir, start) = (dataDir() + "\\damaged", if raw.starts_with(b"MZ") { u32::from_le_bytes(raw[60..64].try_into().unwrap()) as usize } else { 0 });
+            for i in 0..200usize {
+                let mut bad = raw.clone();
+                for _ in 0..=i % 4 { let v = rand() as u8; let n = bad.len() - start; bad[start + (rand() << 15 | rand()) % if i % 2 != 0 { min(600, n) } else { n }] = v; }
+                if i % 5 == 0 { let n = (rand() << 15 | rand()) % bad.len(); bad.truncate(max(n, 1)); }
+                writeFile(&dir, &bad);
+                unsafe {
+                    let in_ = CreateFileW(&dir.h(), GENERIC_READ.0, FILE_SHARE_READ, None, OPEN_EXISTING, FILE_FLAGS_AND_ATTRIBUTES(0), None).unwrap();
+                    let out = CreateFileW(&(dir.clone() + ".out").h(), GENERIC_READ.0 | GENERIC_WRITE.0, FILE_SHARE_NONE, None, CREATE_ALWAYS, FILE_FLAGS_AND_ATTRIBUTES(0), None).unwrap();
+                    if runPictureHelper(in_, out, true) == 0 { read += 1; } else { refused += 1; }
+                    let _ = CloseHandle(in_);
+                    let _ = CloseHandle(out);
+                }
+            }
+            println!("damaged {}: {} read, {} refused", baseName(&from), read, refused);
+            continue;
+        }
         let mut problem = WString::new();
         let a = seconds();
         let name = importPicture(&args[i], &mut problem);
@@ -204,6 +225,35 @@ fn main() {
         }
         println!("drawing: {} of 18 tools, {} halves, {} of 10 move", tools, halves, lives);
     }
+    // A stroke on a drawing that moves is on all of its pictures; one drawn picture by picture stays as it was
+    {
+        let (mut all, mut single) = (0, 0);
+        for t in [Tool::Pen, Tool::Neon, Tool::Spray, Tool::Line, Tool::Round, Tool::Fill, Tool::Stamp, Tool::Eraser] {
+            for own in [false, true] {
+                let mut p = Paper::new();
+                p.clear(600, 48);
+                p.stamp = vec![0xFFFFFFFF; 40 * 20];
+                p.stampW = 40;
+                p.stampH = 20;
+                let mut ink = Ink::new();
+                p.down(&ink, Point2 { x: 20.0, y: 24.0 });
+                p.move_(Point2 { x: 500.0, y: 24.0 }, false);
+                p.up();
+                p.animate(Life::Colours);
+                if own { p.addFrame(true); }
+                let was = p.frames.clone();
+                ink.tool = t;
+                ink.size = 30.0;
+                p.down(&ink, Point2 { x: 300.0, y: 20.0 });
+                p.move_(Point2 { x: 340.0, y: 30.0 }, false);
+                p.up();
+                let n = p.frames.iter().zip(&was).filter(|(a, b)| a.px != b.px).count();
+                all += (!own && n == 16) as i32;
+                single += (own && n == 1) as i32;
+            }
+        }
+        println!("strokes on a moving drawing: {} of 8 on all, {} of 8 on one", all, single);
+    }
     // Letters are dark on a bright picture and white on a dark one, unless a colour is chosen
     {
         let mut s = String::new();
@@ -268,13 +318,12 @@ fn main() {
         let mut d = Design::default();
         d.image = good.clone();
         d.drawing = good.clone();
-        let pack = &args[1] + "\\pack.multibar";
+        let pack = &args[1] + "\\pack.rustybar";
         let t = designText(&d);
-        let mut other = WString::new();
-        let saved = savePackage(&pack, &t, &[good.clone()]);
+        let saved = savePackage(&pack, &narrow(&t), std::slice::from_ref(&good));
         unsafe { let _ = DeleteFileW(&file.h()); }
         let mut n = Design::default();
-        let opened = openPackage(&pack, &mut other) && readDesign(&other, &mut n);
+        let opened = openPackage(&pack).is_some_and(|p| readDesign(&p.design(), &mut n));
         println!("design with pictures: {}", if saved && opened && n.image == good && n.drawing == good && unsafe { GetFileAttributesW(&file.h()) } != INVALID_FILE_ATTRIBUTES { "comes back whole" } else { "WRONG" });
         let all = readFile(&pack);
         for i in 0..200usize {
@@ -282,7 +331,7 @@ fn main() {
             for _ in 0..3 { let v = rand() as u8; let n = if i % 2 != 0 { 260 } else { bad.len() }; bad[rand() % n] = v; }
             if i % 3 == 0 { let n = rand() % bad.len(); bad.truncate(n); }
             writeFile(&pack, &bad);
-            openPackage(&pack, &mut other);
+            openPackage(&pack);
         }
         let mut fd = WIN32_FIND_DATAW::default();
         let mut temp = 0;

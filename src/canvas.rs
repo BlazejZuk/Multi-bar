@@ -10,7 +10,7 @@ use windows::Win32::System::Threading::{IsProcessorFeaturePresent, PROCESSOR_FEA
 
 pub fn wideSteps() -> bool {
     static can: OnceLock<bool> = OnceLock::new();
-    *can.get_or_init(|| unsafe { IsProcessorFeaturePresent(PROCESSOR_FEATURE_ID(40) /* PF_AVX2_INSTRUCTIONS_AVAILABLE */).as_bool() && GetEnvironmentVariableW(windows::core::w!("MULTIBAR_NARROW"), None) == 0 }) // for tests
+    *can.get_or_init(|| unsafe { IsProcessorFeaturePresent(PROCESSOR_FEATURE_ID(40) /* PF_AVX2_INSTRUCTIONS_AVAILABLE */).as_bool() && GetEnvironmentVariableW(windows::core::w!("RUSTYBAR_NARROW"), None) == 0 }) // for tests
 }
 #[target_feature(enable = "avx2")]
 unsafe fn blendWide(to: *mut u32, below: *const u32, above: *const u32, n: i32) -> i32 {
@@ -234,7 +234,7 @@ pub fn paint(&mut self, b: &mut BarView, s: &Scene, show: bool) -> RECT {
         let (l, r) = (max(x0, fxAt.left), min(x1, fxAt.right));
         if l >= r || y < fxAt.top || y >= fxAt.bottom { blendOver(out.offset(x0 as isize), under.offset(x0 as isize), front.offset(x0 as isize), x1 - x0); return; }
         if x0 < l { blendOver(out.offset(x0 as isize), under.offset(x0 as isize), front.offset(x0 as isize), l - x0); }
-        let line_ = line.get();
+        let mut line_ = line.get();
         if line_.len() < (r - l) as usize { line_.resize((r - l) as usize, 0); }
         blendOver(line_.as_mut_ptr(), under.offset(l as isize), fx.offset((y - fxAt.top) as isize * (fxAt.right - fxAt.left) as isize + (l - fxAt.left) as isize), r - l);
         blendOver(out.offset(l as isize), line_.as_ptr(), front.offset(l as isize), r - l);
@@ -243,38 +243,44 @@ pub fn paint(&mut self, b: &mut BarView, s: &Scene, show: bool) -> RECT {
 
     // What moves behind them
     let mut below = self.back_.as_ptr();
-    let mut dirty = RECT::default();
+    let (mut dirty, mut ready) = (RECT::default(), RECT::default()); // ready: all of it was just drawn
     let played = b.now * b.d.imageSpeed as f64 / 100.0;
     let same_ = b.d.show == 0 && b.d.rim == 0 && !self.image_.changes(played) && !self.drawing_.changes(b.now); // still the same frames
     if moving && (all || !self.shown_ || (show && !same_)) {
         let whole = rc(0, 0, W, H);
-        let mut in_ = intersect(&bar, &whole).unwrap_or_default(); // part of the bar can be outside while it changes its length
-        let area = in_;
+        let area = intersect(&bar, &whole).unwrap_or_default(); // part of the bar can be outside while it changes its length
         let edge = b.d.show == 0 && b.d.rim != 0 && !all && self.shown_ && b.d.image.empty() && b.d.drawing.empty() && self.mix_.len() == self.back_.len();
-        if edge { // only the light along the edge moves
-            let r = rimArea(b, in_.right - in_.left, in_.bottom - in_.top);
-            in_ = rc(r.left + in_.left, r.top + in_.top, r.right + in_.left, r.bottom + in_.top);
+        let mut pieces = vec![area];
+        if b.d.rim != 0 {
+            let mut lit = Vec::new();
+            for r in rimAreas(b, area.right - area.left, area.bottom - area.top, b.now) {
+                if let Some(r) = intersect(&rc(r.left + area.left, r.top + area.top, r.right + area.left, r.bottom + area.top), &area) { lit.push(r); }
+            }
+            if edge { // only the light along the edge moves: where it was and where it is
+                pieces = std::mem::take(&mut self.rim_.lit);
+                for r in &lit { joinRect(&mut pieces, *r); }
+            }
+            self.rim_.lit = lit;
         }
         if all || self.mix_.len() != self.back_.len() { self.mix_.clone_from(&self.back_); }
         else {
-            for y in in_.top..in_.bottom {
-                let from = y as usize * W as usize + in_.left as usize;
-                unsafe { std::ptr::copy_nonoverlapping(self.back_.as_ptr().add(from), self.mix_.as_mut_ptr().add(from), (in_.right - in_.left) as usize); }
-            }
+            for r in &pieces { for y in r.top..r.bottom {
+                let from = y as usize * W as usize + r.left as usize;
+                unsafe { std::ptr::copy_nonoverlapping(self.back_.as_ptr().add(from), self.mix_.as_mut_ptr().add(from), (r.right - r.left) as usize); }
+            } }
         }
         let a = ShowArea { px: self.mix_.as_mut_ptr().wrapping_add(area.top as usize * W as usize + area.left as usize), stride: W, w: area.right - area.left, h: area.bottom - area.top };
         if a.w > 0 && a.h > 0 {
             addPicture(&mut self.image_, &mut self.layer_, b, &a, &b.d.image, &layOf(b), b.d.imageOpacity, played);
             if b.d.show != 0 { paintShow(b, &a, b.now); }
             addPicture(&mut self.drawing_, &mut self.layer_, b, &a, &b.d.drawing, &layOfDrawing(b), b.d.drawingOpacity, b.now);
-            if b.d.rim != 0 { paintRim(b, &a, b.now); }
+            if b.d.rim != 0 { paintRim(b, &a, b.now, &mut self.rim_); }
         }
-        for y in in_.top..in_.bottom { lay(self.mix_.as_ptr(), y, in_.left, in_.right); }
-        dirty = in_;
+        for r in &pieces { for y in r.top..r.bottom { lay(self.mix_.as_ptr(), y, r.left, r.right); } dirty = union(&dirty, r); }
+        if pieces.len() == 1 { ready = dirty; }
         self.shown_ = true;
     }
     if moving { below = self.mix_.as_ptr(); }
-    let ready = dirty;
     for r in &spans {
         let part = if side { rc(0, r.0, W, r.1) } else { rc(r.0, 0, r.1, H) };
         let inside = intersect(&part, &ready).map_or(false, |both| if side { both.top == part.top && both.bottom == part.bottom } else { both.left == part.left && both.right == part.right });

@@ -3,7 +3,7 @@ use super::*;
 use crate::ui_h::*;
 use windows::Win32::System::SystemInformation::{GetLocalTime, GetTickCount64};
 use windows::Win32::UI::Controls::Dialogs::{GetOpenFileNameW, GetSaveFileNameW, OFN_FILEMUSTEXIST, OFN_NOCHANGEDIR, OFN_OVERWRITEPROMPT, OPENFILENAMEW};
-use windows::Win32::UI::Input::KeyboardAndMouse::VK_RETURN;
+use windows::Win32::UI::Input::KeyboardAndMouse::{VK_DOWN, VK_LEFT, VK_RETURN, VK_RIGHT, VK_UP};
 
 /// g_g-> where C++ does not ask whether it is there: a picture is being drawn
 fn gfx() -> &'static Graphics { gg().unwrap() }
@@ -27,14 +27,14 @@ impl Drop for HatchBrush { fn drop(&mut self) { unsafe { if !self.p.is_null() { 
 static g_popField: G<Option<&'static Field>> = G::new(None);
 static g_popList: G<Vec<WString>> = G::new(Vec::new());
 static g_popPick: G<Option<Box<dyn Fn(i32)>>> = G::new(None);
-static g_popScroll: G<i32> = G::new(0);
+pub(super) static g_popScroll: G<i32> = G::new(0);
 static g_popOn: G<i32> = G::new(0); // the entry that is chosen now
 static g_hue: G<f64> = G::new(0.0);
 static g_sat: G<f64> = G::new(0.0);
 static g_val: G<f64> = G::new(0.0);
 static g_alpha: G<i32> = G::new(0);
 
-fn openPop(p: Pop, by: &RECT, w: i32, h: i32) {
+pub(super) fn openPop(p: Pop, by: &RECT, w: i32, h: i32) {
     g_pop.set(p);
     let x = min(by.left, g_clientW.v() - w - px(8));
     let mut y = by.bottom + px(4);
@@ -105,6 +105,19 @@ fn setColour(c: Color) {
         *g_d.get().numMut(n) = ((max(c.GetA(), 1) as u32) << 24 | (c.GetR() as u32) << 16 | (c.GetG() as u32) << 8 | c.GetB() as u32) as i32;
     }
 }
+/// What somebody who can't see it would call it
+pub fn colourName(c: Color) -> WString {
+    let (r, g, b) = (c.GetR() as f64, c.GetG() as f64, c.GetB() as f64);
+    let (hi, lo) = (max(max(r, g), b), min(min(r, g), b));
+    if hi - lo < 28.0 { return tr(if hi > 235.0 { "White" } else if hi > 165.0 { "Light grey" } else if hi > 75.0 { "Grey" } else if hi > 20.0 { "Dark grey" } else { "Black" }); }
+    let d = hi - lo;
+    let h = 60.0 * if hi == r { (g - b) / d } else if hi == g { 2.0 + (b - r) / d } else { 4.0 + (r - g) / d };
+    let h = if h < 0.0 { h + 360.0 } else { h };
+    if hi < 90.0 { return tr(if h > 180.0 && h < 290.0 { "Dark blue" } else { "Dark colour" }); }
+    if d / hi < 0.5 && hi < 190.0 && (h < 45.0 || h > 340.0) { return tr("Brown"); }
+    tr(if h < 14.0 { "Red" } else if h < 38.0 { "Orange" } else if h < 65.0 { "Yellow" } else if h < 160.0 { "Green" } else if h < 190.0 { "Turquoise" } else if h < 215.0 { "Light blue" }
+       else if h < 245.0 { "Blue" } else if h < 290.0 { "Violet" } else if h < 345.0 { "Pink" } else { "Red" })
+}
 fn chequer(r: &RECT) {
     let b = HatchBrush::new(HatchStyleLargeCheckerBoard, Color::rgb(190, 190, 190), Color::rgb(240, 240, 240));
     gfx().FillRectangle(&b, r.left, r.top, r.right - r.left, r.bottom - r.top);
@@ -119,7 +132,19 @@ fn colourPop(r: &RECT) {
     let mut y = r.top + pad;
     let held = || g_in.get().down || g_in.get().released;
     let sv = rect(x, y, w, px(120));
-    if clicked(&sv) { g_active.set("sv".ws()); }
+    let percent = |v: f64| lround(v * 100.0);
+    label(f.label, "");
+    called("Strength of the colour and how bright it is");
+    stop(&sv, Role::Area, "", ws!("{}%, {}%", percent(g_sat.v()), percent(g_val.v())), false);
+    if hit(&sv) { hold(&sv, false); g_active.set("sv".ws()); }
+    let step = if g_in.get().shift { 0.1 } else { 0.02 };
+    let (dx, dy) = match keyOn(&sv) { VK_LEFT => (-step, 0.0), VK_RIGHT => (step, 0.0), VK_UP => (0.0, step), VK_DOWN => (0.0, -step), _ => (0.0, 0.0) };
+    if dx != 0.0 || dy != 0.0 {
+        g_sat.set(min(1.0, max(0.0, g_sat.v() + dx)));
+        g_val.set(min(1.0, max(0.0, g_val.v() + dy)));
+        setColour(fromHsv(g_hue.v(), g_sat.v(), g_val.v(), g_alpha.v()));
+        keyDone();
+    }
     if *g_active.get() == "sv" && held() {
         g_sat.set(min(1.0, max(0.0, (g_in.get().p.x - sv.left) as f64 / w as f64)));
         g_val.set(1.0 - min(1.0, max(0.0, (g_in.get().p.y - sv.top) as f64 / px(120) as f64)));
@@ -140,9 +165,13 @@ fn colourPop(r: &RECT) {
     gfx().DrawEllipse(&ring2, cx - px(7) as f32, cy - px(7) as f32, px(14), px(14));
     y += px(130);
     let hr = rect(x, y, w, px(14));
-    if clicked(&hr) { g_active.set("hue".ws()); }
-    if *g_active.get() == "hue" && held() {
-        g_hue.set(min(0.9999, max(0.0, (g_in.get().p.x - hr.left) as f64 / w as f64)));
+    called("Hue");
+    stop(&hr, Role::Area, "", ws!("{}\u{B0}", lround(g_hue.v() * 360.0)), false);
+    if hit(&hr) { hold(&hr, false); g_active.set("hue".ws()); }
+    let turn = match keyOn(&hr) { VK_LEFT | VK_DOWN => -1.0, VK_RIGHT | VK_UP => 1.0, _ => 0.0 } * if g_in.get().shift { 10.0 } else { 1.0 } / 360.0;
+    if turn != 0.0 { keyDone(); }
+    if turn != 0.0 || (*g_active.get() == "hue" && held()) {
+        g_hue.set(min(0.9999, max(0.0, if turn != 0.0 { g_hue.v() + turn } else { (g_in.get().p.x - hr.left) as f64 / w as f64 })));
         if g_sat.v() < 0.02 { g_sat.set(0.7); } // on grey the hue would seem to do nothing
         if g_val.v() < 0.05 { g_val.set(0.7); }
         setColour(fromHsv(g_hue.v(), g_sat.v(), g_val.v(), g_alpha.v()));
@@ -160,20 +189,25 @@ fn colourPop(r: &RECT) {
     if hasAlpha(f) {
         say("Strength", &rect(x, y, px(70), px(22)), g_look.get().dim, 0, 12.0, false, false);
         let mut v = mulDiv(g_alpha.v(), 100, 255);
+        called("Strength");
         if slider("alpha", &rect(x + px(66), y, w - px(66), px(22)), &mut v, 1, 100) { g_alpha.set(mulDiv(v, 255, 100)); setColour(fromHsv(g_hue.v(), g_sat.v(), g_val.v(), g_alpha.v())); }
         y += px(28);
     }
     const swatch: [u32; 16] = [0xFFFFFFFF, 0xFFC8CCD4, 0xFF7B8190, 0xFF202020, 0xFF000000, 0xFFE5484D, 0xFFF76B15, 0xFFFFC53D,
                                0xFF46A758, 0xFF12A594, 0xFF0090FF, 0xFF3E63DD, 0xFF6E56CF, 0xFFD6409F, 0xFF8D6E63, 0xFF0B1026];
     let cell = w / 8;
+    let all = together();
     for i in 0..16i32 {
         let q = rect(x + i % 8 * cell + px(2), y + i / 8 * px(24) + px(2), cell - px(4), px(20));
         let c = colourOf(swatch[i as usize] as i32);
         box_(&q, 4.0, c);
         outline(&q, 4.0, if inside(&q) { g_look.get().accent } else { g_look.get().line }, 1.0);
+        called(colourName(c));
         if clicked(&q) { let a = g_alpha.v(); toHsv(c); g_alpha.set(if hasAlpha(f) { a } else { 255 }); setColour(fromHsv(g_hue.v(), g_sat.v(), g_val.v(), g_alpha.v())); }
     }
+    drop(all);
     y += px(56);
+    called("Colour as a number");
     let now = if g_d.get().num(num) != 0 { colourOf(g_d.get().num(num)) } else { autoColour(f) };
     let mut t = ws!("#{:02X}{:02X}{:02X}", now.GetR(), now.GetG(), now.GetB());
     if textBox("hex", &rect(x, y, px(92), px(28)), &mut t, false, "", 0) {
@@ -204,7 +238,7 @@ fn listPop(r: &RECT) {
         static grabbed: G<i32> = G::new(0);
         let grab = rc(track.left - px(3), track.top, r.right, track.bottom);
         let mut bar = rc(track.left, by, track.right - px(1), by + bh);
-        if clicked(&grab) { g_active.set("poplist".ws()); let y = g_in.get().p.y; grabbed.set(if y >= by && y < by + bh { y - by } else { bh / 2 }); }
+        if hit(&grab) { g_active.set("poplist".ws()); let y = g_in.get().p.y; grabbed.set(if y >= by && y < by + bh { y - by } else { bh / 2 }); }
         if dragged() {
             g_popScroll.set(max(0, min(mulDiv(g_in.get().p.y - grabbed.v() - track.top, all - high, max(1, th - bh)), all - high)));
             bar.top = track.top + mulDiv(th - bh, g_popScroll.v(), all - high);
@@ -217,32 +251,37 @@ fn listPop(r: &RECT) {
     let old = Region::new();
     gfx().GetClip(&old);
     gfx().IntersectClip(Rect::new(r.left, r.top + px(4), r.right - r.left, high));
-    let mut hit = -1;
-    let mut i = g_popScroll.v() / row;
+    let mut chosen = -1;
+    let _all = together();
+    let mut i = 0;
     while i < g_popList.get().len() as i32 {
         let q = rect(r.left + px(4), r.top + px(4) + i * row - g_popScroll.v(), right - r.left - px(4), row);
-        if q.top > r.bottom { break; }
+        if away(&q) { i += 1; continue; }
+        stop(&q, Role::Item, &g_popList.get()[i as usize], "", i == g_popOn.v());
         if inside(&q) && !dragged() { box_(&q, 4.0, g_look.get().cardHot); }
         if i == g_popOn.v() { box_(&rect(q.left, (q.top + q.bottom) / 2 - px(8), px(3), px(16)), 1.0, g_look.get().accent); }
         let t = rc(q.left + px(8), q.top, q.right - px(8), q.bottom);
         say(&g_popList.get()[i as usize], &t, g_look.get().text, 0, 13.0, i == g_popOn.v(), false);
-        if clicked(&q) && !dragged() { hit = i; }
+        if clicked(&q) && !dragged() { chosen = i; }
         i += 1;
     }
     gfx().SetClipRegion(&old);
     // taken out, because it may open the next list; openList puts in a new one every time
-    if hit >= 0 { g_pop.set(Pop::None); if let Some(pick) = g_popPick.get().take() { pick(hit); } g_again.set(true); }
+    if chosen >= 0 { g_pop.set(Pop::None); let pick = g_popPick.take(); if let Some(pick) = pick { pick(chosen); } g_again.set(true); }
 }
 pub(super) fn popFrame() {
     let r = g_popRc.v();
-    let mut shade = r;
-    inflate(&mut shade, px(4), px(4));
-    box_(&shade, 10.0, Color::argb(60, 0, 0, 0));
+    for (out, dark) in [(5, 14), (3, 20), (1, 30)] { // a soft shadow
+        let mut shade = r;
+        inflate(&mut shade, px(out), px(out));
+        box_(&shade, 8.0 + out as f64, Color::argb(dark, 0, 0, 0));
+    }
     box_(&r, 8.0, g_look.get().card);
     outline(&r, 8.0, g_look.get().line, 1.0);
     g_clip.set(r);
-    if g_pop.v() == Pop::Colour { colourPop(&r); }
-    else { listPop(&r); }
+    g_inPop.set(true);
+    match g_pop.v() { Pop::Colour => colourPop(&r), Pop::Help => helpPop(&r), _ => listPop(&r) }
+    g_inPop.set(false);
 }
 
 // ---- pages ----------------------------------------------------------------------------------
@@ -278,16 +317,16 @@ pub fn finds(text: impl Ws) -> bool { // every word somebody looks for is somewh
     }
     true
 }
-fn found(f: &Field, byPage: bool) -> bool { // every word has to be somewhere in its texts
-    let more: [(Num, &str); 31] = [
+fn found(f: &Field, byPage: bool, byHelp: bool) -> bool { // every word has to be somewhere in its texts
+    let more: [(Num, &str); 33] = [
         (num!(opacity), "transparent transparency see-through glass"), (num!(height), "height size"), (num!(length), "width"),
         (num!(away), "floating gap margin"), (num!(gradient), "gradient"), (num!(appBox), "border frame tile card button style"), (num!(hoverStyle), "hover animation zoom"),
         (num!(smooth), "animation"), (num!(group), "combine group"), (num!(mark), "indicator underline"), (num!(autoHide), "autohide auto-hide"),
         (num!(border), "border"), (num!(mode), "theme"), (num!(hours), "am pm"), (num!(percent), "percent"), (num!(labels), "labels text"),
-        (num!(show), "animated background moving wallpaper aurora matrix equalizer music visualizer stars space christmas winter"), (num!(rim), "glow border outline ring"), (num!(follow), "cursor interactive animation glow trail pet"),
+        (num!(show), "animated background moving wallpaper aurora matrix equalizer music visualizer stars space christmas winter"), (num!(rim), "glow border outline ring"), (num!(follow), "cursor interactive animation glow trail pet cat frog rusty kumek"),
         (num!(motion), "animation smooth spring speed"), (num!(arrive), "animation open"), (num!(starting), "animation launch loading jump"),
         (num!(attention), "animation flash blink"), (num!(press), "animation click"), (num!(clickShow), "click effect interactive empty space fireworks explosion splash party animation"), (num!(clickHue), "click effect"), (num!(showPower), "animation background brightness"),
-        (num!(showSpeed), "animation background"), (num!(show1), "animation background"), (num!(show2), "animation background"), (num!(rest), "battery laptop")];
+        (num!(showSpeed), "animation background"), (num!(show1), "animation background"), (num!(show2), "animation background"), (num!(rest), "battery laptop"), (num!(daily), "random shuffle every day start pc boot"), (num!(dailyStart), "random shuffle start pc boot")];
     let mut all = w(f.label) + " " + if byPage { f.page } else { "" };
     if f.type_ == FieldType::Choice { all += " "; all += f.choices; }
     for m in more.iter() { if is(f, m.0) { all += " "; all += m.1; } }
@@ -295,6 +334,7 @@ fn found(f: &Field, byPage: bool) -> bool { // every word has to be somewhere in
     all += tr(f.label);
     if byPage { all += " "; all += tr(f.page); }
     if f.type_ == FieldType::Choice { all += " "; all += tr(f.choices); } // English words work as well
+    if byHelp { if let Some(e) = crate::explain::explained(f.key) { for t in [e.short, e.long] { all += " "; all += t; all += " "; all += tr(t); } } }
     finds(all)
 }
 pub(super) fn openPage(n: i32) { g_section.set(Section::Designer); g_page.set(n); g_scroll.set(0); g_scrollAt.set(0.0); g_focus.get().clear(); g_find.get().clear(); g_again.set(true); }
@@ -320,9 +360,11 @@ unsafe extern "system" fn oneFont(l: *const LOGFONTW, _: *const TEXTMETRICW, kin
     if face[0] != b'@' as u16 && kind & TRUETYPE_FONTTYPE != 0 { (*(p.0 as *mut Vec<WString>)).push(WString::upTo0(face)); }
     1
 }
-fn fontNames() -> &'static mut Vec<WString> {
-    static v: G<Vec<WString>> = G::new(Vec::new());
-    if !v.get().is_empty() { return v.get(); }
+fn fontNames() -> &'static [WString] {
+    static v: std::sync::OnceLock<Vec<WString>> = std::sync::OnceLock::new();
+    v.get_or_init(fontsNow)
+}
+fn fontsNow() -> Vec<WString> {
     let mut all: Vec<WString> = Vec::new();
     unsafe {
         let dc = GetDC(None);
@@ -334,8 +376,7 @@ fn fontNames() -> &'static mut Vec<WString> {
     all.sort();
     all.dedup();
     if all.is_empty() { all.push(w("Segoe UI")); }
-    v.set(all);
-    v.get()
+    all
 }
 pub fn pickFile(owner: HWND, save: bool, filter: &str, ext: &str, path: &mut WString) -> bool {
     let mut f = [0u16; 1024];
@@ -375,6 +416,7 @@ fn arrow(cx: i32, cy: i32) { // of a list that opens downwards
 
 pub fn chooser(r: &RECT, names: &[WString], on: i32, pick: Box<dyn Fn(i32)>) { // shows the choice and opens the list
     let on = max(0, min(names.len() as i32 - 1, on));
+    stop(r, Role::List, "", tr(&names[on as usize]), false);
     box_(r, 5.0, g_look.get().field);
     outline(r, 5.0, if inside(r) { g_look.get().dim } else { g_look.get().line }, 1.0);
     say(&names[on as usize], &rc(r.left + px(10), r.top, r.right - px(24), r.bottom), g_look.get().text, 0, 12.0, false, false);
@@ -382,15 +424,20 @@ pub fn chooser(r: &RECT, names: &[WString], on: i32, pick: Box<dyn Fn(i32)>) { /
     if clicked(r) { openList(r, names.to_vec(), on, pick); }
 }
 pub fn heading(r: &RECT, y: i32, t: impl Ws, about: impl Ws) -> i32 {
-    let about = about.ws();
-    say(t, &rect(r.left + px(2), y + px(6), r.right - r.left, px(24)), g_look.get().text, 0, 14.0, true, false);
+    let (t, about) = (t.ws(), about.ws());
+    words(&rect(r.left, y, r.right - r.left, px(if about.empty() { 36 } else { 54 })), &t, &about);
+    label("", "");
+    say(&t, &rect(r.left + px(2), y + px(6), r.right - r.left, px(24)), g_look.get().text, 0, 14.0, true, false);
     if about.empty() { return px(36); }
     say(about, &rect(r.left + px(2), y + px(28), r.right - r.left - px(4), px(20)), g_look.get().dim, 0, 12.0, false, false);
     px(54)
 }
 pub fn card(r: &RECT, t: impl Ws, about: impl Ws, icon: BitmapPtr) -> RECT { // a row with a title; returns the space at its right end
-    let about = about.ws();
+    let (t, about, key) = (t.ws(), about.ws(), cardKey());
+    if key.is_empty() { label(&t, &about); } else { label(&t, if about.empty() { aboutOf(key) } else { tr(&about) + " " + aboutOf(key) }); }
+    explains(key);
     box_(r, 8.0, if inside(r) { g_look.get().cardHot } else { g_look.get().card });
+    if g_plain.v() { outline(r, 8.0, g_look.get().line, 1.0); }
     let mut x = r.left + px(14);
     let mid = (r.top + r.bottom) / 2;
     if let Some(icon) = &icon {
@@ -398,30 +445,61 @@ pub fn card(r: &RECT, t: impl Ws, about: impl Ws, icon: BitmapPtr) -> RECT { // 
         x += px(40);
     }
     let right = rc(max(x, r.right - px(14) - max(px(220), (r.right - r.left) * 2 / 5)), mid - px(15), r.right - px(14), mid + px(15));
-    let words = rc(x, r.top, right.left - px(10), r.bottom);
-    if about.empty() { say(t, &words, g_look.get().text, 0, 13.0, false, false); }
+    let words = rc(x, r.top, right.left - px(10) - if key.is_empty() { 0 } else { px(kMark) }, r.bottom);
+    if !key.is_empty() { helpMark(key, &t, min(words.right, words.left + widthOf(&t, 13.0, false) + px(4)), if about.empty() { mid } else { mid - px(9) }, r); }
+    if about.empty() { say(&t, &words, g_look.get().text, 0, 13.0, false, false); }
     else {
-        say(t, &rc(words.left, mid - px(20), words.right, mid + px(1)), g_look.get().text, 0, 13.0, false, false);
+        say(&t, &rc(words.left, mid - px(20), words.right, mid + px(1)), g_look.get().text, 0, 13.0, false, false);
         say(about, &rc(words.left, mid - px(1), words.right, mid + px(19)), g_look.get().dim, 0, 11.0, false, false);
     }
     right
 }
 
-fn worksNow(f: &Field) -> bool { f.when.map_or(true, |when| when(g_d.get())) } // !f.when || f.when(g_d)
-fn fieldRow(f: &'static Field, r: &RECT) {
+fn worksNow(f: &Field) -> bool { f.when.map_or(true, |when| when(&g_d.get())) } // !f.when || f.when(g_d)
+// With one monitor some settings have nothing to do. They stay visible in grey and keep what was chosen, for when another one is connected.
+pub fn alone() -> bool { g_monitors.get().len() < 2 }
+fn needsTwo(f: &Field) -> bool { [num!(allMonitors), num!(desktopOne), num!(startOn), num!(bring), num!(comeback), num!(none)].iter().any(|n| is(f, *n)) }
+static g_resting: G<Option<(POINT, bool)>> = G::new(None); // the mouse, while it is kept away from what rests
+/// Only the "?" is not at rest: it gets the mouse for a moment. False when nothing rests, and then there is nothing to give back.
+pub(super) fn realMouse(on: bool) -> bool {
+    let Some(kept) = g_resting.v() else { return false };
+    let mut i = g_in.get();
+    if on { (i.p, i.pressed) = kept; }
+    else { g_resting.set(Some((i.p, i.pressed))); i.p = pt(-1000, -1000); i.pressed = false; }
+    true
+}
+pub fn resting(r: &RECT, draw: impl FnOnce()) { // drawn as always, but out of reach
+    let right = { let mut i = g_in.get(); g_resting.set(Some((i.p, i.pressed))); i.p = pt(-1000, -1000); i.pressed = false; std::mem::take(&mut i.right) };
+    let was = restingStops(true);
+    draw();
+    restingStops(was);
+    if let Some((p, pressed)) = g_resting.take() { let mut i = g_in.get(); i.p = p; i.pressed = pressed; i.right = right; }
+    let bg = g_look.v().bg;
+    box_(r, 8.0, Color::argb(125, bg.GetR(), bg.GetG(), bg.GetB()));
+    if hit(r) { note("This needs a second monitor. What you chose stays as it is."); }
+}
+fn fieldRow(f: &'static Field, r: &RECT) { if alone() && needsTwo(f) { resting(r, || fieldRowNow(f, r)); } else { fieldRowNow(f, r); } }
+fn fieldRowNow(f: &'static Field, r: &RECT) {
     static standard: L<Design> = L::new(Design::default);
     let id = w(f.key);
     box_(r, 8.0, if inside(r) { g_look.get().cardHot } else { g_look.get().card });
+    if g_plain.v() { outline(r, 8.0, g_look.get().line, 1.0); }
+    label(f.label, if worksNow(f) { aboutOf(f.key) } else { tr("Needs another setting first") + ". " + aboutOf(f.key) });
+    explains(f.key);
     let pad = px(14);
     let mid = (r.top + r.bottom) / 2;
     let wide = r.right - r.left;
     let changed = if let Some(n) = f.num { g_d.get().num(n) != standard.get().num(n) } else { f.str.map_or(false, |s| g_d.get().txt(s) != standard.get().txt(s)) };
     let mut control = min(px(220), wide / 2);
     let named = widthOf(f.label, 13.0, false) + px(4);
-    if f.type_ != FieldType::Toggle { control = min(control, max(px(176), wide - 2 * pad - px(8) - named)); } // a long name gets a little of its room
+    if f.type_ != FieldType::Toggle { control = min(control, max(px(176), wide - 2 * pad - px(8) - px(kMark) - named)); } // a long name gets a little of its room
     let mut label = rc(r.left + pad, r.top, r.right - pad - control - px(8), r.bottom);
     let c = rc(r.right - pad - control, mid - px(14), r.right - pad, mid + px(14));
     if f.type_ == FieldType::Toggle { label.right = r.right - pad - px(46); }
+    let under = !g_find.get().empty() || (is(f, num!(blur)) && g_d.get().blur != 0 && !blurs(&g_d.get())) || (alone() && needsTwo(f)); // there is a second line
+    label.right -= px(kMark);
+    let two = !under && widthOf(f.label, 12.0, false) > label.right - label.left; // it does not fit into one line
+    helpMark(f.key, f.label, if two { label.right } else { min(label.right, label.left + named) }, if under { (label.top + mid) / 2 + px(4) } else { mid }, r);
     if changed {
         let reset = rc(r.left + px(3), mid - px(8), r.left + px(13), mid + px(8));
         let mut dot = rc(r.left + px(5), mid - px(3), r.left + px(11), mid + px(3));
@@ -429,16 +507,21 @@ fn fieldRow(f: &'static Field, r: &RECT) {
         inflate(&mut dot, more, more);
         box_(&dot, 5.0, g_look.get().accent); // a changed setting; click the dot to undo just this one
         if inside(&reset) { note("Click the dot to go back to the standard value."); }
+        called(tr1("%1: back to the standard value", tr(f.label)));
         if clicked(&reset) {
             if let Some(n) = f.num { *g_d.get().numMut(n) = standard.get().num(n); }
             else if let Some(s) = f.str { *g_d.get().txtMut(s) = standard.get().txt(s).clone(); }
             return;
         }
     }
-    if g_find.get().empty() && is(f, num!(blur)) && g_d.get().blur != 0 && !blurs(g_d.get()) {
+    if g_find.get().empty() && is(f, num!(blur)) && g_d.get().blur != 0 && !blurs(&g_d.get()) {
         say(f.label, &rc(label.left, label.top + px(4), label.right, mid + px(4)), g_look.get().text, 0, 13.0, false, false);
         say("\u{201C}Transparency effects\u{201D} are off in Windows, so nothing blurs", &rc(label.left, mid, label.right, r.bottom - px(3)), g_look.get().dim, 0, 11.0, false, false);
-    } else if g_find.get().empty() { say(f.label, &label, g_look.get().text, 0, if named > label.right - label.left { 12.0 } else { 13.0 }, false, false); }
+    } else if g_find.get().empty() && alone() && needsTwo(f) {
+        say(f.label, &rc(label.left, label.top + px(4), label.right, mid + px(4)), g_look.get().text, 0, 13.0, false, false);
+        say("With two or more monitors", &rc(label.left, mid, label.right, r.bottom - px(3)), g_look.get().dim, 0, 11.0, false, false);
+    } else if two { say(f.label, &rc(label.left, mid - px(16), label.right, mid + px(17)), g_look.get().text, 0, 11.5, false, true); }
+    else if !under { say(f.label, &label, g_look.get().text, 0, if named > label.right - label.left { 12.0 } else { 13.0 }, false, false); }
     else { // among the results it says where it belongs, and a setting that has no effect now leads to its page
         let now = worksNow(f);
         if !now { label.right = r.right - pad; }
@@ -452,14 +535,16 @@ fn fieldRow(f: &'static Field, r: &RECT) {
     match f.type_ {
         FieldType::Toggle => {
             let Some(num) = f.num else { return };
-            if toggle(&rc(r.left + px(16), r.top, r.right - pad, r.bottom), g_d.get().num(num) != 0) { let v = g_d.get().numMut(num); *v = (*v == 0) as i32; }
+            if toggle(&rc(r.left + px(16), r.top, r.right - pad, r.bottom), g_d.get().num(num) != 0) { let mut d = g_d.get(); let v = d.numMut(num); *v = (*v == 0) as i32; }
         }
         FieldType::Number => {
             let Some(num) = f.num else { return };
             let (lo, hi) = (f.lo, f.hi);
             let s = rc(c.left, c.top, c.right - px(62), c.bottom);
             let n = rc(c.right - px(56), c.top, c.right, c.bottom);
+            stop(&s, Role::Slider, "", ws!("{}", g_d.get().num(num)) + if f.choices.starts_with('%') { "" } else { " " } + f.choices, false);
             slider(&id, &s, g_d.get().numMut(num), lo, hi);
+            called(tr1("%1 as a number", tr(f.label)));
             let mut t = ws!("{}", g_d.get().num(num));
             if *g_focus.get() != &id + "#" { if !f.choices.starts_with('%') { t += " "; } t += f.choices; }
             if textBox(&id + "#", &n, &mut t, false, "", 1) && t.toi() != 0 { *g_d.get().numMut(num) = max(lo, min(hi, t.toi())); }
@@ -489,7 +574,8 @@ fn fieldRow(f: &'static Field, r: &RECT) {
             let b = SolidBrush::new(now);
             gfx().FillRectangle(&b, q.left, q.top, q.right - q.left, q.bottom - q.top);
             let hex = ws!("#{:02X}{:02X}{:02X}", now.GetR(), now.GetG(), now.GetB());
-            say(if own { hex } else { w("Automatic") }, &rc(q.right + px(8), s.top, s.right, s.bottom), if own { g_look.get().text } else { g_look.get().dim }, 0, 12.0, false, false);
+            say(if own { hex.clone() } else { w("Automatic") }, &rc(q.right + px(8), s.top, s.right, s.bottom), if own { g_look.get().text } else { g_look.get().dim }, 0, 12.0, false, false);
+            stop(&s, Role::List, "", if own { &colourName(now) + ", " + &hex } else { tr("Automatic") }, false);
             if clicked(&s) {
                 g_popField.set(Some(f));
                 toHsv(now);
@@ -503,6 +589,7 @@ fn fieldRow(f: &'static Field, r: &RECT) {
             let more = rc(c.right - px(28), c.top, c.right, c.bottom);
             let s = rc(c.left, c.top, more.left - px(6), c.bottom);
             textBox(&id, &s, g_d.get().txtMut(str), true, "Program, file, folder or address", 0);
+            called(tr1("%1: choose a file", tr(f.label)));
             if button("\u{2026}", &more, false, true) {
                 g_later.set(Some(Box::new(move || {
                     let mut p = WString::new();
@@ -516,10 +603,11 @@ fn fieldRow(f: &'static Field, r: &RECT) {
             if !g_d.get().txt(str).empty() {
                 let x = rc(c.right - px(28), c.top, c.right, c.bottom);
                 s.right = x.left - px(6);
+                called(tr1("%1: take it away", tr(f.label)));
                 if button("\u{D7}", &x, false, true) { g_d.get().txtMut(str).clear(); return; }
             }
-            let v = g_d.get().txt(str);
-            if button(if v.empty() { w("Choose\u{2026}") } else { pictureTitle(v) }, &s, false, true) { choosePicture(str); }
+            let v = g_d.get().txt(str).clone();
+            if button(if v.empty() { w("Choose\u{2026}") } else { pictureTitle(&v) }, &s, false, true) { choosePicture(str); }
         }
         FieldType::FontName => {
             let Some(str) = f.str else { return };
@@ -527,17 +615,18 @@ fn fieldRow(f: &'static Field, r: &RECT) {
             outline(&c, 5.0, if inside(&c) { g_look.get().dim } else { g_look.get().line }, 1.0);
             say(g_d.get().txt(str), &rc(c.left + px(10), c.top, c.right - px(24), c.bottom), g_look.get().text, 0, 12.0, false, false);
             arrow(c.right - px(13), mid);
+            stop(&c, Role::List, "", g_d.get().txt(str), false);
             if clicked(&c) {
                 let all = fontNames();
                 let at = all.iter().position(|n| n == g_d.get().txt(str)).unwrap_or(all.len()) as i32;
-                openList(&c, all.clone(), at, Box::new(|i| g_d.get().font = fontNames()[i as usize].clone()));
+                openList(&c, all.to_vec(), at, Box::new(|i| g_d.get().font = fontNames()[i as usize].clone()));
             }
         }
         FieldType::Parts => {}
     }
 }
 fn shownNow(f: &Field) -> bool {
-    !is(f, num!(show)) && !is(f, num!(follow)) && (!is(f, num!(none)) || !g_target.get().empty()) && (!forAll(f) || g_target.get().empty()) && worksNow(f)
+    !is(f, num!(show)) && !is(f, num!(follow)) && !is(f, num!(clickShow)) && (!is(f, num!(none)) || !g_target.get().empty()) && (!forAll(f) || g_target.get().empty()) && worksNow(f)
 }
 pub fn fieldsOf(page: &str) -> Vec<&'static Field> { // those that have an effect now
     let mut v = Vec::new();
@@ -563,7 +652,7 @@ pub fn fieldList(r: &RECT, y: i32, v: &[&'static Field], left: i32) -> i32 {
     for f in v.iter().copied() {
         let col = (n >= left) as i32;
         let q = rect(r.left + col * (w + gap), y + (n - col * left) * (h + gap), w, h);
-        if q.bottom > g_clip.v().top && q.top < g_clip.v().bottom { fieldRow(f, &q); }
+        if !away(&q) { fieldRow(f, &q); }
         n += 1;
     }
     rows * (h + gap)
@@ -571,10 +660,10 @@ pub fn fieldList(r: &RECT, y: i32, v: &[&'static Field], left: i32) -> i32 {
 pub fn fieldsPage(r: &RECT, y: i32, left: i32) -> i32 { // the page of the designer that is open; left: how many go in the left column
     if g_find.get().empty() { return fieldList(r, y, &fieldsOf(kPages[g_page.v() as usize]), left); }
     let mut v: Vec<&'static Field> = Vec::new();
-    for byPage in [false, true] { // the names of pages count only when nothing else fits
+    for (byPage, byHelp) in [(false, false), (true, false), (true, true)] { // the names of pages and then the explanations count only when nothing else fits
         if !v.is_empty() { break; }
         for f in designFields() {
-            if f.type_ != FieldType::Parts && (!is(f, num!(none)) || !g_target.get().empty()) && (!forAll(f) || g_target.get().empty()) && found(f, byPage) { v.push(f); }
+            if f.type_ != FieldType::Parts && (!is(f, num!(none)) || !g_target.get().empty()) && (!forAll(f) || g_target.get().empty()) && found(f, byPage, byHelp) { v.push(f); }
         }
     }
     // best first: named so, then the others, then those without effect now
@@ -591,7 +680,7 @@ pub fn fieldsPage(r: &RECT, y: i32, left: i32) -> i32 { // the page of the desig
 fn ownEmpty(n: i32) -> bool { let o = ownPart(n); let d = g_d.get(); d.txt(o.text).empty() && d.txt(o.picture).empty() && d.txt(o.open).empty() }
 fn showOwn(n: i32) { // on the bar, unless it is there
     let k = if n == 0 { Kind::Own1 } else if n == 1 { Kind::Own2 } else { Kind::Own3 };
-    if hasPart(g_d.get(), k) { return; }
+    if hasPart(&g_d.get(), k) { return; }
     let mut v = partsOf(&g_d.get().right);
     let mut at = 0; // behind the own parts that are there already
     for i in 0..v.len() { if ownIndex(v[i]) >= 0 { at = i + 1; } }
@@ -631,7 +720,8 @@ pub(super) fn ownPage(r: &RECT, y: i32) -> i32 {
 static g_iconRound: G<i32> = G::new(0);
 pub fn iconsChanged() {
     *g_iconRound.get() += 1;
-    for n in 0..g_apps.get().len() {
+    let count = g_apps.get().len();
+    for n in 0..count {
         let app = g_apps.get()[n].app.clone();
         if !app.target.isAt(0, 8, "pretend\\") { let i = appIcon(&app, 96); if i.is_some() { g_apps.get()[n].icon = i; } }
     }
@@ -639,14 +729,14 @@ pub fn iconsChanged() {
 }
 
 fn cardScene(d: &Design) -> Scene {
-    let wins = std::mem::take(g_wins.get());
+    let wins = g_wins.put(Vec::new());
     let front = g_front.v();
     let extras = g_extras.v();
     g_extras.set(false);
     let n = g_apps.get().len() as i32;
     let name = |i: i32| g_apps.get()[i as usize].app.name.clone();
     openWindow(1 % n, name(1 % n), 0.0, 0.0, 1.0, 1.0);
-    let id = openWindow(2 % n, name(2 % n), 0.0, 0.0, 1.0, 1.0).id;
+    let id = openWindow(2 % n, name(2 % n), 0.0, 0.0, 1.0, 1.0);
     g_front.set(id);
     let mut s = fakeScene(d);
     let most = if d.labels != 0 { 3 } else { 5 };
@@ -657,18 +747,19 @@ fn cardScene(d: &Design) -> Scene {
     let mut byWindow: BTreeMap<usize, ItemLook> = BTreeMap::new();
     for (i, k) in s.apps.iter().zip(looks) { if !i.hwnd.0.is_null() { byWindow.insert(i.hwnd.0 as usize, k); } }
     s.look = Some(Rc::new(move |i: &Item, size: i32| match byWindow.get(&(i.hwnd.0 as usize)) { Some(k) if !i.hwnd.0.is_null() => k.clone(), _ => fakeLook(i, size) }));
-    g_wins.set(wins);
+    g_wins.put(wins);
     g_front.set(front);
     g_extras.set(extras);
     s
 }
 pub fn lives(r: &RECT, draw: Rc<dyn Fn(bool) -> bool>, keen: Option<Rc<dyn Fn() -> bool>>) {
-    let one = Alive { r: *r, clip: g_clip.v(), draw, keen };
+    let one = Alive { r: *r, clip: g_clip.v(), draw, keen, pop: g_inPop.v() };
     for a in g_alive.get().iter_mut() { if sameRect(&a.r, r) { *a = one; return; } }
     g_alive.get().push(one);
 }
 pub(super) fn playAlive() -> bool { // true while one of them follows the mouse
-    if g_alive.get().is_empty() || g_pop.v() != Pop::None || g_held.get().kind != Kind::None { return false; }
+    if g_alive.get().is_empty() || g_held.get().kind != Kind::None { return false; }
+    let pop = g_pop.v() != Pop::None; // what is under a pop-up stands still
     g_now.set(seconds());
     let due = g_now.v() - g_aliveAt.v() >= kAlivePause - 0.002;
     let mut keen = false;
@@ -678,6 +769,7 @@ pub(super) fn playAlive() -> bool { // true while one of them follows the mouse
     while i < g_alive.get().len() {
         let a = g_alive.get()[i].clone(); // a copy, so that nothing holds on to the list meanwhile
         i += 1;
+        if a.pop != pop || tipOver(&a.r) { continue; }
         let follows = a.keen.as_ref().map_or(false, |k| k());
         if !follows && !due { continue; }
         g_clip.set(a.clip);
@@ -707,67 +799,73 @@ fn stepCard(c: &mut Card, r: &RECT, due: bool) -> bool {
     if c.v.fxLive || answers(&c.v.d) { c.busy |= stepEffects(&mut c.v, true) < 1e8; }
     !isEmpty(&c.canvas.paint(&mut c.v, &c.s, moves))
 }
+fn newCard(d: &Design, w: i32, h: i32, dpi: u32, most: usize) -> Card { // most: how many apps
+    let mut card = Card::default();
+    let c = &mut card;
+    let v = &mut c.v;
+    v.d = d.clone();
+    v.theme = themeOf(d);
+    v.dpi = dpi;
+    c.s = cardScene(d);
+    c.s.apps.truncate(most);
+    let side = d.edge >= 2;
+    let (thick, gap) = (v.px(d.height), v.px(d.away));
+    v.space = if side { h } else { w };
+    v.size = sz(if side { thick } else { w }, if side { h } else { thick });
+    let space = v.space;
+    layoutBar(v, &c.s, space);
+    if d.labels != 0 && !side { // a name that would be cut looks worse than the icon alone
+        let mut again = false;
+        for i in &v.items {
+            if i.kind != Kind::Window || !i.wide { continue; }
+            let title = c.s.look.as_ref().map(|look| look(i, 0).title).unwrap_or_default();
+            if measure(title, &d.font, (d.fontSize as u32).wrapping_mul(v.dpi) as f32 / 96.0, d.bold != 0).Width <= (i.rc.right - i.rc.left - v.px(d.icon) - v.px(24)) as f32 { continue; }
+            for a in c.s.apps.iter_mut() { if a.hwnd == i.hwnd { a.wide = false; } }
+            again = true;
+        }
+        if again { layoutBar(v, &c.s, space); }
+    }
+    v.from = (v.space - if side { v.size.cy } else { v.size.cx }) / 2;
+    settleBar(v, &c.s);
+    restBar(v);
+    c.moves = movesBehind(d);
+    v.now = g_now.v();
+    c.canvas.paint(v, &c.s, true);
+    let bar = c.canvas.bar();
+    c.x = if side { (if d.edge == 2 { gap } else { w - gap - thick }) - bar.left } else { 0 };
+    c.y = if side { 0 } else { (if d.edge == 1 { gap } else { h - gap - thick }) - bar.top };
+    card
+}
+static g_walls: G<BTreeMap<WString, Rc<Vec<u32>>>> = G::new(BTreeMap::new()); // the desktop behind the cards, one for each size
+fn wallOf(size: &WString, w: i32, h: i32) -> Rc<Vec<u32>> {
+    let kept = g_walls.get().get(size).cloned();
+    kept.unwrap_or_else(|| {
+        let mut px = vec![0u32; w as usize * h as usize];
+        {
+            let canvas = Bitmap::over(w, h, w * 4, PixelFormat32bppPARGB, px.as_mut_ptr());
+            let g = Graphics::fromImage(&canvas);
+            g.SetSmoothingMode(SmoothingModeAntiAlias);
+            g.SetInterpolationMode(InterpolationModeHighQualityBicubic);
+            drawWallNow(&g, &rc(0, 0, w, h));
+        }
+        let k = Rc::new(px);
+        g_walls.get().insert(size.clone(), k.clone());
+        k
+    })
+}
 pub fn drawCard(d: &Design, r: &RECT) {
     if !drawn(r) { return; }
     let r = *r;
     let (w, h) = (r.right - r.left, r.bottom - r.top);
     static cache: G<BTreeMap<WString, Rc<G<Card>>>> = G::new(BTreeMap::new());
-    static walls: G<BTreeMap<WString, Rc<Vec<u32>>>> = G::new(BTreeMap::new()); // one for each size of card
     let size = ws!("{}x{} {} {}", w, h, g_wall.v(), g_iconRound.v());
     let key = designText(d) + &size;
-    if walls.get().len() > 8 && !walls.get().contains_key(&size) { walls.get().clear(); cache.get().clear(); g_alive.get().clear(); }
-    let wall = match walls.get().get(&size) {
-        Some(k) => k.clone(),
-        None => {
-            let mut px = vec![0u32; w as usize * h as usize];
-            {
-                let canvas = Bitmap::over(w, h, w * 4, PixelFormat32bppPARGB, px.as_mut_ptr());
-                let g = Graphics::fromImage(&canvas);
-                g.SetSmoothingMode(SmoothingModeAntiAlias);
-                g.SetInterpolationMode(InterpolationModeHighQualityBicubic);
-                drawWallNow(&g, &rc(0, 0, w, h));
-            }
-            let k = Rc::new(px);
-            walls.get().insert(size, k.clone());
-            k
-        }
-    };
+    if g_walls.get().len() > 8 && !g_walls.get().contains_key(&size) { g_walls.get().clear(); cache.get().clear(); g_alive.get().clear(); }
+    let wall = wallOf(&size, w, h);
     if cache.get().len() > 120 { cache.get().clear(); }
     let kept = cache.get().get(&key).cloned();
     let c = kept.unwrap_or_else(|| {
-        let card = Rc::new(G::new(Card::default()));
-        let c = card.get();
-        let v = &mut c.v;
-        v.d = d.clone();
-        v.theme = themeOf(d);
-        v.dpi = max(20, g_dpi.v() * 60 / 100 * min(100, max(40, w * 100 / px(230))) as u32 / 100); // smaller bars on smaller cards
-        c.s = cardScene(d);
-        let side = d.edge >= 2;
-        let (thick, gap) = (v.px(d.height), v.px(d.away));
-        v.space = if side { h } else { w };
-        v.size = sz(if side { thick } else { w }, if side { h } else { thick });
-        let space = v.space;
-        layoutBar(v, &c.s, space);
-        if d.labels != 0 && !side { // a name that would be cut looks worse than the icon alone
-            let mut again = false;
-            for i in &v.items {
-                if i.kind != Kind::Window || !i.wide { continue; }
-                let title = c.s.look.as_ref().map(|look| look(i, 0).title).unwrap_or_default();
-                if measure(title, &d.font, (d.fontSize as u32).wrapping_mul(v.dpi) as f32 / 96.0, d.bold != 0).Width <= (i.rc.right - i.rc.left - v.px(d.icon) - v.px(24)) as f32 { continue; }
-                for a in c.s.apps.iter_mut() { if a.hwnd == i.hwnd { a.wide = false; } }
-                again = true;
-            }
-            if again { layoutBar(v, &c.s, space); }
-        }
-        v.from = (v.space - if side { v.size.cy } else { v.size.cx }) / 2;
-        settleBar(v, &c.s);
-        restBar(v);
-        c.moves = movesBehind(d);
-        v.now = g_now.v();
-        c.canvas.paint(v, &c.s, true);
-        let bar = c.canvas.bar();
-        c.x = if side { (if d.edge == 2 { gap } else { w - gap - thick }) - bar.left } else { 0 };
-        c.y = if side { 0 } else { (if d.edge == 1 { gap } else { h - gap - thick }) - bar.top };
+        let card = Rc::new(G::new(newCard(d, w, h, max(20, g_dpi.v() * 60 / 100 * min(100, max(40, w * 100 / px(230))) as u32 / 100), 5))); // smaller bars on smaller cards
         cache.get().insert(key, card.clone());
         card
     });
@@ -785,8 +883,121 @@ pub fn drawCard(d: &Design, r: &RECT) {
     };
     lay();
     let (card, clip) = (c.clone(), g_clip.v());
-    lives(&r, Rc::new(move |due| { if !stepCard(card.get(), &r, due) { return false; } lay(); true }),
+    lives(&r, Rc::new(move |due| { if !stepCard(&mut card.get(), &r, due) { return false; } lay(); true }),
           Some(Rc::new(move || c.get().busy || (ptIn(&r, g_in.get().p) && ptIn(&clip, g_in.get().p)))));
+}
+// ---- the examples behind the "?": the same bars, but they show by themselves what a setting does
+/// The arrow of a mouse, with its corner at the top left
+fn arrowPicture() -> &'static (Vec<u32>, i32, i32) {
+    static made: L<BTreeMap<u32, &'static (Vec<u32>, i32, i32)>> = L::new(BTreeMap::new);
+    let dpi = g_dpi.v();
+    made.get().entry(dpi).or_insert_with(|| {
+        let (w, h) = (px(12), px(18));
+        let mut p = vec![0u32; w as usize * h as usize];
+        {
+            let canvas = Bitmap::over(w, h, w * 4, PixelFormat32bppPARGB, p.as_mut_ptr());
+            let g = Graphics::fromImage(&canvas);
+            g.SetSmoothingMode(SmoothingModeAntiAlias);
+            demo::drawArrow(&g, 1.0, 1.0, dpi as f32 / 96.0);
+        }
+        Box::leak(Box::new((p, w, h))) // once for every scaling
+    })
+}
+struct Example { c: Card, state: Rc<std::cell::Cell<bool>>, all: Vec<Item>, act: crate::explain::Acting, wall: Rc<Vec<u32>>, point: Option<POINT>, from: f64 }
+fn stepExample(e: &mut Example, r: &RECT, due: bool) -> bool {
+    use crate::explain::Acting;
+    let t = (g_now.v() - e.from).max(0.0);
+    let c = &mut e.c;
+    let was = e.state.get();
+    let now = match e.act { // on for the first part of every round
+        Acting::Flash => t % 5.0 > 0.6 && t % 5.0 < 4.4,
+        Acting::Start => t % 4.0 > 0.6 && t % 4.0 < 3.4,
+        Acting::Arrive => t % 3.0 < 1.6,
+        _ => was,
+    };
+    if now != was {
+        e.state.set(now);
+        if e.act == Acting::Arrive {
+            c.s.apps = e.all.clone();
+            if !now { let n = c.s.apps.len(); c.s.apps.remove(n / 2); }
+            let space = c.v.space;
+            layoutBar(&mut c.v, &c.s, space);
+            c.v.from = (space - c.v.size.cx) / 2;
+        }
+        settleBar(&mut c.v, &c.s);
+        c.busy = true;
+    }
+    let bar = c.canvas.bar();
+    let here = overCard(r);
+    let m = g_in.get().p;
+    let mut p = pt(m.x - r.left - c.x - bar.left, m.y - r.top - c.y - bar.top);
+    let mut over = here && p.x >= 0 && p.y >= 0 && p.x < c.v.size.cx && p.y < c.v.size.cy;
+    let point = e.point;
+    e.point = None;
+    if e.act == Acting::Point && !here { // a pretend mouse goes over the buttons, until the real one comes
+        let (lo, hi) = c.v.items.iter().fold((i32::MAX, 0), |a, i| (min(a.0, i.rc.left), max(a.1, i.rc.right)));
+        let k = 0.5 - 0.5 * (t * 1.1).cos();
+        if lo < hi {
+            let away = c.v.px(8);
+            p = pt(lo + away + ((hi - lo - 2 * away) as f64 * k) as i32, c.v.size.cy * 6 / 10);
+            over = true;
+            e.point = Some(pt(p.x + c.x + bar.left, p.y + c.y + bar.top));
+        }
+    }
+    c.v.hot = mouseOn(&mut c.v, p, over);
+    if over || c.busy || (c.moves && due) || point.is_some() || now != was || matches!(e.act, Acting::Flash | Acting::Start) {
+        c.busy = stepBar(&mut c.v, if c.busy { min(0.05, g_now.v() - c.at) } else { 1.0 / 120.0 });
+        c.v.now = g_now.v();
+        c.at = c.v.now;
+        return !isEmpty(&c.canvas.paint(&mut c.v, &c.s, c.moves && due)) || point != e.point;
+    }
+    false
+}
+pub(super) fn drawExample(d: &Design, r: &RECT, act: crate::explain::Acting, large: bool) { // large: fewer apps, to see small things
+    use crate::explain::Acting;
+    static kept: G<BTreeMap<WString, Rc<G<Example>>>> = G::new(BTreeMap::new());
+    if !drawn(r) { return; }
+    let (w, h) = (r.right - r.left, r.bottom - r.top);
+    let size = ws!("{}x{} {} {}", w, h, g_wall.v(), g_iconRound.v());
+    let key = designText(d) + &size + ws!("{:?}{}{}", act, g_dpi.v(), large);
+    if kept.get().len() > 40 { kept.get().clear(); }
+    let had = kept.get().get(&key).cloned();
+    let one = had.unwrap_or_else(|| {
+        let high = d.height + 2 * d.away;
+        let dpi = max(20, min(g_dpi.v() as i32 * if large { 100 } else { min(72, w * 100 / px(290)) } / 100, (h - px(4)) * 96 / max(1, high))) as u32;
+        let mut c = newCard(d, w, h, dpi, if large { 3 } else { 5 });
+        let (state, all) = (Rc::new(std::cell::Cell::new(act == Acting::Arrive)), c.s.apps.clone());
+        if act == Acting::Flash || act == Acting::Start { // one of its apps does it
+            let who = all.iter().position(|i| i.kind == if act == Acting::Start { Kind::Pin } else { Kind::Window } && (act == Acting::Start || i.hwnd != g_front.v())).unwrap_or(all.len() / 2);
+            if let (Some(look), Some(it)) = (c.s.look.take(), all.get(who).map(keyOf)) {
+                let on = state.clone();
+                c.s.look = Some(Rc::new(move |i: &Item, px: i32| {
+                    let mut k = look(i, px);
+                    if keyOf(i) == it { if act == Acting::Flash { k.flash = on.get(); } else { k.starting = on.get(); } }
+                    k
+                }));
+            }
+        }
+        let e = Rc::new(G::new(Example { c, state, all, act, wall: wallOf(&size, w, h), point: None, from: g_now.v() }));
+        kept.get().insert(key, e.clone());
+        e
+    });
+    let (r, card) = (*r, one.clone());
+    let lay = move || {
+        let e = card.get();
+        let clip = g_clip.v();
+        let Some(inner) = intersect(&clip, &r) else { return };
+        putPixels(&r, e.wall.as_ptr(), w, false);
+        g_clip.set(inner);
+        let z = e.c.canvas.size();
+        putPixels(&rect(r.left + e.c.x, r.top + e.c.y, z.cx, z.cy), e.c.canvas.pixels(), z.cx, true);
+        if let Some(p) = e.point { let (a, w, h) = arrowPicture(); putPixels(&rect(r.left + p.x, r.top + p.y, *w, *h), a.as_ptr(), *w, true); }
+        g_clip.set(clip);
+    };
+    if act == Acting::Point { stepExample(&mut one.get(), &r, false); } // so that the first picture has the mouse already
+    lay();
+    if act != Acting::Rest && !windowsAnimates() { return; }
+    lives(&r, Rc::new(move |due| { if !due || !stepExample(&mut one.get(), &r, due) { return false; } lay(); true }), None);
 }
 /// std::mt19937
 struct Mt { s: [u32; 624], at: usize }
@@ -887,9 +1098,9 @@ pub fn coloursFrom(picture: &Bitmap, mode: bool) { // mode: also a light or dark
     for k in 1..36 { if weight[k] > weight[best] { best = k; } }
     let hue = (best as f64 + 0.5) / 36.0;
     let strong = if weight[best] > n * 0.004 { sat[best] / weight[best] } else { 0.0 }; // a grey picture stays grey
-    let d = g_d.get();
+    let mut d = g_d.get();
     if mode { d.mode = if light > 0.6 * n { 2 } else { 1 }; }
-    let pale = themeOf(d).light;
+    let pale = themeOf(&d).light;
     d.back = argb(if pale { fromHsv(hue, 0.10 * strong, 0.96, 255) } else { fromHsv(hue, 0.55 * strong, 0.17, 255) });
     d.back2 = argb(if pale { fromHsv(hue, 0.22 * strong, 0.93, 255) } else { fromHsv(hue, 0.6 * strong, 0.30, 255) });
     d.accent = argb(if pale { fromHsv(hue, max(0.0, 0.85 * strong), 0.7, 255) } else { fromHsv(hue, 0.6 * strong, 1.0, 255) });
@@ -906,21 +1117,29 @@ pub(super) fn fromWallpaper() -> bool {
 pub fn useDesign(n: &Design) {
     let was = g_d.get().clone();
     g_d.set(n.clone());
-    keepWhole(g_d.get(), &was);
+    keepWhole(&mut g_d.get(), &was);
     g_startOpen.set(false);
+    if g_target.get().empty() {
+        putDesign();
+        if toEvery(&mut g_edit.get(), &was) { note("This design is for every monitor. Ctrl + Z brings their own ones back."); }
+    }
 }
 // For the bars at once, also when something else is still being tried out in the designer.
 pub fn useNow(n: &Design) {
+    catchUp();
     useDesign(n);
     putDesign();
     let mut next = g_saved.get().clone();
-    if g_target.get().empty() { next.all = g_d.get().clone(); }
-    else { // chosen for this monitor, so it stays when the others change
+    if g_target.get().empty() {
+        let was = next.all.clone();
+        next.all = g_d.get().clone();
+        toEvery(&mut next, &was);
+    } else { // chosen for this monitor, so it stays when the others change
         g_edit.get().own.insert(g_target.get().clone(), g_d.get().clone());
         next.own.insert(g_target.get().clone(), g_d.get().clone());
     }
-    if sameAll(&next, g_saved.get()) { return; }
-    if !next.save() { note("The settings could not be saved."); return; }
+    if sameAll(&next, &g_saved.get()) { return; }
+    if !next.save() { notSaved("The settings could not be saved."); return; }
     g_saved.set(next);
     tellBars();
 }

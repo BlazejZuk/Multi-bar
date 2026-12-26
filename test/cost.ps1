@@ -1,8 +1,8 @@
-# What Multi-bar and Windows' own window manager (dwm.exe) cost right now, on a real PC:
+# What RustyBar and Windows' own window manager (dwm.exe) cost right now, on a real PC:
 #   powershell -ExecutionPolicy Bypass -File test\cost.ps1 [seconds] [name of the program]
 # Processor time in percent of one core, graphics card in percent of its busiest part, memory in MB.
 # dwm.exe does the work of putting all windows on the screen, so compare it with the bars closed or without a moving background.
-param([int]$Seconds = 20, [string]$Name = 'MultiBar')
+param([int]$Seconds = 20, [string]$Name = 'RustyBar')
 function Times {   # 100 ns units; these classes have English names on every Windows
     $all = @{}
     Get-CimInstance Win32_PerfRawData_PerfProc_Process | Where-Object { $_.Name -match "^($Name|dwm)(#\d+)?$" } |

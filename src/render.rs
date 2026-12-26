@@ -17,20 +17,19 @@ extern "system" {
     fn GdipGetFontHeight(font: P, g: P, height: *mut f32) -> i32;
     fn GdipGetGenericFontFamilySansSerif(out: *mut P) -> i32;
     fn GdipFlattenPath(path: P, m: P, flatness: f32) -> i32;
-    fn GdipSetTextureWrapMode(brush: P, wrap: i32) -> i32;
     fn GdipMeasureString(g: P, s: *const u16, n: i32, f: P, r: *const RectF, fmt: P, out: *mut RectF, cp: *mut i32, lines: *mut i32) -> i32;
 }
 // ---- text ----------------------------------------------------------------------
 // Fonts and widths are kept, because looking a font up takes longer than drawing with it.
 // Never freed: they would outlive GDI+ at exit.
-fn fontOf(name: &WString, px: f32, bold: bool) -> &'static Font {
-    static KEPT: G<BTreeMap<(WString, i32), Box<Font>>> = G::new(BTreeMap::new());
-    let kept = KEPT.get();
+fn fontOf(name: &WString, px: f32, bold: bool) -> Rc<Font> {
+    static KEPT: G<BTreeMap<(WString, i32), Rc<Font>>> = G::new(BTreeMap::new());
+    let mut kept = KEPT.get();
     let size = (max(px, 1.0f32) * 16.0 + 0.5) as i32;
     if kept.len() > 300 { kept.clear(); } // a slider can ask for very many sizes
     kept.entry((name.clone(), size * 2 + bold as i32)).or_insert_with(|| {
         let (wanted, segoe) = (FontFamily::new(name), FontFamily::new(&w("Segoe UI")));
-        let make = |family: &FontFamily| Box::new(Font::new(family, size as f32 / 16.0, if bold { FontStyleBold } else { FontStyleRegular }, UnitPixel));
+        let make = |family: &FontFamily| Rc::new(Font::new(family, size as f32 / 16.0, if bold { FontStyleBold } else { FontStyleRegular }, UnitPixel));
         if wanted.IsAvailable() { make(&wanted) } else if segoe.IsAvailable() { make(&segoe) } else {
             // FontFamily::GenericSansSerif(), which belongs to GDI+ and is never deleted
             let mut p: P = std::ptr::null_mut();
@@ -38,13 +37,13 @@ fn fontOf(name: &WString, px: f32, bold: bool) -> &'static Font {
             let sans = ManuallyDrop::new(FontFamily { p });
             make(&sans)
         }
-    })
+    }).clone()
 }
 pub fn measure(t: impl Ws, font: impl Ws, px: f32, bold: bool) -> SizeF { measureOf(&t.ws(), &font.ws(), px, bold) }
 fn measureOf(t: &WString, font: &WString, px: f32, bold: bool) -> SizeF {
     static KEPT: G<BTreeMap<(WString, i32), SizeF>> = G::new(BTreeMap::new());
     static GR: L<Graphics> = L::new(|| Graphics::fromImage(&ManuallyDrop::new(Bitmap::new(1, 1, PixelFormat32bppPARGB))));
-    let kept = KEPT.get();
+    let mut kept = KEPT.get();
     let mut name = WString(Vec::with_capacity(font.len() + 1 + t.len()));
     name.0.extend_from_slice(font);
     name.push(b'|' as u16);
@@ -65,11 +64,24 @@ fn measureOf(t: &WString, font: &WString, px: f32, bold: bool) -> SizeF {
     kept.insert(key, z);
     z
 }
+/// How high it is when it is wrapped to that width, as drawText does it
+pub fn measureHigh(t: &WString, font: &str, px: f32, bold: bool, wide: i32) -> f32 {
+    let g = Graphics::fromImage(&Bitmap::new(1, 1, PixelFormat32bppPARGB));
+    g.SetTextRenderingHint(kText);
+    let f = StringFormat::GenericTypographic();
+    f.SetFormatFlags(0);
+    let mut out = RectF::default();
+    unsafe { GdipMeasureString(g.p, t.as_ptr(), t.len() as i32, fontOf(&w(font), px, bold).p, &RectF::new(0, 0, wide, 100000), f.p, &mut out, std::ptr::null_mut(), std::ptr::null_mut()); }
+    out.Height
+}
 pub fn drawText(g: &Graphics, t: impl Ws, r: &RECT, font: impl Ws, px: f32, bold: bool, c: Color, align: i32, wrap: bool) { textAt(g, &t.ws(), r, &font.ws(), px, bold, c, align, wrap) } // align: 0 left, 1 centre, 2 right
-fn textAt(g: &Graphics, t: &WString, r: &RECT, font: &WString, px: f32, bold: bool, c: Color, align: i32, wrap: bool) {
+/// As many whole lines as fit. With drawText the upper part of one more can show.
+pub fn drawLines(g: &Graphics, t: &WString, r: &RECT, font: &WString, px: f32, bold: bool, c: Color) { textWith(g, t, r, font, px, bold, c, 0, true, StringFormatFlagsLineLimit) }
+fn textAt(g: &Graphics, t: &WString, r: &RECT, font: &WString, px: f32, bold: bool, c: Color, align: i32, wrap: bool) { textWith(g, t, r, font, px, bold, c, align, wrap, 0) }
+fn textWith(g: &Graphics, t: &WString, r: &RECT, font: &WString, px: f32, bold: bool, c: Color, align: i32, wrap: bool, more: i32) {
     if r.right <= r.left || t.empty() { return; }
     let f = StringFormat::GenericTypographic();
-    f.SetFormatFlags(if wrap { 0 } else { StringFormatFlagsNoWrap | StringFormatFlagsNoFitBlackBox });
+    f.SetFormatFlags(more | if wrap { 0 } else { StringFormatFlagsNoWrap | StringFormatFlagsNoFitBlackBox });
     f.SetTrimming(StringTrimmingEllipsisCharacter);
     f.SetAlignment(if align == 1 { StringAlignmentCenter } else if align == 2 { StringAlignmentFar } else { StringAlignmentNear });
     let b = SolidBrush::new(c);
@@ -84,7 +96,7 @@ fn textAt(g: &Graphics, t: &WString, r: &RECT, font: &WString, px: f32, bold: bo
         high = line + 1.0;
     }
     let n = t.iter().position(|&c| c == 0).unwrap_or(t.len()); // C++ gives -1: up to the first 0
-    g.DrawString(&t[..n], z, RectF::new(r.left as f32, top, (r.right - r.left) as f32, high), &f, &b);
+    g.DrawString(&t[..n], &z, RectF::new(r.left as f32, top, (r.right - r.left) as f32, high), &f, &b);
 }
 
 struct Print { h: u64 } // a fingerprint of everything put into it
@@ -99,8 +111,7 @@ impl Put for bool { #[inline] fn put(&self, p: &mut Print) { p.bytes(&[*self as 
 impl Put for WString { fn put(&self, p: &mut Print) { p.bytes(&self.len().to_ne_bytes()); for c in self.iter() { p.bytes(&c.to_ne_bytes()); } } }
 /// p << a << b << c
 macro_rules! put { ($p:expr; $($v:expr),* $(,)?) => { { $(Put::put(&$v, &mut $p);)* } } }
-/// (void*)icon.get()
-fn address(b: &BitmapPtr) -> usize { b.as_ref().map_or(0, |b| Arc::as_ptr(b) as usize) }
+fn numberOf(b: &BitmapPtr) -> u32 { b.as_ref().map_or(0, iconNumber) }
 
 // ---- pictures that are kept ------------------------------------------------------
 // Text and icons take most of the time of drawing a button, and they are the same in nearly every
@@ -193,13 +204,8 @@ fn tint(d: &mut u32, c: Color, a: u32) {
 
 // Windows 11 calls its icon font Segoe Fluent Icons, Windows 10 Segoe MDL2 Assets.
 pub fn glyphFont() -> &'static WString {
-    static NAME: G<WString> = G::new(WString::new());
-    static LOOKED: G<bool> = G::new(false);
-    if !LOOKED.v() {
-        LOOKED.set(true);
-        for n in ["Segoe MDL2 Assets", "Segoe Fluent Icons"] { if FontFamily::new(&w(n)).IsAvailable() { NAME.set(w(n)); } }
-    }
-    NAME.get()
+    static NAME: std::sync::OnceLock<WString> = std::sync::OnceLock::new();
+    NAME.get_or_init(|| ["Segoe Fluent Icons", "Segoe MDL2 Assets"].iter().map(|n| w(n)).find(|n| FontFamily::new(n).IsAvailable()).unwrap_or_default())
 }
 pub fn haveGlyphs() -> bool { !glyphFont().empty() }
 
@@ -392,7 +398,7 @@ pub fn layoutBar(b: &mut BarView, s: &Scene, maxLength: i32) {
     }
     b.items = v;
     let most = b.items.len() as i32;
-    for n in [&mut b.hot, &mut b.down, &mut b.over] { if *n >= most { *n = -1; } }
+    for n in [&mut b.hot, &mut b.key, &mut b.down, &mut b.over] { if *n >= most { *n = -1; } }
 }
 
 pub fn hitItem(b: &BarView, p: POINT) -> i32 {
@@ -402,11 +408,23 @@ pub fn hitItem(b: &BarView, p: POINT) -> i32 {
         if it.kind == Kind::Space || it.kind == Kind::Line { continue; }
         if if sideways(&b.d) { p.y >= r.top && p.y < r.bottom } else { p.x >= r.left && p.x < r.right } { return i as i32; }
     }
+    // So does the space at both ends of a bar that fills its side of the screen: the corner belongs to the outermost button.
+    if b.d.fit == 0 && b.d.length == 100 {
+        let side = sideways(&b.d);
+        let (at, length) = if side { (p.y, b.size.cy) } else { (p.x, b.size.cx) };
+        let most = b.px(b.d.inset) + b.px(b.d.margin) + 1;
+        for (i, it) in [(0, b.items.first()), (b.items.len() as i32 - 1, b.items.last())] {
+            let Some(it) = it else { break };
+            if it.kind == Kind::Space || it.kind == Kind::Line { continue; }
+            let (from, to) = if side { (it.rc.top, it.rc.bottom) } else { (it.rc.left, it.rc.right) };
+            if (i == 0 && from <= most && at >= 0 && at < from) || (i as usize + 1 == b.items.len() && to >= length - most && at >= to && at < length) { return i; }
+        }
+    }
     -1
 }
 
 // ---- drawing ---------------------------------------------------------------------
-fn roundPath(p: &GraphicsPath, x: f32, y: f32, w: f32, h: f32, rad: f32) {
+pub fn roundPath(p: &GraphicsPath, x: f32, y: f32, w: f32, h: f32, rad: f32) {
     let d = min(rad * 2.0, min(w, h));
     if d <= 0.5 { p.AddRectangle(RectF::new(x, y, w, h)); return; }
     p.AddArc(x, y, d, d, 180, 90);
@@ -427,7 +445,7 @@ fn roundShape(g: &Graphics, r: &RectF, rad: f32, edge: f32, at: &mut POINT) -> O
         else { let b = SolidBrush::new(Color::rgb(255, 255, 255)); o.FillPath(&b, &q); }
     })
 }
-fn fillShape(g: &Graphics, r: &RectF, rad: f32, c: Color) {
+pub fn fillShape(g: &Graphics, r: &RectF, rad: f32, c: Color) {
     if r.Width <= 0.0 || r.Height <= 0.0 || c.GetA() == 0 { return; }
     let mut at = POINT::default();
     if let Some(k) = roundShape(g, r, rad, 0.0, &mut at) {
@@ -454,7 +472,7 @@ pub fn drawTrayIcon(g: &Graphics, t: &TrayIcon, x: i32, y: i32, size: i32) {
 fn frameNow(name: &WString, t: f64) -> i32 {
     static OPEN: G<BTreeMap<WString, Option<Arc<Picture>>>> = G::new(BTreeMap::new());
     if !pictureMoves(name) { return 0; }
-    let open = OPEN.get();
+    let mut open = OPEN.get();
     if open.len() > 8 { open.clear(); }
     let p = open.entry(name.clone()).or_insert(None);
     if p.is_none() { *p = openPicture(name); }
@@ -465,7 +483,7 @@ fn movingPicture(name: &WString, size: i32, t: f64) -> BitmapPtr {
     static BYTES: G<usize> = G::new(0);
     let (frame, most) = (frameNow(name, t), min(512, max(16, (size + 15) / 16 * 16)));
     let key = ws!("{}|{}", frame, most) + name;
-    let (frames, bytes) = (FRAMES.get(), BYTES.get());
+    let (mut frames, mut bytes) = (FRAMES.get(), BYTES.get());
     if let Some(p) = frames.get(&key) { return p.clone(); }
     let p = firstFrame(name, most, frame);
     let need = p.as_ref().map_or(0, |p| p.GetWidth() as usize * p.GetHeight() as usize * 4);
@@ -476,32 +494,15 @@ fn movingPicture(name: &WString, size: i32, t: f64) -> BitmapPtr {
 }
 fn picture(name: &WString, size: i32, t: f64) -> BitmapPtr { // size: how large it is needed; what is much larger would only cost memory and time
     static CACHE: G<BTreeMap<WString, BitmapPtr>> = G::new(BTreeMap::new());
-    if name.empty() { return None; }
+    if !isKept(name) { return None; } // never a file from outside: Windows would read whatever it is, also over the network
     if pictureMoves(name) { return movingPicture(name, size, t); }
     let mut most = 128;
     while most < size.wrapping_mul(2) && most < 2560 { most *= 2; }
     most = min(most, 2560);
     let file = ws!("{}|", most) + name;
-    let cache = CACHE.get();
+    let mut cache = CACHE.get();
     if let Some(p) = cache.get(&file) { return p.clone(); }
-    let mut out: BitmapPtr = None;
-    if name[0] == b':' as u16 {
-        out = firstFrame(name, min(most, 512), 0);
-        if cache.len() > 20 { cache.clear(); }
-        cache.insert(file, out.clone());
-        return out;
-    }
-    let raw = Bitmap::fromFile(name); // copied, because this one keeps the file open
-    let (w, h) = (raw.GetWidth(), raw.GetHeight());
-    if raw.GetLastStatus() == Ok_ && w > 0 && h > 0 {
-        let f = min(1.0f64, most as f64 / max(w, h) as f64);
-        let made = Arc::new(Bitmap::new(max(1, (w as f64 * f) as i32), max(1, (h as f64 * f) as i32), PixelFormat32bppPARGB));
-        let g = Graphics::fromImage(&made);
-        g.SetInterpolationMode(InterpolationModeHighQualityBicubic);
-        g.DrawImage(&raw, 0, 0, made.GetWidth(), made.GetHeight());
-        drop(g);
-        out = Some(made);
-    }
+    let out = firstFrame(name, min(most, 512), 0);
     if cache.len() > 20 { cache.clear(); }
     cache.insert(file, out.clone());
     out
@@ -513,7 +514,7 @@ fn pictureOn(g: &Graphics, r: &RECT, round: f32, name: &WString, stretched: i32,
     static OF: G<WString> = G::new(WString::new());
     let (w, h) = (r.right - r.left, r.bottom - r.top);
     if w < 1 || h < 1 { return; }
-    let layers = LAYERS.get();
+    let mut layers = LAYERS.get();
     if *OF.get() != *name || layers.len() > 6 { layers.clear(); OF.set(name.clone()); }
     let l = layers.entry((w, h)).or_default();
     l.most = 4usize << 20;
@@ -533,7 +534,7 @@ fn iconNumber(icon: &Arc<Bitmap>) -> u32 {
     struct Named { is: Weak<Bitmap>, number: u32 }
     static KNOWN: L<HashMap<usize, Named>> = L::new(HashMap::new);
     static LAST: G<u32> = G::new(0);
-    let (known, last) = (KNOWN.get(), LAST.get());
+    let (mut known, mut last) = (KNOWN.get(), LAST.get());
     let at = Arc::as_ptr(icon) as usize;
     if let Some(n) = known.get(&at) { if n.is.upgrade().is_some_and(|i| Arc::ptr_eq(&i, icon)) { return n.number; } }
     *last = last.wrapping_add(1);
@@ -544,7 +545,7 @@ fn iconNumber(icon: &Arc<Bitmap>) -> u32 {
 // How bright it is, 0 to 255; more than that: it has colours of its own and shows on anything
 fn iconLight(icon: &Arc<Bitmap>) -> i32 {
     static KNOWN: L<HashMap<u32, i32>> = L::new(HashMap::new);
-    let known = KNOWN.get();
+    let mut known = KNOWN.get();
     let id = iconNumber(icon);
     if let Some(v) = known.get(&id) { return *v; }
     if known.len() > 500 { known.clear(); }
@@ -757,21 +758,32 @@ fn fillPicture(g: &Graphics, p: &GraphicsPath, name: &WString, lay: &Lay, opacit
     static KEPT: G<[PictureLayer; 4]> = G::new([const { PictureLayer::new() }; 4]); // for a bar that is changing its length, and for the designer's small pictures
     static TURN: G<usize> = G::new(0);
     TURN.set((TURN.v() + 1) % 4);
-    let Some(px) = KEPT.get()[TURN.v()].paint(name, lay, z.cx, z.cy, b.dpi as i32, b.side(), 0.0) else { return };
+    let mut kept = KEPT.get();
+    let Some(px) = kept[TURN.v()].paint(name, lay, z.cx, z.cy, b.dpi as i32, b.side(), 0.0) else { return };
     let mut own = px[..z.cx as usize * z.cy as usize].to_vec();
     fadePixels(&mut own, opacity);
     let picture_ = Bitmap::over(z.cx, z.cy, z.cx * 4, PixelFormat32bppPARGB, own.as_mut_ptr());
     let br = TextureBrush::new(&picture_, WrapModeClamp);
     g.FillPath(&br, p);
 }
+/// What the outline leaves for the inside of a bar of this size. A bar that touches the edge of the screen has none
+/// there: a line along the edge looks as if the bar did not reach it.
+pub fn insideOutline(b: &BarView, w: i32, h: i32) -> RECT {
+    let line = b.px(b.d.border);
+    let mut r = rc(line, line, w - line, h - line);
+    if b.d.away == 0 { match b.d.edge { 0 => r.bottom = h, 1 => r.top = 0, 2 => r.left = 0, _ => r.right = w } }
+    r
+}
 pub fn drawBack(g: &Graphics, b: &BarView, z: SIZE, pictures: bool) {
     let d = &b.d;
     let t = &b.theme;
-    let (W, H, line) = (z.cx as f32, z.cy as f32, b.px(d.border) as f32);
+    let (W, H, line, inner) = (z.cx as f32, z.cy as f32, b.px(d.border) as f32, insideOutline(b, z.cx, z.cy));
     let half = line / 2.0;
     let alpha = max(d.opacity as f32 / 100.0, 0.004f32); // never quite nothing, or clicks would fall through
+    // The corners at the edge of the screen are the easiest to hit, so clicks don't fall through there either.
+    if d.corner != 0 && d.away == 0 && !blurs(d) { g.FillRectangle(&SolidBrush::new(Color::argb(1, 0, 0, 0)), 0, 0, z.cx, z.cy); }
     let p = GraphicsPath::new();
-    roundPath(&p, half, half, W - line, H - line, max(0.0f32, b.px(d.corner) as f32 - half));
+    roundPath(&p, inner.left as f32 - half, inner.top as f32 - half, (inner.right - inner.left) as f32 + line, (inner.bottom - inner.top) as f32 + line, max(0.0f32, b.px(d.corner) as f32 - half));
     if d.gradient != 0 {
         let br = LinearGradientBrush::new(PointF::new(-1, -1), if d.gradient == 1 { PointF::new(W + 1.0, -1) } else { PointF::new(-1, H + 1.0) }, fade(t.bg, alpha), fade(t.bg2, alpha));
         g.FillPath(&br, &p);
@@ -779,25 +791,7 @@ pub fn drawBack(g: &Graphics, b: &BarView, z: SIZE, pictures: bool) {
         let br = SolidBrush::new(fade(t.bg, alpha));
         g.FillPath(&br, &p);
     }
-    if isKept(&d.image) {
-        if pictures { fillPicture(g, &p, &d.image, &layOf(b), d.imageOpacity, b, z); }
-    } else if let Some(img) = picture(&d.image, 2560, 0.0) { // a setting from before 0.13
-        let mut m = ColorMatrix { m: [[0.0; 5]; 5] };
-        for i in 0..5 { m.m[i][i] = 1.0; }
-        m.m[3][3] = d.imageOpacity as f32 / 100.0;
-        let a = ImageAttributes::new();
-        a.SetColorMatrix(&m);
-        a.SetWrapMode(WrapModeTile);
-        let (w, h) = (img.GetWidth() as f32, img.GetHeight() as f32);
-        let br = TextureBrush::withAttributes(&img, RectF::new(0, 0, w, h), Some(&a));
-        unsafe { GdipSetTextureWrapMode(br.raw(), WrapModeTile); }
-        if d.imageFit != 1 {
-            let f = max(W / w, H / h);
-            br.TranslateTransform((W - w * f) / 2.0, (H - h * f) / 2.0);
-            br.ScaleTransform(f, f);
-        }
-        g.FillPath(&br, &p);
-    }
+    if pictures && isKept(&d.image) { fillPicture(g, &p, &d.image, &layOf(b), d.imageOpacity, b, z); }
     if pictures && isKept(&d.drawing) { fillPicture(g, &p, &d.drawing, &layOfDrawing(b), d.drawingOpacity, b, z); }
     if d.border != 0 {
         let pen = Pen::new(t.border, line);
@@ -897,7 +891,7 @@ fn lightRound(g: &Graphics, r: &RECT, round: f32, where_: f32, c: Color, thick: 
 
 pub fn contentOf(b: &BarView, s: &Scene, it: &Item, k: &ItemLook) -> u64 {
     let mut p = Print::new();
-    put!(p; it.kind as i32, it.id, it.all.len(), address(&k.icon), address(&k.badge), k.count, k.active, k.flash, k.minimized, k.progress, k.progressState);
+    put!(p; it.kind as i32, it.id, it.all.len(), numberOf(&k.icon), numberOf(&k.badge), k.count, k.active, k.flash, k.minimized, k.progress, k.progressState);
     if b.d.labels != 0 { put!(p; k.title); }
     let q = &s.quick;
     if it.kind == Kind::Quick { put!(p; q.net as i32, q.known, q.internet, q.muted, q.charging, q.bars, q.volume, q.battery); }
@@ -925,7 +919,7 @@ pub fn pictureOf(b: &BarView, a: &Act, n: i32, lo: &mut i32, hi: &mut i32) -> u6
     if a.item.kind == Kind::Start && b.d.startStyle == 5 { put!(p; frameNow(&b.d.startImage, b.now)); }
     if (a.item.kind == Kind::Pin || a.item.kind == Kind::Window) && !b.d.buttonPicture.empty() && (b.d.buttonPictureOn != 0 || a.on > 0.0) { put!(p; frameNow(&b.d.buttonPicture, b.now)); }
     if ownIndex(a.item.kind) >= 0 { put!(p; frameNow(b.d.txt(ownPart(ownIndex(a.item.kind)).picture), b.now)); }
-    put!(p; n == b.down && b.carriedOver >= 0);
+    put!(p; n == b.down && b.carriedOver >= 0, n == b.key && !smallHas());
     if n > 0 && n < b.items.len() as i32 && b.d.plates != 0 { put!(p; b.items[n as usize - 1].kind == Kind::Icon); }
     let far_ = (a.at + a.len / 2.0 - b.mouse).abs() - a.len / 2.0;
     if b.d.hoverStyle == 5 && b.near_ > 0.0 && far_ < b.px(90) as f32 { part(&mut p, b.near_, 255.0); part(&mut p, b.mouse, 1.0); part(&mut p, b.mouseAcross, 1.0); }
@@ -984,13 +978,14 @@ fn writeFading(g: &Graphics, b: &BarView, t: &WString, r: &RECT, font: &WString,
     let k = kept(g, p.h, r.left - more, r.top - more, r.right - r.left + 2 * more, r.bottom - r.top + 2 * more, &mut at, |o| writeNow(o, b, t, r, font, px, bold, c, 0));
     let Some(k) = k else { writeNow(g, b, t, r, font, px, bold, fade(c, light), 0); return };
     static LINE: G<Vec<u32>> = G::new(Vec::new());
-    let line = LINE.get();
+    let mut line = LINE.get();
     let much = (min(light, 1.0f32) * 256.0 + 0.5) as u32;
     overKept(k, at, |to, from, n, _, _| unsafe {
-        line.resize(max(line.len(), n as usize), 0);
+        let n = n as usize;
+        if line.len() < n { line.resize(n, 0); }
         let l = line.as_mut_ptr();
-        for i in 0..n as usize { let from = *from.add(i); *l.add(i) = ((from & 0xFF00FF).wrapping_mul(much) >> 8 & 0xFF00FF) | ((from >> 8 & 0xFF00FF).wrapping_mul(much) & 0xFF00FF00); }
-        blendOver(to, to, l, n);
+        for i in 0..n { let from = *from.add(i); *l.add(i) = ((from & 0xFF00FF).wrapping_mul(much) >> 8 & 0xFF00FF) | ((from >> 8 & 0xFF00FF).wrapping_mul(much) & 0xFF00FF00); }
+        blendOver(to, to, l, n as i32);
     });
 }
 fn symbol(g: &Graphics, b: &BarView, k: Kind, cx: f32, cy: f32, u: f32) { // one of our own drawings, with the same edge
@@ -1085,7 +1080,7 @@ fn drawOne(g: &Graphics, b: &BarView, s: &Scene, a: &Act, n: i32) {
     if boxy {
         let used = if win { ease(a.on) } else { 0.0 };
         let mut p = Print::new();
-        put!(p; b'b' as u16, A, used, address(&k.icon), r.right - r.left, r.bottom - r.top, b.dpi, d.edge, d.buttonCorner, t.text.GetValue(), t.accent.GetValue());
+        put!(p; b'b' as u16, A, used, numberOf(&k.icon), r.right - r.left, r.bottom - r.top, b.dpi, d.edge, d.buttonCorner, t.text.GetValue(), t.accent.GetValue());
         for v in [d.appBox, d.boxFor, d.boxShape, d.boxFill, d.boxLine, d.boxSpace, d.boxFrom, d.boxColour, d.boxLineColour, d.boxUsed, d.boxShadow] { put!(p; v); }
         if !keptAt(g, p.h, r.left, r.top, r.right - r.left, r.bottom - r.top, |o| drawBox(o, b, k, &r, used, A)) { drawBox(g, b, k, &r, used, A); }
     }
@@ -1341,6 +1336,16 @@ pub fn drawItems(g: &Graphics, b: &mut BarView, s: &Scene, lo: i32, hi: i32) {
         } else { fillMark(g, b, &strip(d, &r, thick, b.markLen, b.markAt), fade(on, b.markIn)); }
     }
     one(last);
+    if b.key >= 0 && b.key < b.items.len() as i32 && b.key < n && !smallHas() { // where the keyboard is
+        let a = &b.acts[b.key as usize];
+        if a.hi > lo && a.lo < hi {
+            let mut r = a.item.rc;
+            let from = lround((a.at + a.push) as f64);
+            let to = from + lround((a.len + if d.fit != 0 { (a.size - 1.0) * a.toLen } else { 0.0 }) as f64);
+            if b.side() { r.top = from; r.bottom = to; } else { r.left = from; r.right = to; }
+            keyRing(g, &r, d.buttonCorner as f32 * u, b.dpi, b.theme.text, edgeColour(b.theme.text));
+        }
+    }
     if b.dropTarget {
         let edge = Pen::new(b.theme.accent, b.px(3) as f32);
         let p = GraphicsPath::new();

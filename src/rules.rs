@@ -15,14 +15,15 @@ pub fn ruleFields() -> &'static [RuleField] {
         RuleField { key: "other", num: rule!(other), label: "Everything else", about: "Links, windows that other programs open, and apps that start with Windows.",
             choices: "Where the app likes|On the monitor with the mouse|On the monitor of the window in use|On the main monitor|With the other windows of that app|Where the app was last" },
         RuleField { key: "size", num: rule!(size), label: "A window that is brought to its monitor", about: "", choices: "Keeps its size and place|Goes to the middle|Fills the monitor" },
-        RuleField { key: "insist", num: rule!(insist), label: "Apps that jump back", about: "Some apps move back to where they were while they start. Multi-bar can bring them here again.", choices: "For a moment|For 10 seconds|Leave them" },
+        RuleField { key: "insist", num: rule!(insist), label: "Apps that jump back", about: "Some apps move back to where they were while they start. RustyBar can bring them here again.", choices: "For a moment|For 10 seconds|Leave them" },
     ];
     &v
 }
 fn countOf(choices: &str) -> i32 { 1 + choices.bytes().filter(|&c| c == b'|').count() as i32 }
-pub fn rulesLoad() {
+pub fn rulesLoad() { match keptRead("rules.txt") { Kept::Busy => {} Kept::Text(t) => g_rules.set(rulesOf(&t)), _ => g_rules.set(Rules::default()) } }
+pub fn rulesSave() -> bool { keptWrite("rules.txt", &rulesText(&g_rules.v())) }
+pub fn rulesOf(t: &WString) -> Rules {
     let mut r = Rules::default();
-    let t = readText(dataDir() + "\\rules.txt");
     let z = t.z();
     let mut a = 0;
     while a < t.size() {
@@ -34,13 +35,12 @@ pub fn rulesLoad() {
         }
         a = b + 1;
     }
-    g_rules.set(r);
+    r
 }
-pub fn rulesSave() -> bool {
+pub fn rulesText(r: &Rules) -> WString {
     let mut t = WString::new();
-    let r = g_rules.v();
     for f in ruleFields() { if r.num(f.num) != 0 { t += ws!("{}={}\r\n", f.key, r.num(f.num)); } }
-    writeText(dataDir() + "\\rules.txt", t)
+    t
 }
 
 pub fn appPlaces() -> &'static str { "As the app likes|In the middle|Fills the monitor|Left half|Right half|Upper half|Lower half" }
@@ -57,11 +57,11 @@ pub fn ruleOf(a: &App) -> AppRule {
     }
     r
 }
-pub fn setRule(a: &App, r: &AppRule) {
+pub fn setRule(a: &App, r: &AppRule) -> bool {
     let mut v = r.monitor.clone();
     if r.place != 0 { v += ws!("|place={}", r.place); }
     if r.strict && !r.monitor.empty() { v += "|strict=1"; }
-    setHome(a, &v);
+    setHome(a, &v)
 }
 
 /// The stableId of a monitor, or None when it is gone
@@ -85,7 +85,7 @@ pub fn monitorNamed(id: &WString) -> HMONITOR { // null when it is not there
 
 pub fn rulesTick() {
     if g_rules.get().other != 5 && !anyHome("last") { return; }
-    let mut v: Vec<&Win> = g_windows.get().iter().filter(|w| !w.mon.0.is_null() && !w.app.target.empty()).collect();
+    let mut v: Vec<Rc<Win>> = g_windows.all().into_iter().filter(|w| !w.mon.0.is_null() && !w.app.target.empty()).collect();
     v.sort_by(|a, b| b.used.cmp(&a.used));
     for i in 0..v.len() { // of every app, the window that was used last
         if v[..i].iter().any(|o| sameApp(&o.app, &v[i].app)) { continue; }

@@ -3,7 +3,7 @@
 //!   jumplists self          known file names, and a file in the real layout written and read back
 //!   jumplists real          reads this PC's own lists; prints counts only, never names
 #![allow(non_snake_case, non_upper_case_globals)]
-use mb::common::*;
+use rb::common::*;
 use std::ffi::c_void;
 use windows::Win32::Storage::FileSystem::*;
 use windows::Win32::System::Com::StructuredStorage::{CreateStreamOnHGlobal, GetHGlobalFromStream};
@@ -82,6 +82,7 @@ fn main() {
         }
     }
     println!("{} files, {} read, {} entries, {} without a title of their own", files, good, entries, untitled);
+    if v.len() > 2 { jumpListWait(); }
     for p in v.iter().skip(2) { // program paths: does the app get a list?
         let mut a = App::default(); a.target = p.clone(); let j = jumpList(&a);
         let n = j.iter().filter(|x| x.kind == JumpKind::Entry).count();

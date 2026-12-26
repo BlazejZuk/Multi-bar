@@ -14,7 +14,7 @@ fn colourIn(icon: &BitmapPtr, none: Color) -> Color {
     struct Seen { of: Weak<Bitmap>, c: Color, any: bool }
     static seen: G<BTreeMap<usize, Seen>> = G::new(BTreeMap::new());
     let Some(icon) = icon else { return none };
-    let seen_ = seen.get();
+    let mut seen_ = seen.get();
     let key = Arc::as_ptr(icon) as usize;
     if let Some(it) = seen_.get(&key) { if it.of.upgrade().map_or(false, |of| Arc::ptr_eq(&of, icon)) { return if it.any { it.c } else { none }; } }
     if seen_.len() > 300 { seen_.clear(); }
@@ -194,7 +194,8 @@ pub fn drawBox(g: &Graphics, b: &BarView, k: &ItemLook, r: &RECT, on: f32, light
 
 // Ready-made ones to start from; each changes only the boxes.
 pub fn boxStyles() -> &'static [BoxStyle] {
-    static v: L<Vec<BoxStyle>> = L::new(|| {
+    static v: std::sync::OnceLock<Vec<BoxStyle>> = std::sync::OnceLock::new();
+    v.get_or_init(|| {
         let mut v_: Vec<BoxStyle> = Vec::new();
         let mut add = |name: &'static str, style: i32, shape: i32, fill: i32, line: i32, space: i32, from: i32, shadow: i32, who: i32| {
             let mut d = Design::default();
@@ -216,8 +217,7 @@ pub fn boxStyles() -> &'static [BoxStyle] {
         add("Cut corners", 3, 3, 14, 2, 1, 0, 0, 0);
         add("Only the one in use", 3, 0, 28, 2, 1, 1, 0, 2);
         v_
-    });
-    v.get()
+    })
 }
 pub fn useBoxes(d: &mut Design, from: &Design) {
     for m in [num!(appBox), num!(boxFor), num!(boxShape), num!(boxFill), num!(boxLine), num!(boxSpace), num!(boxFrom), num!(boxShadow)] { *d.numMut(m) = from.num(m); }

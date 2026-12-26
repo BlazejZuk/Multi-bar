@@ -13,7 +13,6 @@ static g_mon: G<HMONITOR> = G::new(HMONITOR(std::ptr::null_mut()));
 static g_dpi: G<u32> = G::new(96);
 static g_anchor: G<RECT> = G::new(rc(0, 0, 0, 0));
 static g_edge: G<i32> = G::new(0);
-static g_hook: G<HHOOK> = G::new(HHOOK(std::ptr::null_mut()));
 static g_tracking: G<bool> = G::new(false);
 static g_mouse: G<POINT> = G::new(pt(-1, -1));
 const WM_CLICKED: u32 = WM_APP + 2;
@@ -41,6 +40,7 @@ pub fn panelPlace() {
             softPlace(h, &rc(at.x, at.y, at.x + z.cx, at.y + z.cy), g_edge.v());
         }
     }
+    if smallIn(h) { smallLook(); }
 }
 
 fn paint(dc: HDC, c: &RECT) {
@@ -50,9 +50,10 @@ fn paint(dc: HDC, c: &RECT) {
     g.SetTextRenderingHint(TextRenderingHintClearTypeGridFit);
     let bg = SolidBrush::new(g_theme.get().bg);
     g.FillRectangle(&bg, 0, 0, c.right, c.bottom);
-    let edge = Pen::new(Color::argb(90, 128, 128, 128), 1.0);
+    let edge = Pen::new(g_theme.v().line, 1.0);
     g.DrawRectangle(&edge, 0, 0, c.right - 1, c.bottom - 1);
     if let Some(f) = g_kind.v().and_then(|k| k.paint) { f(&g, c); }
+    smallRing(&g, g_wnd.v(), g_dpi.v());
 }
 
 unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -61,6 +62,7 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
     match msg {
         WM_PAINT => { softPaint(h, paint); return LRESULT(0); }
         WM_ERASEBKGND => return LRESULT(1),
+        WM_GETOBJECT => if let Some(a) = accessAnswer(h, wp, lp, &kSmallTeller) { return a; },
         WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
         WM_SOUND_CHANGED => { if softMoves(h) { SetTimer(Some(h), 1, 60, None); } else if GetCapture() != h { panelPlace(); } return LRESULT(0); } // it takes a while: not while it fades in
         WM_TIMER => { let _ = KillTimer(Some(h), wp.0); let _ = PostMessageW(Some(h), WM_SOUND_CHANGED, WPARAM(0), LPARAM(0)); return LRESULT(0); }
@@ -83,7 +85,11 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
         }
         WM_MOUSEWHEEL => {
             let _ = ScreenToClient(h, &mut p);
-            if let Some(f) = g_kind.v().and_then(|k| k.wheel) { f(p, (wp.0 >> 16) as u16 as i16 as i32 / WHEEL_DELTA as i32); }
+            static rest: G<i32> = G::new(0); // touchpads and some mice send small parts of a step
+            rest.set(rest.v() + (wp.0 >> 16) as u16 as i16 as i32);
+            let steps = rest.v() / WHEEL_DELTA as i32;
+            rest.set(rest.v() % WHEEL_DELTA as i32);
+            if steps != 0 { if let Some(f) = g_kind.v().and_then(|k| k.wheel) { f(p, steps); } }
             return LRESULT(0);
         }
         WM_LBUTTONDOWN => { SetCapture(h); if let Some(f) = g_kind.v().and_then(|k| k.down) { f(p); } return LRESULT(0); }
@@ -93,22 +99,33 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
     DefWindowProcW(h, msg, wp, lp)
 }
 
-unsafe extern "system" fn mouseHook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT { // only while the panel is open
-    if code == HC_ACTION as i32 && wnd().is_some() && (wp.0 as u32 == WM_LBUTTONDOWN || wp.0 as u32 == WM_RBUTTONDOWN || wp.0 as u32 == WM_MBUTTONDOWN) {
-        let p = (*(lp.0 as *const MSLLHOOKSTRUCT)).pt;
-        let _ = PostMessageW(wnd(), WM_CLICKED, WPARAM(p.x as isize as usize), LPARAM(p.y as isize));
-    }
-    CallNextHookEx(None, code, wp, lp)
-}
 pub fn panelClose() {
     if wnd().is_none() { return; }
+    smallLeave();
     if let Some(f) = g_kind.v().and_then(|k| k.close) { f(); }
-    if !g_hook.v().0.is_null() { unsafe { let _ = UnhookWindowsHookEx(g_hook.v()); } }
-    g_hook.set(HHOOK::default());
     let h = g_wnd.v();
+    clicksForget(h);
     g_wnd.set(HWND::default());
     g_tracking.set(false);
     softClose(h, &[]);
+}
+fn parts() -> Vec<Told> { g_kind.v().map_or(vec![], |k| (k.parts)()) }
+fn go(i: i32) { // the mouse is there, as far as the panel knows
+    let Some(r) = parts().get(max(0, i) as usize).map(|t| t.rc) else { return };
+    g_mouse.set(pt((r.left + r.right) / 2, (r.top + r.bottom) / 2));
+    panelPaint();
+}
+fn press(i: i32, menu: bool) {
+    if menu { return; }
+    go(i);
+    let (Some(k), p) = (g_kind.v(), g_mouse.v()) else { return };
+    if let Some(f) = k.down { f(p); }
+    if let Some(f) = k.up { f(p); }
+}
+pub static kSmallPanel: Small = Small { wnd: || g_wnd.v(), name: || g_kind.v().map_or(WString::new(), |k| tr(k.name)), parts, go, key: |i, key| g_kind.v().is_some_and(|k| (k.key)(i, key)), press };
+pub fn panelNotes() { // our list of notifications in place of what is open, if it opens there
+    let (mon, dpi, anchor, edge) = (g_mon.v(), g_dpi.v(), g_anchor.v(), g_edge.v());
+    notesOpen(false, mon, dpi, &anchor, edge);
 }
 pub fn panelMonitor() -> HMONITOR { if wnd().is_some() { g_mon.v() } else { HMONITOR::default() } } // where it is open, or null
 pub fn panelToggle(kind: &'static PanelKind, mon: HMONITOR, dpi: u32, anchor: &RECT, edge: i32) {
@@ -119,7 +136,7 @@ pub fn panelToggle(kind: &'static PanelKind, mon: HMONITOR, dpi: u32, anchor: &R
     static reg: G<bool> = G::new(false);
     unsafe {
         let inst: HINSTANCE = GetModuleHandleW(None).unwrap_or_default().into();
-        let class = w("MultiBar.Panel").z();
+        let class = w("RustyBar.Panel").z();
         if !reg.v() {
             let wc = WNDCLASSW {
                 lpfnWndProc: Some(proc),
@@ -139,7 +156,7 @@ pub fn panelToggle(kind: &'static PanelKind, mon: HMONITOR, dpi: u32, anchor: &R
         let h = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, PCWSTR(class.as_ptr()), &w(APP_TITLE).h(), WS_POPUP, 0, 0, 1, 1, None, None, Some(inst), None).unwrap_or_default();
         g_wnd.set(h);
         roundCorners(h);
-        g_hook.set(SetWindowsHookExW(WH_MOUSE_LL, Some(mouseHook), Some(inst), 0).unwrap_or_default());
+        clicksTell(h, WM_CLICKED);
     }
     if let Some(f) = kind.open { f(g_wnd.v()); }
 }

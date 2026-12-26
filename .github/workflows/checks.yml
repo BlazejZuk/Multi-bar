@@ -1,0 +1,36 @@
+# Builds RustyBar on Windows and runs the quick tests, for every pull request and for main.
+# Anybody can send a pull request, so this only reads: no secrets, nothing is published.
+name: Checks
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency: # a newer push ends the checks of the one before it
+  group: checks-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  windows:
+    name: Build and quick tests
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust, in the version of rust-toolchain.toml
+        run: rustup toolchain install --no-self-update
+      - name: Warnings
+        run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Quick tests
+        run: cargo test --locked
+      - name: The program
+        run: cargo build --release --locked
+      - name: Polish texts
+        run: python test/texts.py
+        env:
+          PYTHONUTF8: "1"

@@ -1,7 +1,10 @@
 //! Port of src/popup.cpp
 //! Our small windows (previews, panels, the hidden icons) come in and leave softly and glide to a new place.
 use crate::common::*;
+use std::sync::{mpsc, Mutex, OnceLock};
 use windows::Win32::Graphics::Dwm::DwmUnregisterThumbnail;
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Threading::GetCurrentThreadId;
 
 #[derive(Clone)]
 struct Soft {
@@ -14,7 +17,7 @@ struct Soft {
     x: f32,                // how far it is, 0 to 1
     last: f64,
 }
-static g_soft: G<Vec<Soft>> = G::new(Vec::new());
+static g_soft: List<Soft> = List::new();
 #[derive(Clone, Copy)]
 struct Kept { window: HWND, size: SIZE, dc: HDC, bmp: HBITMAP, old: HGDIOBJ }
 impl Kept { const fn new() -> Self { const N: *mut std::ffi::c_void = std::ptr::null_mut(); Kept { window: HWND(N), size: sz(0, 0), dc: HDC(N), bmp: HBITMAP(N), old: HGDIOBJ(N) } } }
@@ -33,16 +36,14 @@ fn drop() {
 fn put(h: HWND, r: &RECT, show: bool) {
     unsafe { let _ = SetWindowPos(h, Some(HWND_TOPMOST), r.left, r.top, r.right - r.left, r.bottom - r.top, if show { SWP_NOACTIVATE | SWP_SHOWWINDOW } else { SWP_NOACTIVATE }); }
 }
-/// Number i of g_soft. All of it is copied out before Windows is called, because that can come back here.
+/// Number i of g_soft. The list is done with before Windows is called, because that can come back here.
 fn step(i: usize, now: f64) -> bool { // true when it is done
-    let s = &mut g_soft.get()[i];
+    let Some(s) = g_soft.at(i) else { return false };
     let passed = min(now - s.last, 1.0 / 55.0); // after a hiccup it goes on where it was, instead of jumping
-    s.last = now;
     let waits = s.wait > 0;
-    s.wait -= 1;
+    let mut x = if waits { s.x } else { min(1.0f32, s.x + (passed / s.length) as f32) };
+    g_soft.changeAt(i, |s| { s.last = now; s.wait -= 1; s.x = x; });
     if waits { return false; }
-    s.x = min(1.0f32, s.x + (passed / s.length) as f32);
-    let mut x = s.x;
     let mut k = 1.0 - (1.0 - x) * (1.0 - x) * (1.0 - x);
     if k > 0.998f32 { x = 1.0; k = 1.0; } // nobody would see the rest
     let (window, from, to, in_, out) = (s.window, s.from, s.to, s.in_, s.out);
@@ -66,7 +67,7 @@ fn leave(s: &Soft) {
     }
 }
 fn forget(h: HWND) {
-    g_soft.get().retain(|s| s.window != h);
+    g_soft.keep(|s| s.window != h);
     if g_kept.v().window == h { drop(); }
 }
 
@@ -74,12 +75,12 @@ pub fn softPlace(h: HWND, to: &RECT, edge: i32) {
     let to = *to;
     unsafe {
         let first = !IsWindowVisible(h).as_bool();
-        for s in g_soft.get().iter() { if s.window == h && sameRect(&s.to, &to) { return; } }
+        for s in g_soft.all() { if s.window == h && sameRect(&s.to, &to) { return; } }
         let mut from = RECT::default();
         let _ = GetWindowRect(h, &mut from);
         if !first && sameRect(&from, &to) { return; }
         let mut in_ = first;
-        for s in g_soft.get().iter() { if s.window == h { in_ |= s.in_; } }
+        for s in g_soft.all() { if s.window == h { in_ |= s.in_; } }
         forget(h);
         if !moves(&g_designs.get().all) {
             if GetWindowLongW(h, GWL_EXSTYLE) as u32 & WS_EX_LAYERED.0 != 0 { let _ = SetLayeredWindowAttributes(h, COLORREF(0), 255, LWA_ALPHA); }
@@ -96,7 +97,7 @@ pub fn softPlace(h: HWND, to: &RECT, edge: i32) {
             let _ = InvalidateRect(Some(h), None, false);
             let _ = UpdateWindow(h); // the slow part comes before the first step, while nothing can be seen yet
         }
-        g_soft.get().push(Soft { window: h, from, to, length: 0.15, in_, out: false, pictures: vec![], wait: if first { 2 } else { 0 }, x: 0.0, last: seconds() });
+        g_soft.push(Soft { window: h, from, to, length: 0.15, in_, out: false, pictures: vec![], wait: if first { 2 } else { 0 }, x: 0.0, last: seconds() });
     }
     frameNext(0.0);
 }
@@ -109,11 +110,11 @@ pub fn softClose(h: HWND, pictures: &[HTHUMBNAIL]) {
         SetWindowLongW(h, GWL_EXSTYLE, GetWindowLongW(h, GWL_EXSTYLE) | (WS_EX_LAYERED | WS_EX_TRANSPARENT).0 as i32);
         let _ = SetLayeredWindowAttributes(h, COLORREF(0), 255, LWA_ALPHA);
     }
-    g_soft.get().push(s);
+    g_soft.push(s);
     frameNext(0.0);
 }
 pub fn softSize(h: HWND) -> RECT {
-    for s in g_soft.get().iter() { if s.window == h && !s.out { return rc(0, 0, s.to.right - s.to.left, s.to.bottom - s.to.top); } }
+    for s in g_soft.all() { if s.window == h && !s.out { return rc(0, 0, s.to.right - s.to.left, s.to.bottom - s.to.top); } }
     let mut c = RECT::default();
     unsafe { let _ = GetClientRect(h, &mut c); }
     c
@@ -156,17 +157,51 @@ pub fn softPaint(h: HWND, draw: fn(HDC, &RECT)) {
         let _ = EndPaint(h, &ps);
     }
 }
-pub fn softMoves(h: HWND) -> bool { g_soft.get().iter().any(|s| s.window == h) }
+pub fn softMoves(h: HWND) -> bool { g_soft.find(|s| s.window == h).is_some() }
 pub fn softFrame() {
     let now = seconds();
-    let mut gone: Vec<Soft> = vec![];
+    let mut gone: Vec<Rc<Soft>> = vec![];
     let mut i = 0;
-    while i < g_soft.get().len() {
+    while i < g_soft.len() {
         if !step(i, now) { i += 1; continue; }
-        if i >= g_soft.get().len() { break; } // a window can take itself out while it is moved
-        let s = g_soft.get().remove(i);
+        let Some(s) = g_soft.remove(i) else { break }; // a window can take itself out while it is moved
         if s.out { gone.push(s); }
     }
     for s in &gone { leave(s); }
-    if !g_soft.get().is_empty() { frameNext(barsPace()); }
+    if !g_soft.isEmpty() { frameNext(barsPace()); }
 }
+
+// ---- a click anywhere else closes the small windows that stay open ---------------------------
+// While Windows tells us about the mouse, every movement waits for the thread that listens. So that is one of
+// its own, as for the Windows key, and a busy bar cannot hold up the mouse.
+static g_toTell: Mutex<Vec<(usize, u32)>> = Mutex::new(Vec::new()); // the windows, and the message that each of them wants
+unsafe extern "system" fn mouseHook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if code == HC_ACTION as i32 && matches!(wp.0 as u32, WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN) {
+        let p = (*(lp.0 as *const MSLLHOOKSTRUCT)).pt;
+        for &(h, msg) in g_toTell.lock().unwrap().iter() { let _ = PostMessageW(Some(HWND(h as *mut _)), msg, WPARAM(p.x as isize as usize), LPARAM(p.y as isize)); }
+    }
+    CallNextHookEx(None, code, wp, lp)
+}
+fn listen() { // begins or ends it, whatever the list asks for
+    static thread: OnceLock<u32> = OnceLock::new();
+    let id = *thread.get_or_init(|| {
+        let (tell, ready) = mpsc::channel();
+        std::thread::spawn(move || unsafe {
+            let mut m = MSG::default();
+            let _ = PeekMessageW(&mut m, None, 0, 0, PM_NOREMOVE); // from here on it can be sent messages
+            let _ = tell.send(GetCurrentThreadId());
+            let mut hook: Option<HHOOK> = None;
+            while GetMessageW(&mut m, None, 0, 0).0 > 0 {
+                let want = !g_toTell.lock().unwrap().is_empty();
+                if want && hook.is_none() { hook = SetWindowsHookExW(WH_MOUSE_LL, Some(mouseHook), Some(HINSTANCE(GetModuleHandleW(None).unwrap_or_default().0)), 0).ok(); }
+                else if !want { if let Some(h) = hook.take() { let _ = UnhookWindowsHookEx(h); } }
+            }
+        });
+        ready.recv().unwrap_or(0)
+    });
+    unsafe { let _ = PostThreadMessageW(id, WM_APP, WPARAM(0), LPARAM(0)); }
+}
+/// From now on that window gets this message for every mouse button that goes down anywhere, with the place in wp and lp
+pub fn clicksTell(h: HWND, msg: u32) { clicksForgotten(h); g_toTell.lock().unwrap().push((h.0 as usize, msg)); listen(); }
+pub fn clicksForget(h: HWND) { clicksForgotten(h); listen(); }
+fn clicksForgotten(h: HWND) { g_toTell.lock().unwrap().retain(|w| w.0 != h.0 as usize); }

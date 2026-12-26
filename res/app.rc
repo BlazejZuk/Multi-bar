@@ -2,14 +2,14 @@
 1 24 "app.manifest"
 1 ICON "app.ico"
 1 VERSIONINFO
-FILEVERSION 0,14,0,0
-PRODUCTVERSION 0,14,0,0
+FILEVERSION 0,20,0,0
+PRODUCTVERSION 0,20,0,0
 {
   BLOCK "StringFileInfo" { BLOCK "040904B0" {
-    VALUE "FileDescription", "Multi-bar: a separate taskbar for every monitor"
-    VALUE "ProductName", "Multi-bar"
-    VALUE "FileVersion", "0.14"
-    VALUE "ProductVersion", "0.14"
+    VALUE "FileDescription", "RustyBar: a separate taskbar for every monitor"
+    VALUE "ProductName", "RustyBar"
+    VALUE "FileVersion", "0.20"
+    VALUE "ProductVersion", "0.20"
   } }
   BLOCK "VarFileInfo" { VALUE "Translation", 0x409, 0x4B0 }
 }

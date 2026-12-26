@@ -79,7 +79,7 @@ pub struct Design {
     pub click: i32, pub middle: i32, // click: on the window in use, 0 minimizes; middle: 0 another window, 1 close, 2 nothing, 3 minimize, 4 to the next monitor
     pub groupClick: i32, pub lock: i32, // groupClick: several windows, 0 shows all, 1 the next one, 2 the one used last; lock: buttons cannot be dragged
     pub key1: i32, pub key2: i32, pub key3: i32, // what Ctrl + Alt + Shift + 1, 2 and 3 do, see kEmpty; for the whole PC
-    pub volumeStep: i32, pub desktopOne: i32, // desktopOne: "show desktop" clears only the monitor of its bar
+    pub volumeStep: i32, pub desktopOne: i32, // desktopOne: "show desktop" clears only the monitor of its bar; with one monitor Windows does it
     pub previewSize: i32, pub emptyMiddle: i32, pub startOn: i32, // startOn: the Windows key, 0 at the window in use, 1 at the mouse, 2 main monitor; counts for the whole PC
     pub bring: i32, // a window that shows what was opened from this desktop comes here
     pub comeback: i32, // windows go back when this monitor was off and returns
@@ -92,7 +92,8 @@ pub struct Design {
     pub nightDesign: WString, // the name of a ready-made design or one of your own; empty: never
     pub nightFrom: i32, pub nightTo: i32,
     pub appDesigns: WString, // "fm.exe=Neon grid;code.exe=...": the look of a bar while that app is the one in use on its monitor
-    pub daily: i32, // another design every day: 1 of the ready-made ones, 2 of your own, 3 of both
+    pub daily: i32, // another design by itself: 1 of the ready-made ones, 2 of your own, 3 of both
+    pub dailyStart: i32, // when: 0 every day, 1 each time the PC starts
 }
 impl Default for Design { fn default() -> Self { Design {
     left: w("start apps"),
@@ -271,7 +272,7 @@ impl Default for Design { fn default() -> Self { Design {
     key2: 0,
     key3: 0,
     volumeStep: 0,
-    desktopOne: 0,
+    desktopOne: 1,
     previewSize: 1,
     emptyMiddle: 0,
     startOn: 0,
@@ -288,6 +289,7 @@ impl Default for Design { fn default() -> Self { Design {
     nightTo: 7,
     appDesigns: WString::new(),
     daily: 0,
+    dailyStart: 0,
 } } }
 /// `int Design::*`: num!(height), then d.num(f) reads and *d.numMut(f) = 1 writes. Two are equal when they name the same field.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub struct Num(pub usize);
@@ -384,10 +386,15 @@ pub struct Follow { // follow.cpp
     pub seenX: f32, pub seenUp: f32, pub still: f32, pub fade: f32, pub t: f32, pub way: f32, pub debt: f32, // way: how far the mouse went; debt: bits still to come
     pub heat: Vec<f32>, pub high: Vec<f32>, pub pace: Vec<f32>, // for every few units along the bar: how much the mouse was there; the height and speed of water
     pub bits: Vec<Bit>,
+    pub frog: Frog,
 }
 pub const kMostClicks: usize = 6; // Clicks::kMost
 #[derive(Clone, Copy)] pub struct OneClick { pub at: f32, pub across: f32, pub strong: f32, pub age: f64, pub kind: i32, pub seed: i32 } // at: along the space, as BarView::mouse
 impl Default for OneClick { fn default() -> Self { OneClick { at: 0.0, across: 0.0, strong: 1.0, age: 0.0, kind: 0, seed: 0 } } }
+#[derive(Clone, Default)] pub struct Frog { // up: its feet, in its own squares; lasts: seconds of this leap, 0 while it sits; done: how much of it is over
+    pub there: bool, pub left: bool, pub onCat: bool,
+    pub x: f32, pub up: f32, pub still: f32, pub from: f32, pub to: f32, pub low: f32, pub arc: f32, pub lasts: f32, pub done: f32,
+}
 #[derive(Clone, Default)] pub struct Clicks { pub one: [OneClick; kMostClicks], pub n: i32, pub row: i32, pub when: f64 } // clicks.cpp: the clicks whose effects are still to be seen; row: how many came quickly after each other
 #[derive(Clone)]
 pub struct BarView {
@@ -396,7 +403,7 @@ pub struct BarView {
     pub dpi: u32,
     pub size: SIZE,
     pub items: Vec<Item>,
-    pub hot: i32, pub down: i32, pub over: i32, // over: under something dragged in from another program
+    pub hot: i32, pub key: i32, pub down: i32, pub over: i32, // key: where the keyboard is; over: under something dragged in from another program
     pub dropTarget: bool,
     // --- movement: see motion.cpp
     pub space: i32, pub from: i32, // the length it may use, and where in there it starts
@@ -417,7 +424,7 @@ pub struct BarView {
     pub fxAt: f64, pub fxWait: f64,    // when they were last moved; the seconds from there to their next picture
     pub realLength: i32,           // in the preview: the length of the bar on the monitor, if that is longer; 0 otherwise
 }
-impl Default for BarView { fn default() -> Self { BarView { d: Design::default(), theme: Theme::new(), dpi: 96, size: SIZE::default(), items: vec![], hot: -1, down: -1, over: -1, dropTarget: false, space: 0, from: 0, bodyAt: 0.0, bodyLen: 0.0, vAt: 0.0, vLen: 0.0, at: 0.0, len: 0.0, acts: vec![], markAt: 0.0, markLen: 0.0, markIn: 0.0, mouse: 0.0, mouseAcross: -1.0, near_: 0.0, gentle: false, stirredAt: 0.0, left: vec![], carried: 0.0, carriedOver: -1, now: 0.0, follow: Follow::default(), clicks: Clicks::default(), fxLive: false, fxDue: false, fxAt: 0.0, fxWait: 0.0, realLength: 0 } } }
+impl Default for BarView { fn default() -> Self { BarView { d: Design::default(), theme: Theme::new(), dpi: 96, size: SIZE::default(), items: vec![], hot: -1, key: -1, down: -1, over: -1, dropTarget: false, space: 0, from: 0, bodyAt: 0.0, bodyLen: 0.0, vAt: 0.0, vLen: 0.0, at: 0.0, len: 0.0, acts: vec![], markAt: 0.0, markLen: 0.0, markIn: 0.0, mouse: 0.0, mouseAcross: -1.0, near_: 0.0, gentle: false, stirredAt: 0.0, left: vec![], carried: 0.0, carriedOver: -1, now: 0.0, follow: Follow::default(), clicks: Clicks::default(), fxLive: false, fxDue: false, fxAt: 0.0, fxWait: 0.0, realLength: 0 } } }
 impl BarView {
     pub fn px(&self, v: i32) -> i32 { mulDiv(v, self.dpi as i32, 96) }
     pub fn side(&self) -> bool { self.d.edge >= 2 }
@@ -445,8 +452,9 @@ pub struct BarCanvas {
     pub(crate) real_: i32,
     pub(crate) dropTarget_: bool, pub(crate) shown_: bool,
     pub(crate) mark_: [f32; 3],
+    pub(crate) rim_: RimKeep,
 }
-impl Default for BarCanvas { fn default() -> Self { BarCanvas { dc_: HDC::default(), bmp_: HBITMAP::default(), old_: HGDIOBJ::default(), out_: std::ptr::null_mut(), w_: 0, h_: 0, back_: vec![], mix_: vec![], front_: vec![], layer_: vec![], fx_: vec![], fxAt_: RECT::default(), image_: PictureLayer::new(), drawing_: PictureLayer::new(), bar_: RECT::default(), design_: Design::default(), theme_: Theme::new(), dpi_: 0, real_: 0, dropTarget_: false, shown_: false, mark_: [0.0; 3] } } }
+impl Default for BarCanvas { fn default() -> Self { BarCanvas { dc_: HDC::default(), bmp_: HBITMAP::default(), old_: HGDIOBJ::default(), out_: std::ptr::null_mut(), w_: 0, h_: 0, back_: vec![], mix_: vec![], front_: vec![], layer_: vec![], fx_: vec![], fxAt_: RECT::default(), image_: PictureLayer::new(), drawing_: PictureLayer::new(), bar_: RECT::default(), design_: Design::default(), theme_: Theme::new(), dpi_: 0, real_: 0, dropTarget_: false, shown_: false, mark_: [0.0; 3], rim_: RimKeep::default() } } }
 impl BarCanvas {
     pub fn dc(&self) -> HDC { self.dc_ }
     pub fn pixels(&self) -> *const u32 { self.out_ }

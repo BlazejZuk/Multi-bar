@@ -1,7 +1,7 @@
 //! Port of test/status.cpp
 //! Prints what the network, sound and battery icons would show. Changes nothing.
 #![allow(non_snake_case)]
-use mb::common::*;
+use rb::common::*;
 use std::io::Write;
 use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
 use windows::Win32::System::Threading::ExitProcess;

@@ -9,6 +9,6 @@ fn main() {
         while *p != 0 && (quoted || *p > 32) { if *p == b'"' as u16 { quoted = !quoted; } p = p.add(1); }
         while *p != 0 && *p <= 32 { p = p.add(1); }
         let inst = HINSTANCE(GetModuleHandleW(None).unwrap_or_default().0);
-        std::process::exit(mb::app::wWinMain(inst, windows::core::PWSTR(p)));
+        std::process::exit(rb::app::wWinMain(inst, windows::core::PWSTR(p)));
     }
 }

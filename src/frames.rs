@@ -20,8 +20,8 @@ impl AtomicF64 {
 }
 
 // Both are set once, before the clock's thread starts.
-static g_asked: G<HANDLE> = G::new(HANDLE(std::ptr::null_mut()));
-static g_sleep: G<HANDLE> = G::new(HANDLE(std::ptr::null_mut()));
+static g_asked: AllThreads<HANDLE> = AllThreads::none();
+static g_sleep: AllThreads<HANDLE> = AllThreads::none();
 static g_tell: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
 static g_pause: AtomicF64 = AtomicF64::new();
 static g_due: AtomicF64 = AtomicF64::new(); // for the tests: when the next tick was wanted, and when the clock sent it
@@ -86,7 +86,7 @@ pub fn framesTell(h: HWND) {
 }
 pub fn framesStart() {
     static trace: OnceLock<bool> = OnceLock::new();
-    let traced = *trace.get_or_init(|| unsafe { GetEnvironmentVariableW(windows::core::w!("MULTIBAR_HOME"), None) > 0 });
+    let traced = *trace.get_or_init(|| unsafe { GetEnvironmentVariableW(windows::core::w!("RUSTYBAR_HOME"), None) > 0 });
     let (now, due, sent) = (seconds(), g_due.load(), g_sent.load());
     if traced && due != 0.0 && now - due > 0.03 { logf!("slow: a picture came {:.0} ms late, {:.0} ms after the clock sent it", (now - due) * 1000.0, if sent > due { (now - sent) * 1000.0 } else { -1.0 }); }
     g_due.store(0.0);

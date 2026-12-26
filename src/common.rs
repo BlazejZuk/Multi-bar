@@ -11,14 +11,14 @@ pub use windows::Win32::Foundation::*;
 pub use windows::Win32::Graphics::Gdi::*;
 pub use windows::Win32::UI::WindowsAndMessaging::*;
 
-pub use crate::{apps::*, bar::*, boxes::*, calendar::*, canvas::*, clicks::*, config::*, custom::*, design::*, designer::*, drop::*, effects::*, follow::*, frames::*,
-    jumplist::*, lang::*, launch::*, app::*, media::*, mixer::*, motion::*, notify::*, own::*, paint::*, panel::*, pictures::*, places::*, popup::*, preview::*, render::*, rules::*,
-    shell::*, show::*, sound::*, status::*, tray::*, util::*};
+pub use crate::{access::*, apps::*, bar::*, boxes::*, calendar::*, canvas::*, clicks::*, config::*, copies::*, custom::*, design::*, designer::*, drop::*, effects::*, files::*, follow::*, frames::*,
+    jumplist::*, lang::*, launch::*, app::*, media::*, mixer::*, motion::*, notes::*, notify::*, oldname::*, own::*, panel::*, pictures::*, places::*, popup::*, preview::*, render::*, rules::*,
+    shell::*, show::*, small::*, sound::*, status::*, tray::*, util::*};
 pub use crate::design_h::*;
 
-pub const APP_NAME: &str = "MultiBar";
-pub const APP_TITLE: &str = "Multi-bar"; // shown to people; APP_NAME is for files and the registry
-pub const APP_VERSION: &str = "0.14";
+pub const APP_NAME: &str = "RustyBar";
+pub const APP_TITLE: &str = "RustyBar"; // shown to people; APP_NAME is for files and the registry
+pub const APP_VERSION: &str = "0.20";
 
 /// std::shared_ptr<Gdiplus::Bitmap>
 pub type BitmapPtr = Option<Arc<Bitmap>>;
@@ -56,7 +56,7 @@ pub struct Win {
     pub iconAt: u64,        // when it was last looked at
     pub flash: bool,
     pub used: u64,          // when it was last in front
-    pub moved: u64,         // when Multi-bar or the mouse moved it last
+    pub moved: u64,         // when RustyBar or the mouse moved it last
     pub badge: BitmapPtr,   // small icon the app puts on its button, such as an unread count
     pub progress: i32,      // 0 to 65534
     pub progressState: i32, // TBPF_ flags; 0 is none
@@ -127,6 +127,7 @@ pub const WM_SOUND_CHANGED: u32 = WM_APP + 5;
 
 // ---- notify.cpp
 #[derive(Clone, Copy, Default)] pub struct NotifyState { pub known: bool, pub fresh: i32 } // fresh: arrived since the last look
+#[derive(Clone, Default)] pub struct Note { pub app: App, pub from: WString, pub title: WString, pub text: WString, pub at: u64 } // from: its name if the app is unknown; at: a FILETIME
 #[derive(Clone, Default)] pub struct LoadState { pub cpu: i32, pub memory: i32, pub past: VecDeque<i32> } // in percent; past: the processor, newest last
 
 // ---- media.cpp
@@ -142,7 +143,9 @@ pub trait DropSite {
 }
 
 // ---- config.cpp
-#[derive(Clone, Default)] pub struct Pins { pub monitor: WString, pub apps: Vec<App> }
+#[derive(Clone, Default)] pub struct Pins { pub monitor: WString, pub apps: Vec<App>, pub placed: Vec<Placed> }
+/// An app that is not pinned, but that somebody put between the pins: it stands before pin number `at`
+#[derive(Clone)] pub struct Placed { pub app: App, pub at: usize }
 #[derive(Clone)]
 pub struct Config {
     pub labels: bool, pub group: bool, pub centre: bool, pub autoHide: bool,
@@ -161,21 +164,24 @@ impl Default for Hover { fn default() -> Self { Self { window: HWND::default(), 
 // The colours of pop-ups and previews, which follow the design for all monitors.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Theme {
-    pub bg: Color, pub bg2: Color, pub hover: Color, pub active: Color, pub text: Color, pub dim: Color, pub accent: Color, pub flash: Color, pub border: Color, pub badge: Color,
+    pub bg: Color, pub bg2: Color, pub hover: Color, pub active: Color, pub text: Color, pub dim: Color, pub accent: Color, pub flash: Color, pub border: Color, pub line: Color, pub badge: Color, // line: around and in our small windows
     pub textRef: COLORREF,
     pub light: bool,
 }
-impl Theme { pub const fn new() -> Self { const B: Color = Color(0xFF000000); Theme { bg: B, bg2: B, hover: B, active: B, text: B, dim: B, accent: B, flash: B, border: B, badge: B, textRef: COLORREF(0), light: false } } }
+impl Theme { pub const fn new() -> Self { const B: Color = Color(0xFF000000); Theme { bg: B, bg2: B, hover: B, active: B, text: B, dim: B, accent: B, flash: B, border: B, line: B, badge: B, textRef: COLORREF(0), light: false } } }
 impl Default for Theme { fn default() -> Self { Self::new() } }
 
 // ---- panel.h: panels that open beside a button of the bar. panel.cpp has the window; each kind fills it.
 pub struct PanelKind {
+    pub name: &'static str,
     pub open: Option<fn(HWND)>, // the window exists; it shows with the first panelPlace
     pub close: Option<fn()>,
     pub build: Option<fn() -> SIZE>, // lays everything out
     pub paint: Option<fn(&Graphics, &RECT)>,
     pub down: Option<fn(POINT)>, pub move_: Option<fn(POINT)>, pub up: Option<fn(POINT)>,
     pub wheel: Option<fn(POINT, i32)>,
+    pub parts: fn() -> Vec<Told>, // for the keyboard and screen readers: what can be pressed, with a place that takes the click
+    pub key: fn(i32, windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY) -> bool, // a key that means something of its own on that part
 }
 
 // ---- pictures.h
@@ -246,6 +252,8 @@ pub struct Paper {
     pub(crate) was_: Vec<u32>, // the frame before this stroke
     pub(crate) mask_: Vec<u8>, // how much of each pixel the stroke covers
     pub(crate) touched_: RECT,
+    pub(crate) printed_: Vec<Point2>, // where this stroke has put stamps or text
+    pub every: bool, // a stroke goes onto all pictures, not only the one on top
 }
-impl Paper { pub const fn new() -> Self { Paper { w: 0, h: 0, at: 0, frames: Vec::new(), stamp: Vec::new(), stampW: 0, stampH: 0, dice_: 1, ink_: Ink::new(), busy_: false, from_: Point2 { x: 0.0, y: 0.0 }, last_: Point2 { x: 0.0, y: 0.0 }, was_: Vec::new(), mask_: Vec::new(), touched_: rc(0, 0, 0, 0) } } }
+impl Paper { pub const fn new() -> Self { Paper { w: 0, h: 0, at: 0, frames: Vec::new(), stamp: Vec::new(), stampW: 0, stampH: 0, dice_: 1, ink_: Ink::new(), busy_: false, from_: Point2 { x: 0.0, y: 0.0 }, last_: Point2 { x: 0.0, y: 0.0 }, was_: Vec::new(), mask_: Vec::new(), touched_: rc(0, 0, 0, 0), printed_: Vec::new(), every: true } } }
 impl Default for Paper { fn default() -> Self { Self::new() } }

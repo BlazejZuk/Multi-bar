@@ -5,28 +5,22 @@ use std::ffi::c_void;
 use windows::core::BOOL;
 use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
 use windows::Win32::Storage::EnhancedStorage::{PKEY_AppUserModel_ID, PKEY_AppUserModel_RelaunchCommand};
-use windows::Win32::Storage::FileSystem::{CopyFileW, CreateDirectoryW, DeleteFileW, GetFileAttributesW, FILE_FLAGS_AND_ATTRIBUTES, INVALID_FILE_ATTRIBUTES};
-use windows::Win32::Storage::Packaging::Appx::GetApplicationUserModelId;
+use windows::Win32::Storage::FileSystem::{DeleteFileW, GetFileAttributesW, FILE_FLAGS_AND_ATTRIBUTES, INVALID_FILE_ATTRIBUTES};
 use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, IPersistFile, CLSCTX_INPROC_SERVER, STGM_READ};
 use windows::Win32::System::Environment::ExpandEnvironmentStringsW;
-use windows::Win32::System::SystemInformation::{GetTickCount, GetTickCount64, GetWindowsDirectoryW};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::SystemInformation::{GetTickCount, GetTickCount64};
 use windows::Win32::System::Threading::{GetCurrentProcessId, OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_FORMAT, PROCESS_QUERY_LIMITED_INFORMATION};
 use windows::Win32::System::Variant::VT_LPWSTR;
-use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
+use windows::Win32::UI::HiDpi::{GetAwarenessFromDpiAwarenessContext, GetDpiForMonitor, GetWindowDpiAwarenessContext, DPI_AWARENESS_PER_MONITOR_AWARE, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, GetLastInputInfo, LASTINPUTINFO, VK_LBUTTON};
 use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow};
 use windows::Win32::UI::Shell::{
-    IShellItem2, IShellItemImageFactory, IShellLinkW, PathFindExtensionW, SHCreateItemFromParsingName, SHGetFileInfoW, ShellLink, SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON,
+    IShellItem2, IShellItemImageFactory, IShellLinkW, SHCreateItemFromParsingName, SHGetFileInfoW, ShellLink, SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON,
     SIGDN_NORMALDISPLAY, SIIGBF_ICONONLY,
 };
 
-// By hand: the windows crate takes only names of exactly 260 units.
-#[link(name = "user32")]
-extern "system" {
-    fn PrivateExtractIconsW(file: *const u16, index: i32, cx: i32, cy: i32, icons: *mut HICON, ids: *mut u32, n: u32, flags: u32) -> u32;
-}
-
-pub static g_windows: G<Vec<Win>> = G::new(Vec::new()); // in first-seen order
+pub static g_windows: List<Win> = List::new(); // in first-seen order
 
 pub fn isCloaked(h: HWND) -> bool {
     let mut c = 0u32;
@@ -34,9 +28,10 @@ pub fn isCloaked(h: HWND) -> bool {
 }
 
 // The rules Windows uses for giving a window a taskbar button.
-pub fn isAppWindow(h: HWND, needTitle: bool) -> bool {
+pub fn isAppWindow(h: HWND, needTitle: bool) -> bool { unsafe { IsWindowVisible(h).as_bool() && !isCloaked(h) && wouldBeAppWindow(h, needTitle) } }
+/// The same for a window that cannot be seen yet
+pub fn wouldBeAppWindow(h: HWND, needTitle: bool) -> bool {
     unsafe {
-        if !IsWindowVisible(h).as_bool() { return false; }
         let ex = GetWindowLongPtrW(h, GWL_EXSTYLE) as u32;
         if ex & WS_EX_APPWINDOW.0 == 0 {
             if ex & (WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0) != 0 { return false; }
@@ -45,7 +40,6 @@ pub fn isAppWindow(h: HWND, needTitle: bool) -> bool {
             if !owner.0.is_null() && !IsIconic(h).as_bool() && !needTitle { return false; }
         }
         if needTitle && GetWindowTextLengthW(h) == 0 { return false; }
-        if isCloaked(h) { return false; }
         let mut pid = 0u32;
         GetWindowThreadProcessId(h, Some(&mut pid));
         if pid == GetCurrentProcessId() { return false; }
@@ -67,6 +61,16 @@ fn propString(ps: &IPropertyStore, k: &PROPERTYKEY) -> WString {
 
 fn windowProps(h: HWND) -> Option<IPropertyStore> { unsafe { SHGetPropertyStoreForWindow(h).ok() } }
 
+/// GetApplicationUserModelId, looked up because Wine, where the tests run, does not have it
+unsafe fn packagedId(p: HANDLE, len: &mut u32, buf: *mut u16) -> bool {
+    type Call = unsafe extern "system" fn(HANDLE, *mut u32, *mut u16) -> u32;
+    static call: std::sync::OnceLock<Option<Call>> = std::sync::OnceLock::new(); // the thread that waits for Start asks as well
+    let found = call.get_or_init(|| unsafe {
+        let k = windows::Win32::System::LibraryLoader::GetModuleHandleW(windows::core::w!("kernel32.dll")).ok()?;
+        windows::Win32::System::LibraryLoader::GetProcAddress(k, windows::core::s!("GetApplicationUserModelId")).map(|f| std::mem::transmute::<_, Call>(f))
+    });
+    found.is_some_and(|f| f(p, len, buf) == 0)
+}
 pub fn appOf(h: HWND) -> App {
     let mut a = App::default();
     let mut pid = 0u32;
@@ -77,7 +81,7 @@ pub fn appOf(h: HWND) -> App {
             let mut n = 1024u32;
             if QueryFullProcessImageNameW(p, PROCESS_NAME_FORMAT(0), PWSTR(buf.as_mut_ptr()), &mut n).is_ok() { a.target = WString(buf[..n as usize].to_vec()); }
             let mut len = 1024u32;
-            if GetApplicationUserModelId(p, &mut len, Some(PWSTR(buf.as_mut_ptr()))) == ERROR_SUCCESS { a.aumid = WString::upTo0(&buf); }
+            if packagedId(p, &mut len, buf.as_mut_ptr()) { a.aumid = WString::upTo0(&buf); }
             let _ = CloseHandle(p);
         }
     }
@@ -98,6 +102,7 @@ pub fn appOf(h: HWND) -> App {
             }
         }
     }
+    #[cfg(RUSTYBAR_TEST)] if baseName(&a.target) == "webapp.exe" { a.aumid = w("Chrome._crx_test"); }
     a.dir = dirName(&a.target);
     a.name = baseName(&a.target);
     let dot = a.name.rfindc('.');
@@ -108,6 +113,19 @@ pub fn appOf(h: HWND) -> App {
 fn isWebApp(a: &App) -> bool { a.aumid.find("_crx_", 0) != NPOS || a.args.find("--app-id=", 0) != NPOS }
 pub fn isStoreApp(a: &App) -> bool { a.aumid.findc('!', 0) != NPOS }
 
+/// Under which names Windows knows the picture of a browser's web app, the ones of its pins first; None for any other app. Its window can
+/// come with the logo of the browser, and its program is the browser itself, so neither of them says what it is.
+pub fn webAppIds(a: &App, pins: &[Pins]) -> Option<Vec<WString>> {
+    let web = isWebApp(a);
+    let mut ids: Vec<WString> = vec![];
+    let mut pinned = pins.iter().flat_map(|m| m.apps.iter()).filter(|p| (web || isWebApp(p)) && sameApp(p, a)).peekable();
+    let web = web || pinned.peek().is_some();
+    for p in pinned {
+        if !p.aumid.empty() && !ids.contains(&p.aumid) { ids.push(p.aumid.clone()); }
+    }
+    if a.aumid.find("_crx_", 0) != NPOS && !ids.contains(&a.aumid) { ids.push(a.aumid.clone()); }
+    web.then_some(ids)
+}
 pub fn sameApp(pin: &App, run: &App) -> bool {
     if !pin.aumid.empty() && lower(&pin.aumid) == lower(&run.aumid) { return true; }
     if isWebApp(pin) || isWebApp(run) { return isWebApp(pin) && isWebApp(run) && pin.args == run.args && !pin.args.empty(); }
@@ -148,9 +166,7 @@ pub fn resolveShortcut(lnk: &WString) -> App {
     }
     // The File Explorer pin points at a shell folder rather than a program.
     if a.target.empty() && (a.aumid.empty() || lower(&a.aumid) == "microsoft.windows.explorer") {
-        let mut w = [0u16; MAX_PATH as usize];
-        unsafe { GetWindowsDirectoryW(Some(&mut w)); }
-        a.target = WString::upTo0(&w) + "\\explorer.exe";
+        a.target = windowsDir() + "\\explorer.exe";
         a.args.clear();
     }
     a
@@ -199,6 +215,7 @@ fn fromHBitmap(hb: HBITMAP) -> BitmapPtr {
         GetDIBits(dc, hb, 0, h as u32, Some(px.as_mut_ptr() as *mut c_void), &mut bi, DIB_RGB_COLORS);
         ReleaseDC(None, dc);
     }
+    if px.iter().all(|&c| c == 0) { return None; } // nothing in it
     let alpha = px.iter().any(|&c| c >> 24 != 0);
     if !alpha { for c in px.iter_mut() { *c |= 0xFF000000; } }
     multiplied(&mut px);
@@ -209,7 +226,13 @@ fn fromHBitmap(hb: HBITMAP) -> BitmapPtr {
 
 // Draw on black and on white; the difference between the two is the transparency.
 // This handles every icon format, old mask-only ones included.
-pub fn iconToBitmap(ic: HICON) -> BitmapPtr {
+pub fn iconToBitmap(ic: HICON) -> BitmapPtr { let (w, h, px) = iconPixels(ic)?; bitmapOf(&px, w, h) }
+fn bitmapOf(px: &[u32], w: i32, h: i32) -> BitmapPtr {
+    let b = Arc::new(Bitmap::new(w, h, PixelFormat32bppPARGB));
+    if filled(&b, px, w, h) { Some(b) } else { None }
+}
+/// its size and its pixels, premultiplied
+pub fn iconPixels(ic: HICON) -> Option<(i32, i32, Vec<u32>)> {
     unsafe {
         let mut ii = ICONINFO::default();
         if ic.0.is_null() || GetIconInfo(ic, &mut ii).is_err() { return None; }
@@ -223,7 +246,7 @@ pub fn iconToBitmap(ic: HICON) -> BitmapPtr {
         let bi = infoOf(w, h);
         let mut bits: *mut c_void = std::ptr::null_mut();
         let dc = CreateCompatibleDC(None);
-        let mut out: BitmapPtr = None;
+        let mut out = None;
         if let Ok(dib) = CreateDIBSection(Some(dc), &bi, DIB_RGB_COLORS, &mut bits, None, 0) {
             let old = SelectObject(dc, dib.into());
             let n = (w * h) as usize;
@@ -240,10 +263,11 @@ pub fn iconToBitmap(ic: HICON) -> BitmapPtr {
                 let diff = max(0, (*bits.add(i) >> 8 & 255) as i32 - (black[i] >> 8 & 255) as i32);
                 black[i] = (black[i] & 0xFFFFFF) | ((255 - diff) as u32) << 24;
             }
-            multiplied(&mut black);
-            let b = Arc::new(Bitmap::new(w, h, PixelFormat32bppPARGB));
-            filled(&b, &black, w, h);
-            out = Some(b);
+            // Nothing to see: an empty icon, or one that its program has already destroyed.
+            if black.iter().any(|&c| c >> 24 > 8) {
+                multiplied(&mut black);
+                out = Some((w, h, black));
+            }
             SelectObject(dc, old);
             let _ = DeleteObject(dib.into());
         }
@@ -253,28 +277,38 @@ pub fn iconToBitmap(ic: HICON) -> BitmapPtr {
 }
 
 // ---- what people chose per app: one line each in a file that the bars and the designer share ----
-struct ChoiceRow { app: App, value: WString }
+#[derive(Clone, Default)] pub struct ChoiceRow { pub app: App, pub value: WString }
+pub fn choicesOf(t: &WString) -> Vec<ChoiceRow> {
+    let mut rows = vec![];
+    let mut a = 0;
+    while a < t.size() {
+        let b = min(t.findc('\n', a), t.size());
+        let mut f = vec![WString::new()];
+        for i in a..b { if t[i] == b'\t' as u16 { f.push(WString::new()); } else if t[i] != b'\r' as u16 { f.last_mut().unwrap().push(t[i]); } }
+        if f.len() == 6 {
+            let mut f = f.into_iter();
+            let mut next = || f.next().unwrap();
+            let app = App { name: next(), target: next(), args: next(), aumid: next(), dir: next() };
+            rows.push(ChoiceRow { app, value: next() });
+        }
+        a = b + 1;
+    }
+    rows
+}
+pub fn choicesText(rows: &[ChoiceRow]) -> WString {
+    let mut t = WString::new();
+    for r in rows {
+        for (x, end) in [(&r.app.name, "\t"), (&r.app.target, "\t"), (&r.app.args, "\t"), (&r.app.aumid, "\t"), (&r.app.dir, "\t"), (&r.value, "\r\n")] { t += oneLine(x); t += end; }
+    }
+    t
+}
 struct AppChoices { file: &'static str, rows: Vec<ChoiceRow>, read: bool }
 impl AppChoices {
     const fn new(file: &'static str) -> Self { AppChoices { file, rows: Vec::new(), read: false } }
-    fn load(&mut self) {
-        self.rows.clear();
+    fn load(&mut self) -> bool { // false: the file is there but cannot be read, and what is here stays
         self.read = true;
-        let t = readText(dataDir() + self.file);
-        let mut a = 0;
-        loop {
-            let b = t.findc('\n', a);
-            if b == NPOS { break; }
-            let mut f = vec![WString::new()];
-            for i in a..b { if t[i] == b'\t' as u16 { f.push(WString::new()); } else if t[i] != b'\r' as u16 { f.last_mut().unwrap().push(t[i]); } }
-            if f.len() == 6 {
-                let mut f = f.into_iter();
-                let mut next = || f.next().unwrap();
-                let app = App { name: next(), target: next(), args: next(), aumid: next(), dir: next() };
-                self.rows.push(ChoiceRow { app, value: next() });
-            }
-            a = b + 1;
-        }
+        match keptRead(self.file) { Kept::Busy => return false, Kept::Text(t) => self.rows = choicesOf(&t), _ => self.rows.clear() }
+        true
     }
     fn of(&mut self, a: &App) -> WString { // empty: nothing chosen
         if !self.read { self.load(); }
@@ -282,19 +316,19 @@ impl AppChoices {
         WString::new()
     }
     fn set(&mut self, a: &App, value: &WString) -> bool {
-        self.load();
+        if !self.load() { return false; }
         self.rows.retain(|r| !(sameApp(&r.app, a) || sameApp(a, &r.app)));
         if !value.empty() { self.rows.push(ChoiceRow { app: a.clone(), value: value.clone() }); }
-        let mut t = WString::new();
-        for r in &self.rows {
-            for (x, end) in [(&r.app.name, "\t"), (&r.app.target, "\t"), (&r.app.args, "\t"), (&r.app.aumid, "\t"), (&r.app.dir, "\t"), (&r.value, "\r\n")] { t += x; t += end; }
-        }
-        writeText(dataDir() + self.file, t)
+        let t = choicesText(&self.rows);
+        if self.file == "last.txt" { return writeText(keptPath(self.file), t); } // written often, and nobody chose it
+        let ok = keptWrite(self.file, &t);
+        if !ok { self.load(); } // what counts is what will be there the next time
+        ok
     }
 }
-static g_ownIcons: G<AppChoices> = G::new(AppChoices::new("\\icons.txt")); // copies of the pictures are in the folder icons
-static g_homes: G<AppChoices> = G::new(AppChoices::new("\\monitors.txt"));
-static g_last: G<AppChoices> = G::new(AppChoices::new("\\last.txt"));
+static g_ownIcons: G<AppChoices> = G::new(AppChoices::new("icons.txt")); // copies of the pictures are in the folder icons
+static g_homes: G<AppChoices> = G::new(AppChoices::new("monitors.txt"));
+static g_last: G<AppChoices> = G::new(AppChoices::new("last.txt"));
 static g_ownPictures: G<BTreeMap<WString, BitmapPtr>> = G::new(BTreeMap::new());
 
 pub fn appChoicesLoad() {
@@ -305,86 +339,107 @@ pub fn appChoicesLoad() {
 pub fn appsWithChoices() -> Vec<App> {
     let mut v = vec![];
     for c in [&g_ownIcons, &g_homes] {
-        let c = c.get();
+        let mut c = c.get();
         if !c.read { c.load(); }
         for r in &c.rows { v.push(r.app.clone()); }
     }
     v
 }
 pub fn homeOf(a: &App) -> WString { g_homes.get().of(a) }
-pub fn setHome(a: &App, monitor: &WString) { g_homes.get().set(a, monitor); }
+pub fn setHome(a: &App, monitor: &WString) -> bool { g_homes.get().set(a, monitor) }
 pub fn lastMonitorOf(a: &App) -> WString { g_last.get().of(a) }
 pub fn setLastMonitor(mut a: App, id: &WString) {
     if !isWebApp(&a) { a.args.clear(); } // what was opened is nobody's business
     a.name.clear();
-    let last = g_last.get();
+    let mut last = g_last.get();
     if last.of(&a) == *id { return; }
     if last.rows.len() > 200 { last.rows.remove(0); }
     last.set(&a, id);
 }
 pub fn anyHome(monitor: impl Ws) -> bool {
     let monitor = monitor.ws();
-    let homes = g_homes.get();
+    let mut homes = g_homes.get();
     if !homes.read { homes.load(); }
     homes.rows.iter().any(|r| r.value.starts(&monitor))
 }
 pub fn hasOwnIcon(a: &App) -> bool { !g_ownIcons.get().of(a).empty() }
-/// PathFindExtensionW in small letters: ".ico", or empty
-fn extensionOf(file: &WString) -> WString {
-    let f = file.z();
-    lower(unsafe { WString::fromPcw(PCWSTR(PathFindExtensionW(PCWSTR(f.as_ptr())).0)) })
-}
-fn iconFromFile(file: &WString, px: i32) -> BitmapPtr {
-    let e = extensionOf(file);
-    if e == ".ico" || e == ".exe" || e == ".dll" {
-        let mut ic = HICON::default();
-        let f = file.z();
-        if unsafe { PrivateExtractIconsW(f.as_ptr(), 0, px, px, &mut ic, std::ptr::null_mut(), 1, 0) } < 1 || ic.0.is_null() { return None; }
-        let b = iconToBitmap(ic);
-        unsafe { let _ = DestroyIcon(ic); }
-        return b;
-    }
-    let in_ = Bitmap::fromFile(file);
-    if in_.GetLastStatus() != Ok_ || in_.GetWidth() == 0 || in_.GetHeight() == 0 { return None; }
-    let out = Arc::new(Bitmap::new(px, px, PixelFormat32bppPARGB));
-    let g = Graphics::fromImage(&out);
-    g.SetInterpolationMode(InterpolationModeHighQualityBicubic);
-    g.SetPixelOffsetMode(PixelOffsetModeHalf);
-    let (iw, ih) = (in_.GetWidth() as u32 as f32, in_.GetHeight() as u32 as f32);
-    let f = min(px as f32 / iw, px as f32 / ih);
-    let (w, h) = (iw * f, ih * f);
-    g.DrawImageF(&in_, RectF::new((px as f32 - w) / 2.0, (px as f32 - h) / 2.0, w, h));
-    drop(g);
-    Some(out)
-}
+// The pictures come from outside, so the helper process of pictures.rs reads them, and what it makes of them is all that is ever
+// opened here. Until 0.15 the file itself was read, from a copy or from the program: those are brought in once, when they are first needed.
+pub fn iconsDir() -> WString { dataDir() + "\\icons\\" }
+fn isOurs(file: &WString) -> bool { let d = iconsDir(); lower(file.substrn(0, d.size())) == lower(&d) && file.find_first_of("\\/:", d.size()) == NPOS } // directly in the folder
 fn ownIcon(a: &App, px: i32) -> BitmapPtr {
     let file = g_ownIcons.get().of(a);
     if file.empty() { return None; }
     let key = ws!("{}", px) + &file;
     if let Some(b) = g_ownPictures.get().get(&key) { return b.clone(); }
-    let b = iconFromFile(&file, px);
+    let kept = isOurs(&file) && file.ends(".mbpic");
+    let b = if kept { keptIcon(&file, px).and_then(|p| bitmapOf(&p, px, px)) } else { None };
+    if !kept {
+        static asked: G<BTreeSet<WString>> = G::new(BTreeSet::new());
+        if asked.get().insert(file.clone()) { bringIcon(NewIcon { app: None, from: file, file: WString::new(), then: None }); }
+    }
     g_ownPictures.get().insert(key, b.clone());
     b
 }
-pub fn setOwnIcon(a: &App, from: &WString) -> bool {
-    let mut file = from.clone();
-    if !from.empty() {
-        if iconFromFile(from, 32).is_none() { return false; }
-        let e = extensionOf(from);
-        if e != ".exe" && e != ".dll" { // a copy, so that the picture may be moved or deleted
-            let dir = dataDir() + "\\icons";
-            unsafe {
-                let _ = CreateDirectoryW(&dir.h(), None);
-                file = dir + "\\" + ws!("{}", GetTickCount64()) + e;
-                if CopyFileW(&from.h(), &file.h(), true).is_err() { return false; }
-            }
+struct NewIcon {
+    app: Option<App>, // None: for all that have it already
+    from: WString, file: WString, // where it comes from, and what was made of it: empty if nothing
+    then: Option<Box<dyn FnOnce(bool)>>,
+}
+static g_newIcons: Parcels<NewIcon> = Parcels::new();
+unsafe extern "system" fn iconProc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if msg != WM_APP { return DefWindowProcW(h, msg, wp, lp); }
+    if let Some(n) = g_newIcons.take(wp) { iconCame(n); }
+    LRESULT(0)
+}
+fn bringIcon(n: NewIcon) { // in the background, because the helper takes a moment
+    static wnd: G<HWND> = G::new(HWND(std::ptr::null_mut()));
+    unsafe {
+        if wnd.v().0.is_null() {
+            let inst = HINSTANCE(GetModuleHandleW(None).unwrap_or_default().0);
+            let class = windows::core::w!("RustyBar.Icons");
+            let wc = WNDCLASSW { lpfnWndProc: Some(iconProc), hInstance: inst, lpszClassName: class, ..Default::default() };
+            RegisterClassW(&wc);
+            wnd.set(CreateWindowExW(WINDOW_EX_STYLE(0), class, windows::core::w!(""), WINDOW_STYLE(0), 0, 0, 0, 0, Some(HWND_MESSAGE), None, Some(inst), None).unwrap_or_default());
         }
     }
-    appChoicesLoad();
-    let (old, ours) = (g_ownIcons.get().of(a), dataDir() + "\\icons\\");
-    if old.starts(&ours) { unsafe { let _ = DeleteFileW(&old.h()); } } // only our copy
-    g_ownIcons.get().set(a, &file)
+    let both = Sent((wnd.v(), n));
+    std::thread::spawn(move || {
+        let (to, mut n) = both.take();
+        n.file = importIcon(&n.from);
+        let _ = g_newIcons.post(to, WM_APP, n);
+    });
 }
+fn iconCame(n: NewIcon) {
+    let mut good = !n.file.empty();
+    match &n.app {
+        Some(a) => good = good && useIcon(a, &n.file),
+        None if good => {
+            appChoicesLoad(); // somebody can have chosen another one meanwhile
+            let those: Vec<App> = g_ownIcons.get().rows.iter().filter(|r| r.value == n.from).map(|r| r.app.clone()).collect();
+            for a in &those { useIcon(a, &n.file); }
+            g_ownPictures.get().clear();
+            if g_mainWnd.v().0.is_null() { iconsChanged(); } else { barsIconsChanged(); }
+        }
+        None => { // it stays in the list, but the app shows its own. Or another of our processes was faster
+            appChoicesLoad();
+            if g_ownIcons.get().rows.iter().any(|r| r.value == n.from) { logf!("icons: one that was chosen earlier cannot be read"); }
+        }
+    }
+    if let Some(then) = n.then { then(good); }
+}
+/// file: one of importIcon, or empty for the app's own icon again
+fn useIcon(a: &App, file: &WString) -> bool {
+    appChoicesLoad();
+    let old = g_ownIcons.get().of(a);
+    let good = g_ownIcons.get().set(a, file);
+    // Only our own files, and one that the same picture gave to another app has to stay
+    if good && isOurs(&old) && !g_ownIcons.get().rows.iter().any(|r| r.value == old) { unsafe { let _ = DeleteFileW(&old.h()); } }
+    good
+}
+pub fn plainIcon(a: &App) -> bool { useIcon(a, &WString::new()) }
+/// Takes a picture, an icon or a program from anywhere. then: hears whether there was a picture in it
+pub fn setOwnIcon(a: &App, from: &WString, then: Box<dyn FnOnce(bool)>) { bringIcon(NewIcon { app: Some(a.clone()), from: from.clone(), file: WString::new(), then: Some(then) }); }
 
 /// What a function of the shell gave: the text, and its memory is freed. None: it failed or gave nothing
 unsafe fn given(r: windows::core::Result<PWSTR>) -> Option<WString> {
@@ -431,25 +486,47 @@ pub fn appName(a: &App) -> WString {
     g_names.get().insert(key, out.clone());
     out
 }
-static g_icons: G<BTreeMap<WString, BitmapPtr>> = G::new(BTreeMap::new()); // the cache of appIcon
+static g_icons: G<BTreeMap<WString, (BitmapPtr, u64)>> = G::new(BTreeMap::new()); // the cache of appIcon, and when it was asked
+/// Windows does not always know an icon at once, so one that was not there is asked for again.
+fn iconKept(key: &WString) -> Option<BitmapPtr> {
+    let all = g_icons.get();
+    let (b, at) = all.get(key)?;
+    (b.is_some() || unsafe { GetTickCount64() }.wrapping_sub(*at) < 20000).then(|| b.clone())
+}
+fn shellIcon(path: &WString, px: i32) -> BitmapPtr {
+    unsafe {
+        let f: IShellItemImageFactory = SHCreateItemFromParsingName(&path.h(), None).ok()?;
+        let hb = f.GetImage(sz(px, px), SIIGBF_ICONONLY).ok().filter(|hb| !hb.0.is_null())?;
+        let out = fromHBitmap(hb);
+        let _ = DeleteObject(hb.into());
+        out
+    }
+}
+/// The picture of a web app itself, never that of its browser. None for other apps, and when Windows has none.
+pub fn webAppIcon(a: &App, px: i32) -> BitmapPtr {
+    let ids = webAppIds(a, &g_cfg.get().pins)?;
+    if let Some(own) = ownIcon(a, px) { return Some(own); }
+    ids.iter().find_map(|id| {
+        let key = w("|") + id + "|" + ws!("{}", px);
+        if let Some(b) = iconKept(&key) { return b; }
+        #[cfg(not(RUSTYBAR_TEST))] let b = shellIcon(&(w("shell:AppsFolder\\") + id), px);
+        #[cfg(RUSTYBAR_TEST)] let b = bitmapOf(&vec![0xFFFF0033; (px * px) as usize], px, px); // Wine knows no installed apps
+        g_icons.get().insert(key, (b.clone(), unsafe { GetTickCount64() }));
+        b
+    })
+}
+pub fn isBrowsersApp(a: &App) -> bool { webAppIds(a, &g_cfg.get().pins).is_some() }
 pub fn appIcon(a: &App, px: i32) -> BitmapPtr {
     if let Some(own) = ownIcon(a, px) { return Some(own); }
+    if let Some(b) = webAppIcon(a, px) { return Some(b); }
     let key = &a.target + "|" + &a.aumid + "|" + ws!("{}", px);
-    if let Some(b) = g_icons.get().get(&key) { return b.clone(); }
+    if let Some(b) = iconKept(&key) { return b; }
     let mut out: BitmapPtr = None;
     // Installed apps are looked up by app ID first, which gives the right icon
     // for store apps, web apps and apps started through an updater.
     for p in [if a.aumid.empty() { WString::new() } else { w("shell:AppsFolder\\") + &a.aumid }, a.target.clone()] {
         if p.empty() || out.is_some() { continue; }
-        unsafe {
-            let f: IShellItemImageFactory = match SHCreateItemFromParsingName(&p.h(), None) { Ok(f) => f, Err(_) => continue };
-            if let Ok(hb) = f.GetImage(sz(px, px), SIIGBF_ICONONLY) {
-                if !hb.0.is_null() {
-                    out = fromHBitmap(hb);
-                    let _ = DeleteObject(hb.into());
-                }
-            }
-        }
+        out = shellIcon(&p, px);
     }
     if out.is_none() && !a.target.empty() {
         unsafe {
@@ -460,7 +537,7 @@ pub fn appIcon(a: &App, px: i32) -> BitmapPtr {
             }
         }
     }
-    g_icons.get().insert(key, out.clone());
+    g_icons.get().insert(key, (out.clone(), unsafe { GetTickCount64() }));
     out
 }
 
@@ -468,28 +545,33 @@ fn windowIcon(h: HWND, a: &App, now: &BitmapPtr, is: &mut usize) -> BitmapPtr { 
     let was = *is;
     *is = 0;
     if let Some(own) = ownIcon(a, 256) { return Some(own); }
+    if let Some(b) = webAppIcon(a, 64) { return Some(b); }
     if !isStoreApp(a) {
-        let mut r = 0usize;
-        unsafe {
-            for kind in [ICON_BIG, ICON_SMALL2] {
-                if SendMessageTimeoutW(h, WM_GETICON, WPARAM(kind as usize), LPARAM(0), SMTO_ABORTIFHUNG | SMTO_BLOCK, 60, Some(&mut r)).0 != 0 && r != 0 { break; }
-                r = 0;
+        // Web apps of a browser sometimes name an icon with nothing in it, so each is tried until one shows something.
+        for from in 0..4 {
+            let mut r = 0usize;
+            unsafe {
+                match from {
+                    0 | 1 => if SendMessageTimeoutW(h, WM_GETICON, WPARAM(if from == 0 { ICON_BIG } else { ICON_SMALL2 } as usize), LPARAM(0), SMTO_ABORTIFHUNG | SMTO_BLOCK, 60, Some(&mut r)).0 == 0 { r = 0; },
+                    2 => r = GetClassLongPtrW(h, GCLP_HICON),
+                    _ => r = GetClassLongPtrW(h, GCLP_HICONSM),
+                }
             }
-            if r == 0 { r = GetClassLongPtrW(h, GCLP_HICON); }
-            if r == 0 { r = GetClassLongPtrW(h, GCLP_HICONSM); }
-        }
-        if r != 0 && r == was && now.is_some() { *is = r; return now.clone(); }
-        if r != 0 {
+            if r == 0 { continue; }
+            if r == was && now.is_some() { *is = r; return now.clone(); }
             if let Some(b) = iconToBitmap(HICON(r as *mut c_void)) { *is = r; return Some(b); }
+            static told: G<BTreeSet<(usize, i32)>> = G::new(BTreeSet::new());
+            if told.get().len() < 100 && told.get().insert((h.0 as usize, from)) { logf!("{} names an icon with nothing in it ({}), so another one is used", baseName(&a.target), from); }
         }
     }
-    appIcon(a, 32)
+    appIcon(a, 32).or_else(|| now.clone()) // better the one it had than none
 }
 
 // ---- window list ---------------------------------------------------------
-pub fn findWin(h: HWND) -> Option<&'static mut Win> { g_windows.get().iter_mut().find(|w| w.hwnd == h) }
-pub fn setFlash(h: HWND, on: bool) { if let Some(w) = findWin(h) { w.flash = on; } }
-pub fn forgetIcon(h: HWND) { if let Some(w) = findWin(h) { w.iconOld = true; } }
+pub fn findWin(h: HWND) -> Option<Rc<Win>> { g_windows.find(|w| w.hwnd == h) } // as it is now; what happens to it later does not show
+pub fn changeWin(h: HWND, how: impl FnOnce(&mut Win)) { g_windows.change(|w| w.hwnd == h, how); }
+pub fn setFlash(h: HWND, on: bool) { changeWin(h, |w| w.flash = on); }
+pub fn forgetIcon(h: HWND) { changeWin(h, |w| w.iconOld = true); }
 
 fn placement() -> WINDOWPLACEMENT { WINDOWPLACEMENT { length: std::mem::size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() } }
 fn info(m: HMONITOR) -> Option<MONITORINFO> {
@@ -532,15 +614,12 @@ pub fn refreshWindows() -> bool {
     }
     let mut live: Vec<HWND> = vec![];
     unsafe { let _ = EnumWindows(Some(each), LPARAM(&mut live as *mut _ as isize)); }
-    let mut changed = false;
-    let before = g_windows.get().len();
-    g_windows.get().retain(|w| live.contains(&w.hwnd));
-    changed |= before != g_windows.get().len();
+    let mut changed = g_windows.keep(|w| live.contains(&w.hwnd));
     live.reverse(); // oldest first
     for &h in &live {
         if findWin(h).is_none() {
             let n = Win { hwnd: h, app: appOf(h), ..Default::default() };
-            g_windows.get().push(n);
+            g_windows.push(n);
             changed = true;
         }
         let mut t = [0u16; 256];
@@ -548,22 +627,22 @@ pub fn refreshWindows() -> bool {
         let t = WString::upTo0(&t);
         let m = monitorOf(h);
         let Some(w) = findWin(h) else { continue };
-        if w.title != t { w.title = t; changed = true; }
+        if w.title != t { changeWin(h, |w| w.title = t); changed = true; }
         if w.mon != m {
-            if !w.mon.0.is_null() { logJump(w, m); }
-            w.mon = m;
+            if !w.mon.0.is_null() { logJump(&w, m); }
+            changeWin(h, |w| w.mon = m);
             changed = true;
         }
         // Asking a window for its icon means waiting for its answer, so not every time its title changes.
         if (w.icon.is_none() || (w.iconOld && unsafe { GetTickCount64() }.wrapping_sub(w.iconAt) > 1500)) && !unsafe { IsHungAppWindow(h) }.as_bool() {
             let was = w.icon.clone();
-            w.iconOld = false;
-            w.iconAt = unsafe { GetTickCount64() };
-            // The window and the shell are asked, so nothing of the list is held meanwhile.
+            let now = unsafe { GetTickCount64() };
+            changeWin(h, |w| { w.iconOld = false; w.iconAt = now; });
+            // The window and the shell are asked, and that takes a while: the list can be another one afterwards.
             let (app, mut is) = (w.app.clone(), w.iconIs);
             let icon = windowIcon(h, &app, &was, &mut is);
             changed |= !samePicture(&icon, &was);
-            if let Some(w) = findWin(h) { w.icon = icon; w.iconIs = is; }
+            changeWin(h, |w| { w.icon = icon; w.iconIs = is; });
         }
     }
     changed
@@ -633,12 +712,67 @@ pub fn monitorLabel(m: HMONITOR, forLog: bool) -> WString {
     }
     in_("monitor") + " " + (if d.size() > 11 { d.substr(11) } else { d }) + main // \\.\DISPLAY2
 }
+/// Windows stretches it on a monitor with another scaling than the one it was made for
+fn isStretched(h: HWND) -> bool { unsafe { GetAwarenessFromDpiAwarenessContext(GetWindowDpiAwarenessContext(h)) != DPI_AWARENESS_PER_MONITOR_AWARE } }
+/// Place and size of a window. Windows gets both wrong for one that it stretches when they come at once: it could get smaller each time.
+pub fn putWindow(h: HWND, r: &RECT, more: SET_WINDOW_POS_FLAGS) -> bool {
+    let f = SWP_NOZORDER | SWP_NOACTIVATE | more;
+    let (w, high) = (r.right - r.left, r.bottom - r.top);
+    unsafe {
+        if !isStretched(h) { return SetWindowPos(h, None, r.left, r.top, w, high, f).is_ok(); }
+        SetWindowPos(h, None, r.left, r.top, 0, 0, f | SWP_NOSIZE).is_ok() && SetWindowPos(h, None, 0, 0, w, high, f | SWP_NOMOVE).is_ok()
+    }
+}
+/// Puts it at n, on a monitor that may have another scaling. Twice: crossing to such a screen makes the app resize itself.
+/// One that Windows stretches keeps its size by itself, unless there is no room for it.
+fn putAcross(h: HWND, n: &RECT, work: &RECT, otherScaling: bool, more: SET_WINDOW_POS_FLAGS) -> bool {
+    let fits = (n.right - n.left) < work.right - work.left && (n.bottom - n.top) < work.bottom - work.top;
+    if otherScaling && fits && isStretched(h) { return unsafe { SetWindowPos(h, None, n.left, n.top, 0, 0, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOSIZE | more).is_ok() }; }
+    putWindow(h, n, more);
+    putWindow(h, n, more)
+}
+/// Moves a window that is not on screen yet. It must not become visible by that, and its program is still busy starting,
+/// so nothing here waits for it. False: it is there already, or this has to wait until it is shown.
+pub fn moveUnseen(h: HWND, to: HMONITOR) -> bool {
+    unsafe {
+        if IsHungAppWindow(h).as_bool() { return false; }
+        // A store app gets its place first and is maximized right after. Moved between the two, it would be neither. Its answer comes when it is done with both.
+        let cloaked = IsWindowVisible(h).as_bool();
+        if cloaked && SendMessageTimeoutW(h, WM_NULL, WPARAM(0), LPARAM(0), SMTO_ABORTIFHUNG | SMTO_BLOCK, 40, None).0 == 0 { return false; }
+        let from = monitorOf(h);
+        if from == to || IsIconic(h).as_bool() { return false; }
+        let (Some(a), Some(b)) = (info(from), info(to)) else { return false };
+        if IsZoomed(h).as_bool() { return cloaked && moveMaximized(h, &a, &b, dpiOf(from), dpiOf(to)); } // the call for it would show a hidden one
+        let mut r = RECT::default();
+        if GetWindowRect(h, &mut r).is_err() || r.bottom - r.top < 80 * dpiOf(from) as i32 / 96 { return false; } // it has no size of its own yet
+        let n = placeOn(&r, &a.rcWork, &b.rcWork, dpiOf(from), dpiOf(to), GetWindowLongPtrW(h, GWL_STYLE) as u32 & WS_THICKFRAME.0 != 0);
+        putAcross(h, &n, &b.rcWork, dpiOf(from) != dpiOf(to), SWP_ASYNCWINDOWPOS)
+    }
+}
+/// It stays maximized all the way, and gets a place on that monitor for when it no longer is
+fn moveMaximized(h: HWND, a: &MONITORINFO, b: &MONITORINFO, dpiFrom: u32, dpiTo: u32) -> bool {
+    let mut wp = placement();
+    let inset = |m: &MONITORINFO| (m.rcWork.left - m.rcMonitor.left, m.rcWork.top - m.rcMonitor.top); // that place is counted from the work area
+    unsafe {
+        if GetWindowPlacement(h, &mut wp).is_err() { return false; }
+        let (r, (x, y)) = (wp.rcNormalPosition, inset(a));
+        let sizable = GetWindowLongPtrW(h, GWL_STYLE) as u32 & WS_THICKFRAME.0 != 0;
+        let n = placeOn(&rc(r.left + x, r.top + y, r.right + x, r.bottom + y), &a.rcWork, &b.rcWork, dpiFrom, dpiTo, sizable);
+        let (x, y) = inset(b);
+        wp.rcNormalPosition = rc(n.left - x, n.top - y, n.right - x, n.bottom - y);
+        wp.showCmd = SW_SHOWMAXIMIZED.0 as u32;
+        wp.flags = WPF_ASYNCWINDOWPLACEMENT;
+        let w = b.rcWork;
+        // First over there: a place on a monitor with other scaling than the one it is on would be scaled once more.
+        SetWindowPos(h, None, w.left, w.top, w.right - w.left, w.bottom - w.top, SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS).is_ok() && SetWindowPlacement(h, &wp).is_ok()
+    }
+}
 pub fn moveToMonitor(h: HWND, to: HMONITOR) -> bool {
     let from = monitorOf(h);
     if from == to { return true; }
     unsafe {
         if IsHungAppWindow(h).as_bool() { return false; }
-        if let Some(w) = findWin(h) { w.moved = GetTickCount64(); }
+        changeWin(h, |w| w.moved = GetTickCount64());
         let (Some(a), Some(b)) = (info(from), info(to)) else { return false };
         let mut wp = placement();
         let _ = GetWindowPlacement(h, &mut wp);
@@ -650,13 +784,14 @@ pub fn moveToMonitor(h: HWND, to: HMONITOR) -> bool {
         let _ = GetWindowRect(h, &mut r);
 
         let n = placeOn(&r, &a.rcWork, &b.rcWork, dpiOf(from), dpiOf(to), GetWindowLongPtrW(h, GWL_STYLE) as u32 & WS_THICKFRAME.0 != 0);
-        let mut ok = true;
-        // Twice: crossing to a screen with other scaling makes the app resize itself.
-        for _ in 0..2 { ok = SetWindowPos(h, None, n.left, n.top, n.right - n.left, n.bottom - n.top, SWP_NOZORDER | SWP_NOACTIVATE).is_ok(); }
+        let ok = putAcross(h, &n, &b.rcWork, dpiOf(from) != dpiOf(to), SET_WINDOW_POS_FLAGS(0));
+        let mut got = RECT::default();
+        let _ = GetWindowRect(h, &mut got);
+        let sizes = ws!("{}x{} at {} to {}x{} at {}, wanted {}x{}{}", r.right - r.left, r.bottom - r.top, dpiOf(from), got.right - got.left, got.bottom - got.top, dpiOf(to), n.right - n.left, n.bottom - n.top, if isStretched(h) { ", stretched" } else { "" });
         if maxed { let _ = ShowWindow(h, SW_MAXIMIZE); }
         let done = ok && MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) == to;
         let error = if ok { 0 } else { GetLastError().0 };
-        logf!("move {} to other monitor: {} (error {})", baseName(&appOf(h).target), if done { "ok" } else { "FAILED" }, error);
+        logf!("move {} to other monitor: {} (error {}), {}", baseName(&appOf(h).target), if done { "ok" } else { "FAILED" }, error, sizes);
         done
     }
 }

@@ -7,7 +7,8 @@ use windows::Win32::Graphics::Dwm::{DwmQueryThumbnailSourceSize, DwmRegisterThum
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
-use windows::Win32::UI::Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
+use windows::Win32::UI::Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VIRTUAL_KEY, VK_DELETE};
+use windows::Win32::UI::Accessibility::ROLE_SYSTEM_PUSHBUTTON;
 
 #[derive(Clone, Copy, Default)]
 struct Cell {
@@ -21,7 +22,7 @@ static g_wnd: G<HWND> = G::new(NO_WND);
 static g_wait: G<HWND> = G::new(NO_WND);
 static g_blocked: G<HWND> = G::new(NO_WND);
 static g_open: L<Hover> = L::new(Hover::default); // what the preview was opened for
-static g_cells: G<Vec<Cell>> = G::new(Vec::new());
+static g_cells: List<Cell> = List::new();
 static g_media: L<MediaState> = L::new(MediaState::default); // the player's buttons under the pictures; no id is none
 static g_waitSince: G<u64> = G::new(0);
 static g_awaySince: G<u64> = G::new(0);
@@ -56,14 +57,14 @@ fn drawMedia(g: &Graphics, button: i32) {
 
 fn paint(dc: HDC, c: &RECT) {
     let theme = g_theme.v();
-    let cells = g_cells.get().clone();
+    let cells = g_cells.all();
     {
         let g = Graphics::fromHDC(dc);
         g.SetSmoothingMode(SmoothingModeAntiAlias);
         g.SetInterpolationMode(InterpolationModeHighQualityBicubic);
         let bg = SolidBrush::new(theme.bg);
         g.FillRectangle(&bg, 0, 0, c.right, c.bottom);
-        let edge = Pen::new(Color::argb(90, 128, 128, 128), 1);
+        let edge = Pen::new(g_theme.v().line, 1);
         g.DrawRectangle(&edge, 0, 0, c.right - 1, c.bottom - 1);
         for (i, k) in cells.iter().enumerate() {
             let hot = i as i32 == g_hot.v();
@@ -89,6 +90,7 @@ fn paint(dc: HDC, c: &RECT) {
             g.DrawLine(&pen, cx - d, cy + d, cx + d, cy - d);
         }
         if !g_media.get().id.empty() { for b in -1..=1 { drawMedia(&g, b); } }
+        smallRing(&g, g_wnd.v(), g_dpi.v());
     }
     unsafe {
         let f = CreateFontW(-px(12), 0, 0, 0, FW_NORMAL.0 as i32, 0, 0, 0, DEFAULT_CHARSET, FONT_OUTPUT_PRECISION(0), FONT_CLIP_PRECISION(0), CLEARTYPE_QUALITY, 0, &popupFont().h());
@@ -109,7 +111,7 @@ fn paint(dc: HDC, c: &RECT) {
 
 fn hoverAt(p: POINT) {
     let (mut hot, mut media, mut x) = (-1, -2, false);
-    for (i, c) in g_cells.get().iter().enumerate() {
+    for (i, c) in g_cells.all().iter().enumerate() {
         if ptIn(&c.rc, p) {
             hot = i as i32;
             x = ptIn(&xRect(c), p);
@@ -130,6 +132,7 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
     match msg {
         WM_PAINT => { softPaint(h, paint); return LRESULT(0); }
         WM_ERASEBKGND => return LRESULT(1),
+        WM_GETOBJECT => if let Some(a) = accessAnswer(h, wp, lp, &kSmallTeller) { return a; },
         WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
         WM_MOUSELEAVE => { g_tracking.set(false); hoverAt(pt(-1, -1)); return LRESULT(0); }
         WM_MOUSEMOVE => {
@@ -147,10 +150,9 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
                 if msg == WM_LBUTTONUP && mediaHas(button) { let id = g_media.get().id.clone(); mediaPress(&id, button); }
                 return LRESULT(0);
             }
-            if g_hot.v() < 0 { return LRESULT(0); }
-            let w = g_cells.get()[g_hot.v() as usize].window;
+            let Some(w) = usize::try_from(g_hot.v()).ok().and_then(|i| g_cells.at(i)).map(|c| c.window) else { return LRESULT(0) };
             let close = msg == WM_MBUTTONUP || g_hotX.v();
-            if !close || g_cells.get().len() == 1 { previewClose(); }
+            if !close || g_cells.len() == 1 { previewClose(); }
             if close { let _ = PostMessageW(Some(w), WM_SYSCOMMAND, WPARAM(SC_CLOSE as usize), LPARAM(0)); }
             else { activateWindow(w); }
             return LRESULT(0);
@@ -161,13 +163,13 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
 }
 
 fn dropThumbs() {
-    for c in g_cells.get().iter() { if c.thumb != 0 { let _ = unsafe { DwmUnregisterThumbnail(c.thumb) }; } }
-    for c in g_cells.get().iter_mut() { c.thumb = 0; }
+    for c in g_cells.all() { if c.thumb != 0 { let _ = unsafe { DwmUnregisterThumbnail(c.thumb) }; } }
+    g_cells.changeAll(|c| c.thumb = 0);
 }
 fn reset(keep: bool) { // keep: the window, for other pictures
-    let pictures: Vec<HTHUMBNAIL> = g_cells.get().iter().filter(|c| c.thumb != 0).map(|c| c.thumb).collect();
+    let pictures: Vec<HTHUMBNAIL> = g_cells.all().iter().filter(|c| c.thumb != 0).map(|c| c.thumb).collect();
     if keep { dropThumbs(); }
-    g_cells.get().clear();
+    g_cells.clear();
     let w = g_wnd.v();
     g_wnd.set(NO_WND);
     g_wait.set(NO_WND);
@@ -180,7 +182,7 @@ fn reset(keep: bool) { // keep: the window, for other pictures
     if keep { g_wnd.set(w); }
     else if !w.0.is_null() { softClose(w, &pictures); }
 }
-pub fn previewClose() { reset(false); }
+pub fn previewClose() { if smallIn(g_wnd.v()) { smallLeave(); } reset(false); }
 pub fn previewBlock() {
     previewClose();
     g_blocked.set(barsHover().window);
@@ -193,7 +195,7 @@ fn findMedia(v: &Hover, m: &mut MediaState) -> bool {
 
 // Side by side with pictures as large as fit, or a plain list when there are too many.
 fn arrange(maxW: i32, maxH: i32) -> SIZE {
-    let cells = g_cells.get();
+    let mut cells: Vec<Cell> = g_cells.all().iter().map(|c| (**c).clone()).collect(); // what is worked out goes to the list at the end
     let (n, pad) = (cells.len() as i32, px(8));
     const sizes: [f64; 4] = [0.7, 1.0, 1.5, 2.2];
     let big = sizes[max(0, min(3, g_open.get().size)) as usize];
@@ -216,35 +218,38 @@ fn arrange(maxW: i32, maxH: i32) -> SIZE {
             c.pic = rc(left, top, left + pic.cx, top + pic.cy);
             x += w;
         }
-        if x <= maxW { return sz(x, px(kHead) + high + pad); }
+        if x <= maxW { g_cells.set(cells); return sz(x, px(kHead) + high + pad); }
     }
     dropThumbs();
     let rows = max(1, min(n, maxH * 3 / 4 / px(kHead)));
     let cols = (n + rows - 1) / rows;
     let w = min(px(300), maxW / cols);
-    for (i, c) in g_cells.get().iter_mut().enumerate() {
+    for (i, c) in cells.iter_mut().enumerate() {
         let i = i as i32;
         let (x, y) = (i / rows * w, i % rows * px(kHead));
         c.rc = rc(x, y, x + w, y + px(kHead));
         c.pic = RECT::default();
+        c.thumb = 0; // see dropThumbs
     }
+    g_cells.set(cells);
     sz(cols * w, rows * px(kHead))
 }
 
 pub fn previewOpen(v: &Hover) { // now, without waiting for the mouse to rest
-    reset(!g_wnd.v().0.is_null() && !v.window.0.is_null() && v.mon == g_open.get().mon);
+    let same = v.mon == g_open.get().mon;
+    reset(!g_wnd.v().0.is_null() && !v.window.0.is_null() && same);
     g_awaySince.set(0);
     static reg: G<bool> = G::new(false);
     unsafe {
         let inst: HINSTANCE = GetModuleHandleW(None).unwrap_or_default().into();
         if !reg.v() {
-            let wc = WNDCLASSW { lpfnWndProc: Some(proc), hInstance: inst, hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(), lpszClassName: windows::core::w!("MultiBar.Preview"), ..Default::default() };
+            let wc = WNDCLASSW { lpfnWndProc: Some(proc), hInstance: inst, hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(), lpszClassName: windows::core::w!("RustyBar.Preview"), ..Default::default() };
             reg.set(RegisterClassW(&wc) != 0);
         }
         if v.window.0.is_null() { return; }
         g_dpi.set(v.dpi);
         if g_wnd.v().0.is_null() {
-            let h = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, windows::core::w!("MultiBar.Preview"), &w(APP_TITLE).h(), WS_POPUP, 0, 0, 1, 1, None, None, Some(inst), None).unwrap_or_default();
+            let h = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, windows::core::w!("RustyBar.Preview"), &w(APP_TITLE).h(), WS_POPUP, 0, 0, 1, 1, None, None, Some(inst), None).unwrap_or_default();
             g_wnd.set(h);
         }
         if g_wnd.v().0.is_null() { return; }
@@ -254,13 +259,16 @@ pub fn previewOpen(v: &Hover) { // now, without waiting for the mouse to rest
             let mut c = Cell { window: h, ..Default::default() };
             c.thumb = DwmRegisterThumbnail(g_wnd.v(), h).unwrap_or(0);
             if c.thumb != 0 { c.src = DwmQueryThumbnailSourceSize(c.thumb).unwrap_or_default(); }
-            g_cells.get().push(c);
+            g_cells.push(c);
         }
         let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
         let _ = GetMonitorInfoW(v.mon, &mut mi);
         let mut s = arrange(mi.rcMonitor.right - mi.rcMonitor.left - px(16), mi.rcMonitor.bottom - mi.rcMonitor.top - px(80));
-        if findMedia(v, g_media.get()) { s.cy += px(kMediaRow); s.cx = max(s.cx, px(148)); }
-        for c in g_cells.get().iter() {
+        let mut m = MediaState::default();
+        let plays = findMedia(v, &mut m);
+        g_media.set(m);
+        if plays { s.cy += px(kMediaRow); s.cx = max(s.cx, px(148)); }
+        for c in g_cells.all() {
             if c.thumb == 0 { continue; }
             let t = DWM_THUMBNAIL_PROPERTIES { dwFlags: DWM_TNP_RECTDESTINATION | DWM_TNP_VISIBLE | DWM_TNP_OPACITY, rcDestination: c.pic, fVisible: true.into(), opacity: 255, ..Default::default() };
             let _ = DwmUpdateThumbnailProperties(c.thumb, &t);
@@ -269,7 +277,37 @@ pub fn previewOpen(v: &Hover) { // now, without waiting for the mouse to rest
         softRedraw(g_wnd.v());
         softPlace(g_wnd.v(), &rc(at.x, at.y, at.x + s.cx, at.y + s.cy), v.edge);
     }
+    if smallIn(g_wnd.v()) { smallLook(); }
 }
+
+// ---- without a mouse: the windows, then the player's buttons
+fn mediaParts() -> Vec<i32> { if g_media.get().id.empty() { vec![] } else { (-1..=1).filter(|&b| mediaHas(b)).collect() } }
+fn parts() -> Vec<Told> {
+    let button = |rc: RECT, name: WString| Told { rc, role: ROLE_SYSTEM_PUSHBUTTON, state: ABLE, name, does: "Press", ..Told::default() };
+    let title = |h: HWND| findWin(h).map_or(WString::new(), |w| if w.title.empty() { w.app.name.clone() } else { w.title.clone() });
+    let mut all: Vec<Told> = g_cells.all().iter().map(|c| Told { about: tr("Delete closes it"), ..button(c.rc, title(c.window)) }).collect();
+    for b in mediaParts() { all.push(button(mediaRect(b), tr(if b < 0 { "Previous" } else if b > 0 { "Next" } else if g_media.get().playing { "Pause" } else { "Play" }))); }
+    all
+}
+fn go(i: i32) {
+    let (i, n) = (i as usize, g_cells.len());
+    if let Some(c) = g_cells.at(i) { let r = c.rc; hoverAt(pt(r.left + px(4), (r.top + r.bottom) / 2)); }
+    else if let Some(&b) = mediaParts().get(i - n) { let r = mediaRect(b); hoverAt(pt((r.left + r.right) / 2, (r.top + r.bottom) / 2)); }
+}
+fn press(i: i32, menu: bool) {
+    let (i, n) = (i as usize, g_cells.len());
+    if menu { return; }
+    if let Some(c) = g_cells.at(i) { previewClose(); activateWindow(c.window); }
+    else if let Some(&b) = mediaParts().get(i - n) { let id = g_media.get().id.clone(); mediaPress(&id, b); }
+}
+fn key(i: i32, key: VIRTUAL_KEY) -> bool {
+    if key != VK_DELETE { return false; }
+    let Some(w) = g_cells.at(i as usize).map(|c| c.window) else { return false };
+    if g_cells.len() == 1 { previewClose(); }
+    unsafe { let _ = PostMessageW(Some(w), WM_SYSCOMMAND, WPARAM(SC_CLOSE as usize), LPARAM(0)); }
+    true
+}
+pub static kSmallPreview: Small = Small { wnd: || g_wnd.v(), name: || tr("Windows of this app"), parts, go, key, press };
 
 // Windows can open and close, and music can start, while the preview is up.
 fn keepCurrent() {
@@ -277,8 +315,8 @@ fn keepCurrent() {
     if left.is_empty() { previewClose(); return; }
     mediaWanted();
     let mut m = MediaState::default();
-    findMedia(g_open.get(), &mut m);
-    let had = g_media.get();
+    findMedia(&g_open.copy(), &mut m);
+    let had = g_media.copy();
     if left.len() != g_open.get().windows.len() || m.id != had.id {
         let mut v = g_open.get().clone();
         v.window = left[0];
@@ -291,6 +329,7 @@ fn keepCurrent() {
 }
 
 pub fn previewTick() {
+    if smallIn(g_wnd.v()) { keepCurrent(); return; } // the keyboard decides how long it stays
     let v = barsHover();
     let now = unsafe { GetTickCount64() };
     let some = !v.window.0.is_null();

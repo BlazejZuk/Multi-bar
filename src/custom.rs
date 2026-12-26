@@ -22,17 +22,18 @@ pub fn picturesOf(d: &Design) -> Vec<WString> {
 struct Brought {
     to: Option<Txt>,
     name: WString, problem: WString,
-    package: Option<Box<dyn FnOnce(bool, &WString)>>, // for a file with designs: name is its text
-    good: bool,
+    package: Option<Box<dyn FnOnce(Option<Package>)>>, // for a file with designs
+    is: Option<Package>, // that file, when it could be read
 }
+static g_brought: Parcels<Brought> = Parcels::new();
 static g_bringing: G<bool> = G::new(false);
 static g_paper: G<Paper> = G::new(Paper::new());
 static g_ink: G<Ink> = G::new(Ink::new());
 unsafe extern "system" fn broughtProc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if msg != WM_APP { return DefWindowProcW(h, msg, wp, lp); }
-    let mut b = Box::from_raw(lp.0 as *mut Brought);
+    let Some(mut b) = g_brought.take(wp) else { return LRESULT(0) };
     g_bringing.set(false);
-    if let Some(package) = b.package.take() { package(b.good, &b.name); }
+    if let Some(package) = b.package.take() { package(b.is.take()); }
     else if b.name.empty() { note(&b.problem); }
     else if let Some(to) = b.to {
         *g_d.get().txtMut(to) = b.name.clone();
@@ -45,7 +46,7 @@ unsafe extern "system" fn broughtProc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
         let mut l = PictureLayer::new();
         let (w, h) = (max(1, (p.w as f64 * f) as i32), max(1, (p.h as f64 * f) as i32));
         if let Some(px) = l.paint(&b.name, &Lay { fit: 4, at: 50, ..Lay::default() }, w, h, 96, false, 0.0) {
-            let paper = g_paper.get();
+            let mut paper = g_paper.get();
             paper.stamp = px[..w as usize * h as usize].to_vec();
             paper.stampW = w;
             paper.stampH = h;
@@ -61,7 +62,7 @@ fn bringing() -> Option<HWND> {
     if wnd.v().is_invalid() {
         unsafe {
             let inst = HINSTANCE(GetModuleHandleW(None).unwrap_or_default().0);
-            let class = windows::core::w!("MultiBar.Brought");
+            let class = windows::core::w!("RustyBar.Brought");
             let wc = WNDCLASSW { lpfnWndProc: Some(broughtProc), hInstance: inst, lpszClassName: class, ..Default::default() };
             RegisterClassW(&wc);
             wnd.set(CreateWindowExW(WINDOW_EX_STYLE(0), class, windows::core::w!(""), WINDOW_STYLE(0), 0, 0, 0, 0, Some(HWND_MESSAGE), None, Some(inst), None).unwrap_or_default());
@@ -72,16 +73,15 @@ fn bringing() -> Option<HWND> {
 }
 /// From the other thread to broughtProc
 fn sendBrought(wnd: HWND, b: Brought) {
-    let b = Box::into_raw(Box::new(b));
-    unsafe { if PostMessageW(Some(wnd), WM_APP, WPARAM(0), LPARAM(b as isize)).is_err() { drop(Box::from_raw(b)); } }
+    let _ = g_brought.post(wnd, WM_APP, b);
 }
-/// a file with designs and their pictures; its text
-pub fn bringPackage(file: &WString, then: Box<dyn FnOnce(bool, &WString)>) {
+/// a file with designs and their pictures
+pub fn bringPackage(file: &WString, then: Box<dyn FnOnce(Option<Package>)>) {
     let Some(wnd) = bringing() else { return };
     let (file, then, wnd) = (file.clone(), Sent(then), Sent(wnd));
     std::thread::spawn(move || {
-        let mut b = Brought { to: None, name: WString::new(), problem: WString::new(), package: Some(then.take()), good: false };
-        b.good = openPackage(&file, &mut b.name);
+        let mut b = Brought { to: None, name: WString::new(), problem: WString::new(), package: Some(then.take()), is: None };
+        b.is = openPackage(&file);
         sendBrought(wnd.take(), b);
     });
 }
@@ -92,9 +92,38 @@ fn bringTo(file: &WString, to: Option<Txt>) {
     note("Reading the picture\u{2026}");
     let (file, wnd) = (file.clone(), Sent(wnd));
     std::thread::spawn(move || {
-        let mut b = Brought { to, name: WString::new(), problem: WString::new(), package: None, good: false };
+        let mut b = Brought { to, name: WString::new(), problem: WString::new(), package: None, is: None };
         b.name = importPicture(&file, &mut b.problem);
         sendBrought(wnd.take(), b);
+    });
+}
+/// Settings from before 0.13 can have the path of a picture. It is brought in once, like any other, and only from a drive of this PC.
+/// In the background; the windows of RustyBar are told when something has changed.
+pub fn oldPicturesBring() {
+    let old = |d: &Design| pictureFields().into_iter().map(|p| d.txt(p).clone()).filter(|t| !t.empty() && !isKept(t)).collect::<Vec<_>>();
+    let mut paths: Vec<WString> = vec![];
+    let Kept::Text(t) = keptRead("design.txt") else { return };
+    let (now, saved) = (Designs::parse(&t), savedDesigns());
+    for d in std::iter::once(&now.all).chain(now.own.values()).chain(saved.iter().map(|n| &n.d)) { paths.extend(old(d)); }
+    paths.sort();
+    paths.dedup();
+    if paths.len() != { paths.retain(onDrive); paths.len() } { logf!("a picture that is not on a drive of this PC stays away"); }
+    if paths.is_empty() { return; }
+    std::thread::spawn(move || {
+        let mut names: BTreeMap<WString, WString> = BTreeMap::new();
+        for p in paths { let n = importPicture(&p, &mut WString::new()); if !n.empty() { names.insert(p, n); } }
+        logf!("pictures from old settings: {} brought in", names.len());
+        if names.is_empty() { return; }
+        let swap = |d: &mut Design| { let mut any = false; for p in pictureFields() { if let Some(n) = names.get(d.txt(p)) { *d.txtMut(p) = n.clone(); any = true; } } any };
+        for mut n in savedDesigns() { if swap(&mut n.d) { saveDesign(&n.name, &n.d); } }
+        let Kept::Text(t) = keptRead("design.txt") else { return }; // again: that took a while
+        let mut now = Designs::parse(&t);
+        let mut any = swap(&mut now.all);
+        for d in now.own.values_mut() { any |= swap(d); }
+        if !any || !now.save() { return; }
+        tellBars();
+        let open = designerWindow();
+        if !open.0.is_null() { unsafe { let _ = PostMessageW(Some(open), RegisterWindowMessageW(windows::core::w!("RustyBar.DesignChanged")), WPARAM(0), LPARAM(0)); } }
     });
 }
 /// asks for a file and brings it in
@@ -211,7 +240,7 @@ fn readyStamp(which: i32) {
             }
         }
     }
-    let paper = g_paper.get();
+    let mut paper = g_paper.get();
     paper.stamp = px;
     paper.stampW = z;
     paper.stampH = z;
@@ -232,7 +261,7 @@ fn textStamp(text: &WString, bold: bool) {
         g.SetTextRenderingHint(TextRenderingHintAntiAlias);
         drawText(&g, text, &rc(0, 0, w, h), &font, 88.0, bold, solid(g_ink.get().colour), 1, false);
     }
-    let paper = g_paper.get();
+    let mut paper = g_paper.get();
     paper.stamp = px;
     paper.stampW = w;
     paper.stampH = h;
@@ -319,10 +348,11 @@ fn preparePaper() {
     if *g_paperIs.get() != g_d.get().drawing && !g_paper.get().busy() { // undone, or another design
         let at = g_paper.get().at;
         let drawing = g_d.get().drawing.clone();
-        if g_made.get().contains(g_paperIs.get()) && g_made.get().contains(&drawing) { g_steps.get().insert(g_paperIs.get().clone()); g_steps.get().remove(&drawing); }
-        let paper = g_paper.get();
-        let (w, h) = (paper.w, paper.h);
+        if g_made.get().contains(&g_paperIs.get()) && g_made.get().contains(&drawing) { g_steps.get().insert(g_paperIs.get().clone()); g_steps.get().remove(&drawing); }
+        let mut paper = g_paper.get();
+        let (w, h, every) = (paper.w, paper.h, paper.every);
         paper.load(&drawing, w, h);
+        if g_made.get().contains(&drawing) { paper.every = every; }
         paper.at = min(at, paper.frames.len() as i32 - 1);
         g_paperIs.set(drawing);
     }
@@ -331,7 +361,7 @@ fn keepPaper() {
     let name = g_paper.get().keep();
     if name.empty() && !g_paper.get().empty() { note("The drawing could not be saved."); return; }
     if !name.empty() {
-        if g_made.get().contains(g_paperIs.get()) && *g_paperIs.get() != name { g_steps.get().insert(g_paperIs.get().clone()); }
+        if g_made.get().contains(&g_paperIs.get()) && *g_paperIs.get() != name { g_steps.get().insert(g_paperIs.get().clone()); }
         g_made.get().insert(name.clone());
         g_steps.get().remove(&name);
     }
@@ -348,12 +378,12 @@ fn showPaper() { // into the picture of the window
     let (W, H) = (sheet.right - sheet.left, sheet.bottom - sheet.top);
     let paper = g_paper.get();
     if W <= 0 || H <= 0 || g_under.get().len() != paper.frames[paper.at as usize].px.len() { return; }
-    let view = g_view.get();
+    let mut view = g_view.get();
     view.resize(W as usize * H as usize, 0);
     static g_one: G<Vec<u32>> = G::new(Vec::new());
     static g_line: G<Vec<u32>> = G::new(Vec::new());
     static g_before: G<Vec<u32>> = G::new(Vec::new());
-    let (one, line, before) = (g_one.get(), g_line.get(), g_before.get());
+    let (mut one, mut line, mut before) = (g_one.get(), g_line.get(), g_before.get());
     let (zoomed, from_, lies, long, thick, pw) = (g_zoomed.v(), g_from.v(), lying(), along(), across(), paper.w as usize);
     let n = min(long, W / zoomed + 2);
     let first = from_ as i32;
@@ -369,10 +399,10 @@ fn showPaper() { // into the picture of the window
         let take = |from: &[u32], v: &mut [u32]| {
             for i in 0..n { let a = min(long - 1, first + i) as usize; v[i as usize] = if lies { from[b * pw + a] } else { from[a * pw + b] }; }
         };
-        take(g_under.get(), one);
+        take(&g_under.get(), &mut one);
         let onep = one.as_mut_ptr();
-        if let Some(old) = old { take(old, before); fadePixels(before, 25); unsafe { blendOver(onep, onep, before.as_ptr(), n); } }
-        take(top, line);
+        if let Some(old) = old { take(old, &mut before); fadePixels(&mut before, 25); unsafe { blendOver(onep, onep, before.as_ptr(), n); } }
+        take(top, &mut line);
         unsafe { blendOver(onep, onep, line.as_ptr(), n); }
         for (x, to) in view[row..row + w].iter_mut().enumerate() { *to = one[min(n - 1, (x as i32 + start) / zoomed) as usize]; }
     }
@@ -441,10 +471,11 @@ fn allPictures(r: &RECT, mut y: i32) -> i32 {
     let (w, h, n) = ((r.right - r.left - gap * (cols - 1)) / cols, px(78), all.get().len() as i32);
     y += heading(r, y, "Your pictures", "Click one to use it again. A drawing goes over the picture, so both can be on the bar.");
     let show = if more.v() { n } else { min(n, cols * 2) };
+    let row = together();
     for i in 0..show {
         let name = all.get()[i as usize].name.clone();
         let q = rect(r.left + i % cols * (w + gap), y + i / cols * (h + gap), w, h);
-        if q.bottom < g_clip.v().top || q.top > g_clip.v().bottom { continue; }
+        if away(&q) { continue; }
         let use_ = if isDrawing(&name) { txt!(drawing) } else { txt!(image) };
         let (on, hot) = (*g_d.get().txt(use_) == name, inside(&q));
         let x = rc(q.right - px(24), q.top + px(4), q.right - px(4), q.top + px(24));
@@ -462,6 +493,10 @@ fn allPictures(r: &RECT, mut y: i32) -> i32 {
             say(tr(pictureTitle(&name)) + (if d != 0 { " \u{25B8}" } else { "" }), &rc(q.left + px(8), q.top + px(55), q.right - px(6), q.bottom - px(3)), look.text, 0, 11.0, false, false);
             if hot { box_(&x, 4.0, if inside(&x) { Color::rgb(196, 43, 28) } else { look.side }); say("\u{00D7}", &x, if inside(&x) { Color::rgb(255, 255, 255) } else { look.text }, 1, 14.0, false, false); }
         }
+        let title = tr(pictureTitle(&name));
+        label("Your pictures", "");
+        stop(&q, Role::Tile, &title, "", on);
+        called(tr1("%1: delete", &title));
         if clicked(&x) {
             g_later.set(Some(Box::new(move || {
                 let mut used = false;
@@ -477,6 +512,8 @@ fn allPictures(r: &RECT, mut y: i32) -> i32 {
             })));
         } else if clicked(&q) { *g_d.get().txtMut(use_) = if on { WString::new() } else { name }; }
     }
+    drop(row);
+    label("", "");
     y += (show + cols - 1) / cols * (h + gap);
     if n > cols * 2 {
         let t = if more.v() { tr("Show fewer") } else { tr1("Show all %1", ws!("{}", n)) };
@@ -492,6 +529,7 @@ fn toolOf(n: i32) -> Tool { [Tool::Pen, Tool::Soft, Tool::Neon, Tool::Spray, Too
 fn flip(x: &mut i32, y: i32, line: i32, t: &str, v: bool) -> bool {
     let q = rect(*x, y, widthOf(t, 12.0, false) + px(48), line);
     say(t, &q, g_look.v().text, 0, 12.0, false, false);
+    called(t);
     let now = if toggle(&q, v) { !v } else { v };
     *x = q.right + px(14);
     now
@@ -500,7 +538,10 @@ fn flip(x: &mut i32, y: i32, line: i32, t: &str, v: bool) -> bool {
 fn slide(x: &mut i32, y: i32, line: i32, t: &str, id: &str, v: &mut i32, lo: i32, hi: i32, unit: &str) {
     let w = widthOf(t, 12.0, false) + px(6);
     say(t, &rect(*x, y, w, line), g_look.v().dim, 0, 12.0, false, false);
-    slider(id, &rect(*x + w, y, px(120), line), v, lo, hi);
+    let q = rect(*x + w, y, px(120), line);
+    called(t);
+    stop(&q, Role::Slider, "", ws!("{}{}", *v, unit), false);
+    slider(id, &q, v, lo, hi);
     say(ws!("{}{}", *v, unit), &rect(*x + w + px(126), y, px(52), line), g_look.v().text, 0, 12.0, false, false);
     *x += w + px(182);
 }
@@ -511,6 +552,7 @@ fn swatch(x: &mut i32, y: i32, line: i32, d: i32, c: u32, on: bool) -> bool {
     box_(&q, 13.0, solid(c));
     outline(&q, 13.0, if on { look.accent } else if inside(&q) { look.dim } else { look.line }, if on { 3.0 } else { 1.0 });
     *x += d + px(5);
+    stop(&q, Role::Tile, colourName(solid(c)), "", on);
     clicked(&q)
 }
 pub fn customPage(r: &RECT, mut y: i32) -> i32 {
@@ -518,7 +560,7 @@ pub fn customPage(r: &RECT, mut y: i32) -> i32 {
     let (top, wide, gap, line) = (y, r.right - r.left, px(8), px(30));
     let (mut picture, mut drawing): (Vec<&'static Field>, Vec<&'static Field>) = (Vec::new(), Vec::new()); // those of the drawing come below it, so that the paper stays in its place
     for f in fieldsOf("Own pictures") { if !f.key.starts_with("drawing") { picture.push(f); } else { drawing.push(f); } }
-    y += heading(r, y, "Your own picture or animation", "A photo, a pattern, a GIF, or a video (its first 20 seconds, without sound). You can also drop a file on this window. Multi-bar keeps its own copy.") + px(2);
+    y += heading(r, y, "Your own picture or animation", "A photo, a pattern, a GIF, or a video (its first 20 seconds, without sound). You can also drop a file on this window. RustyBar keeps its own copy.") + px(2);
     let mut bx = r.left;
     let mut press = |t: &str, strong: bool| {
         let q = rect(bx, y, widthOf(t, 13.0, strong) + px(30), px(32));
@@ -528,7 +570,7 @@ pub fn customPage(r: &RECT, mut y: i32) -> i32 {
     if press("Choose a picture or animation\u{2026}", g_d.get().image.empty()) { choosePicture(txt!(image)); }
     if press("Paste a picture", false) { pastePicture(); }
     if !g_d.get().image.empty() {
-        if press("Take the colours of the picture", false) { if let Some(p) = firstFrame(&g_d.get().image.clone(), 256, 0) { coloursFrom(&p, true); } }
+        if press("Take the colours of the picture", false) { let name = g_d.get().image.clone(); if let Some(p) = firstFrame(&name, 256, 0) { coloursFrom(&p, true); } }
         if press("Remove it", false) { g_d.get().image.clear(); }
     }
     y += px(42);
@@ -541,12 +583,13 @@ pub fn customPage(r: &RECT, mut y: i32) -> i32 {
 
     // Tools
     static tools: L<Vec<WString>> = L::new(|| ["Pencil", "Soft brush", "Neon", "Spray", "Eraser", "Line", "Box", "Circle", "Fill", "Stamp", "Text"].iter().map(|t| w(t)).collect());
-    let hit = segments(tools.get(), &rect(r.left, y, min(wide, px(880)), line), g_ink.get().tool as i32);
+    label("Tool", "");
+    let hit = segments(&tools.get(), &rect(r.left, y, min(wide, px(880)), line), g_ink.get().tool as i32);
     static other: G<f32> = G::new(28.0); // stamps and text have a size of their own
     let prints = |t: Tool| t == Tool::Stamp || t == Tool::Text;
     if hit >= 0 {
-        let (ink, hit) = (g_ink.get(), toolOf(hit));
-        if prints(hit) != prints(ink.tool) { std::mem::swap(other.get(), &mut ink.size); }
+        let (mut ink, hit) = (g_ink.get(), toolOf(hit));
+        if prints(hit) != prints(ink.tool) { ink.size = other.put(ink.size); }
         if hit != ink.tool && prints(hit) { g_paper.get().stamp.clear(); } // the other one's
         ink.tool = hit;
     }
@@ -556,21 +599,27 @@ pub fn customPage(r: &RECT, mut y: i32) -> i32 {
     const colours: [u32; 13] = [0xFFFFFF, 0x9AA0A6, 0x202124, 0xFF3B30, 0xFF7A1A, 0xFFC400, 0x7ED321, 0x10B981, 0x00D5FF, 0x2F6BFF, 0x7C4DFF, 0xFF4FD8, 0x8B5A2B];
     let (mut x, d) = (r.left, px(26));
     let mut known = false;
+    label("Colour", "");
+    let all = together();
     for c in colours {
         let on = !g_ink.get().rainbow && c == g_ink.get().colour;
         known |= on;
-        if swatch(&mut x, y, line, d, c, on) { let ink = g_ink.get(); ink.colour = c; ink.rainbow = false; if ink.tool == Tool::Eraser { ink.tool = Tool::Pen; } }
+        if swatch(&mut x, y, line, d, c, on) { let mut ink = g_ink.get(); ink.colour = c; ink.rainbow = false; if ink.tool == Tool::Eraser { ink.tool = Tool::Pen; } }
     }
     if !known && !g_ink.get().rainbow { swatch(&mut x, y, line, d, g_ink.get().colour, true); }
+    drop(all);
     if button("Other\u{2026}", &rect(x, y, px(68), line), false, true) { g_later.set(Some(Box::new(|| {
         static own: G<[COLORREF; 16]> = G::new([COLORREF(0); 16]);
         let colour = g_ink.get().colour;
         let mut c = CHOOSECOLORW { lStructSize: std::mem::size_of::<CHOOSECOLORW>() as u32, ..Default::default() };
         c.hwndOwner = g_wnd.v();
-        c.lpCustColors = own.get().as_mut_ptr();
+        let mut mine = own.v();
+        c.lpCustColors = mine.as_mut_ptr();
         c.rgbResult = COLORREF((colour >> 16 & 255) | (colour >> 8 & 255) << 8 | (colour & 255) << 16);
         c.Flags = CC_FULLOPEN | CC_RGBINIT;
-        if unsafe { ChooseColorW(&mut c) }.as_bool() { let v = c.rgbResult.0; g_ink.get().colour = (v & 255) << 16 | (v >> 8 & 255) << 8 | (v >> 16 & 255); g_ink.get().rainbow = false; }
+        let chosen = unsafe { ChooseColorW(&mut c) }.as_bool();
+        own.set(mine);
+        if chosen { let v = c.rgbResult.0; g_ink.get().colour = (v & 255) << 16 | (v >> 8 & 255) << 8 | (v >> 16 & 255); g_ink.get().rainbow = false; }
     }))); }
     x += px(68) + gap;
     let v = flip(&mut x, y, line, "Rainbow", g_ink.get().rainbow);
@@ -579,6 +628,7 @@ pub fn customPage(r: &RECT, mut y: i32) -> i32 {
     g_ink.get().mirror = v;
     y += line + gap;
 
+    label("Draw on the bar", "");
     // What only some tools have. The line is always there, so that the paper stays in its place.
     x = r.left;
     let tool = g_ink.get().tool;
@@ -588,7 +638,7 @@ pub fn customPage(r: &RECT, mut y: i32) -> i32 {
         static in_: G<u32> = G::new(1);
         static names: L<Vec<WString>> = L::new(|| ["Star", "Heart", "Snowflake", "Tree", "Moon", "Lightning", "Flower", "Paw", "Note", "Cloud"].iter().map(|t| w(t)).collect());
         let most = min(px(720), wide - px(112));
-        let hit = segments(names.get(), &rect(x, y, most, line), ready.v());
+        let hit = segments(&names.get(), &rect(x, y, most, line), ready.v());
         x += most + gap;
         if hit >= 0 { ready.set(hit); }
         if button("My picture\u{2026}", &rect(x, y, px(100), line), false, true) { ready.set(-1); chooseTo(None); }
@@ -598,13 +648,13 @@ pub fn customPage(r: &RECT, mut y: i32) -> i32 {
         static text: L<WString> = L::new(|| tr("Hello"));
         static was: G<WString> = G::new(WString::new());
         static bold: G<bool> = G::new(true);
-        textBox("paperText", &rect(x, y, px(260), line), text.get(), true, "What to write", 0);
+        textBox("paperText", &rect(x, y, px(260), line), &mut text.get(), true, "What to write", 0);
         x += px(270);
         let v = flip(&mut x, y, line, "Bold", bold.v());
         bold.set(v);
         say("Click on the bar to place it. The font is the one of the bar.", &rect(x, y, wide - (x - r.left), line), look.dim, 0, 12.0, false, false);
         let is = &*text.get() + "|" + ws!("{}", g_ink.get().colour) + (if bold.v() { "b" } else { "" }) + &g_d.get().font;
-        if is != *was.get() || g_paper.get().stamp.is_empty() { was.set(is); textStamp(text.get(), bold.v()); }
+        if is != *was.get() || g_paper.get().stamp.is_empty() { was.set(is); textStamp(&text.get(), bold.v()); }
     } else { say(if tool == Tool::Fill { "Click on a closed shape, or on the empty bar." } else { "Hold the mouse button and draw." }, &rect(x + px(2), y, wide, line), look.dim, 0, 12.0, false, false); }
     y += line + gap;
 
@@ -620,15 +670,17 @@ pub fn customPage(r: &RECT, mut y: i32) -> i32 {
     x += px(40);
     let middle = g_from.v() + wide as f32 / g_zoomed.v() as f32 / 2.0;
     let (most, was) = (max(1, px(300) / max(1, across())), g_zoomed.v());
+    called("Zoom out");
     if button("\u{2212}", &rect(x, y, line, line), false, g_zoomed.v() > 1) { g_zoomed.set(g_zoomed.v() - 1); }
     x += line + px(4);
+    called("Zoom in");
     if button("+", &rect(x, y, line, line), false, g_zoomed.v() < most) { g_zoomed.set(g_zoomed.v() + 1); }
     x += line + px(16);
     g_zoomed.set(max(1, min(most, g_zoomed.v())));
     if was != g_zoomed.v() { g_from.set(middle - wide as f32 / g_zoomed.v() as f32 / 2.0); }
     let v = flip(&mut x, y, line, "Show the buttons", g_ghosts.v());
     g_ghosts.set(v);
-    if button("Clear", &rect(x, y, px(64), line), false, !g_d.get().drawing.empty()) { let paper = g_paper.get(); let (w, h) = (paper.w, paper.h); paper.clear(w, h); keepPaper(); }
+    if button("Clear", &rect(x, y, px(64), line), false, !g_d.get().drawing.empty()) { { let mut paper = g_paper.get(); let (w, h) = (paper.w, paper.h); paper.clear(w, h); } keepPaper(); }
     y += line + gap;
 
     // The paper itself
@@ -645,13 +697,15 @@ pub fn customPage(r: &RECT, mut y: i32) -> i32 {
         let mut c = g_paper.get().px()[i];
         if (c >> 24) < 128 { c = g_under.get()[i]; }
         let a = max(1u32, c >> 24);
-        let ink = g_ink.get();
+        let mut ink = g_ink.get();
         ink.colour = min(255u32, (c >> 16 & 255) * 255 / a) << 16 | min(255u32, (c >> 8 & 255) * 255 / a) << 8 | min(255u32, (c & 255) * 255 / a);
         ink.rainbow = false;
     }
-    if clicked(&sheet) {
+    words(&sheet, "Your drawing", "It needs the mouse. A picture can be chosen above without one.");
+    if crate::designer::hit(&sheet) {
         g_active.set(w("paper"));
-        g_paper.get().down(g_ink.get(), onPaper(g_in.get().p));
+        let p = onPaper(g_in.get().p);
+        g_paper.get().down(&g_ink.get(), p);
         if g_ink.get().tool == Tool::Fill { keepPaper(); }
     }
     if g_paper.get().busy() {
@@ -663,17 +717,18 @@ pub fn customPage(r: &RECT, mut y: i32) -> i32 {
     if shows < along() * zoomed { // all of the bar, and which part of it shows above
         let h = max(px(12), min(px(28), across() * wide / along()));
         let all = rect(r.left, y, wide, h);
-        if clicked(&all) { g_active.set(w("paperPart")); }
+        if crate::designer::hit(&all) { g_active.set(w("paperPart")); }
         if *g_active.get() == "paperPart" {
             g_from.set((g_in.get().p.x - all.left) as f32 / wide as f32 * along() as f32 - shows as f32 / zoomed as f32 / 2.0);
             g_from.set(max(0.0f32, min(g_from.v(), along() as f32 - shows as f32 / zoomed as f32)));
         }
         if drawn(&all) {
             static small_: G<Vec<u32>> = G::new(Vec::new());
-            let small = small_.get();
+            let mut small = small_.get();
             small.resize(wide as usize * h as usize, 0);
             let (lies, long, thick, pw) = (lying(), along(), across(), g_paper.get().w as usize);
-            let (under, top_) = (g_under.get(), g_paper.get().px());
+            let (under, mut paper) = (g_under.get(), g_paper.get());
+            let top_ = paper.px();
             for j in 0..h {
                 for i in 0..wide {
                     let (a, b) = ((i as i64 * long as i64 / wide as i64) as usize, (j * thick / h) as usize);
@@ -695,9 +750,11 @@ pub fn customPage(r: &RECT, mut y: i32) -> i32 {
     x += if n > 1 { px(90) } else { px(236) };
     let mut changed = false;
     if n > 1 {
-        if button("\u{2039}", &rect(x, y, line, line), false, true) { let paper = g_paper.get(); paper.at = (paper.at + n - 1) % n; }
+        called("The picture before");
+        if button("\u{2039}", &rect(x, y, line, line), false, true) { let mut paper = g_paper.get(); paper.at = (paper.at + n - 1) % n; }
         x += line + px(4);
-        if button("\u{203A}", &rect(x, y, line, line), false, true) { let paper = g_paper.get(); paper.at = (paper.at + 1) % n; }
+        called("The next picture");
+        if button("\u{203A}", &rect(x, y, line, line), false, true) { let mut paper = g_paper.get(); paper.at = (paper.at + 1) % n; }
         x += line + gap;
     }
     if button("Add a copy", &rect(x, y, px(96), line), false, n < 24) { g_paper.get().addFrame(true); changed = true; }
@@ -709,10 +766,12 @@ pub fn customPage(r: &RECT, mut y: i32) -> i32 {
         x += px(76) + px(12);
         static each: G<i32> = G::new(0);
         if *g_active.get() != "paperTime" { each.set(g_paper.get().frames[0].delay); }
-        slide(&mut x, y, line, "Each", "paperTime", each.get(), 40, 1000, " ms");
+        slide(&mut x, y, line, "Each", "paperTime", &mut each.get(), 40, 1000, " ms");
         if *g_active.get() == "paperTime" && g_in.get().released { for f in g_paper.get().frames.iter_mut() { f.delay = each.v(); } changed = true; }
         let v = flip(&mut x, y, line, "See the one before", g_onion.v());
         g_onion.set(v);
+        let v = flip(&mut x, y, line, "Draw on all", g_paper.get().every);
+        g_paper.get().every = v;
     }
     y += line + gap;
     x = r.left;

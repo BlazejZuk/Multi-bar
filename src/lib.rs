@@ -1,10 +1,12 @@
-//! Multi-bar, ported from C++ (https://github.com/BlazejZuk/Multi-bar 0.14) one file for one file, with the names of the original.
-#![allow(non_snake_case, non_upper_case_globals, non_camel_case_types, ambiguous_glob_reexports, dead_code, unused_imports, unused_variables, unused_mut, unused_unsafe, unused_assignments, unused_must_use, static_mut_refs, clippy::all)]
+//! RustyBar, ported from MultiBar 0.14 in C++ (https://github.com/BlazejZuk/RustyBar/tree/v0.14) one file for one file, with the names of the original.
+#![allow(non_snake_case, non_upper_case_globals, non_camel_case_types)] // names as in the original; which of Clippy's remarks count is in Cargo.toml
+#![cfg_attr(RUSTYBAR_TEST, allow(dead_code, unused_imports))] // the pretend speakers and music player leave the real ones unused
 #[macro_use] pub mod base;
 pub mod gdip;
 #[macro_use] pub mod common;
 pub mod design_h;
 pub mod ui_h;
+pub mod access;
 pub mod app;
 pub mod apps;
 pub mod bar;
@@ -14,11 +16,14 @@ pub mod calendar;
 pub mod canvas;
 pub mod clicks;
 pub mod config;
+pub mod copies;
 pub mod custom;
 pub mod design;
 pub mod designer;
 pub mod drop;
 pub mod effects;
+pub mod explain;
+pub mod files;
 pub mod follow;
 pub mod frames;
 pub mod jumplist;
@@ -27,7 +32,9 @@ pub mod launch;
 pub mod media;
 pub mod mixer;
 pub mod motion;
+pub mod notes;
 pub mod notify;
+pub mod oldname;
 pub mod own;
 pub mod paint;
 pub mod panel;
@@ -40,6 +47,7 @@ pub mod rules;
 pub mod settings;
 pub mod shell;
 pub mod show;
+pub mod small;
 pub mod sound;
 pub mod status;
 pub mod tray;

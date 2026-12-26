@@ -1,7 +1,7 @@
-# Multi-bar
+# RustyBar
 
-*Multi-bar 0.14 is now written in Rust. It is meant to look and work exactly like the C++ version, which stays under the
-[tag v0.14](https://github.com/BlazejZuk/Multi-bar/tree/v0.14).*
+*RustyBar was called Multi-bar until version 0.14. That version, written in C++, stays under the
+[tag v0.14](https://github.com/BlazejZuk/RustyBar/tree/v0.14); everything since then is in Rust.*
 
 **A full taskbar on every monitor, for Windows 11.** Each one has its own apps, its own windows and, if you like,
 its own look. An app opens on the monitor where you clicked it.
@@ -21,8 +21,10 @@ Click an app on a bar and it opens on that monitor. Drag its button to the other
 
 ![The browser opens on the right monitor, then on the left one; the chat window moves over when its button is dragged](docs/pictures/open-and-move.gif)
 
-Multi-bar hides the Windows taskbar while it runs and brings it back when you close it. It changes no Windows settings.
-If it ever crashes, a second copy of it that waits in the background brings the Windows taskbar back.
+RustyBar hides the Windows taskbar while it runs and brings it back when you close it. It does not change how Windows is set up.
+A few small things it does write outside its own folder: "Start with Windows", if you switch that on; the sound output, if you pick another one on a bar;
+and, when you open Task Manager from a bar, the place where Task Manager remembers its window, so that it opens on that monitor.
+If it ever crashes, a second copy of it that waits in the background brings the Windows taskbar back and starts the bars again.
 
 ## Make it yours
 
@@ -53,9 +55,15 @@ The pictures were made on simulated monitors with stand-in apps, so letters look
 
 ## Try it
 
-1. [Build it](docs/building.md) with `cargo build --release` and copy `target\release\MultiBar.exe` to a folder where it can stay.
-2. Start `MultiBar.exe`.
+There is no ready download of RustyBar yet, so for now it has to be built first. The [download of version 0.14](https://github.com/BlazejZuk/RustyBar/releases/tag/v0.14)
+is the earlier Multi-bar.
+
+1. [Build it](docs/building.md) with `cargo build --release` and copy `target\release\RustyBar.exe` to a folder where it can stay.
+2. Start `RustyBar.exe`.
 3. Right-click an empty spot on a bar for the settings, the designer, starting with Windows, and Exit.
+
+**Coming from Multi-bar?** Just start `RustyBar.exe`. It closes MultiBar if that is running and brings your settings, designs, pictures
+and "Start with Windows" along. The old folder `%APPDATA%\MultiBar` stays as it was, as a way back; delete it when you no longer want it.
 
 **To get the Windows taskbar back,** choose Exit there or press Ctrl+Alt+Shift+Q.
 
@@ -64,23 +72,24 @@ The pictures were made on simulated monitors with stand-in apps, so letters look
 ## Good to know
 
 - It is a young project. The original was tested on one real PC with two monitors; three and four only on simulated ones.
-  The Rust version was compared with the original part by part, but its bars have not been used on a real PC yet.
-- Windows has no official way to replace its taskbar, so a Windows update can break parts of Multi-bar.
+  The Rust version was compared with the original part by part, and has been in use on a real PC only for a short time.
+- Windows has no official way to replace its taskbar, so a Windows update can break parts of RustyBar.
 - To do its work it notices the Windows key, clicks outside its own small windows, and which windows are open. All of that stays on your PC.
-- Settings and a log are in `%APPDATA%\MultiBar`. The log has names of programs, but no window titles.
-- To remove it, switch off "Start with Windows" if you used it, choose Exit, and delete its folder and `%APPDATA%\MultiBar`.
+- Settings and a log are in `%APPDATA%\RustyBar`. The log has names of programs, but no window titles.
+- To remove it, switch off "Start with Windows" if you used it, choose Exit, and delete its folder and `%APPDATA%\RustyBar`.
 
-Something doesn't work? [Open an issue](../../issues), say that it is the Rust version, and say which version you have and how your monitors are arranged.
+Something doesn't work? [Open an issue](../../issues) and say which version you have and how your monitors are arranged.
 
 ## For programmers
 
 Plain Rust and the Windows API, without frameworks. [How to build and test it](docs/building.md), and [what is planned](ROADMAP.md).
+GitHub builds every pull request on Windows and runs the quick tests.
 Both versions are written with [Claude](https://claude.com/claude-code); `CLAUDE.md` has its working notes, which also explain how the code is laid out.
 
 ## Thanks
 
 [RetroBar](https://github.com/dremin/RetroBar) and [ManagedShell](https://github.com/cairoshell/ManagedShell)
-(both Apache License 2.0) worked out how Explorer places the Start menu and hands out tray icons. Multi-bar follows what they found.
+(both Apache License 2.0) worked out how Explorer places the Start menu and hands out tray icons. RustyBar follows what they found.
 
 ## Licence
 

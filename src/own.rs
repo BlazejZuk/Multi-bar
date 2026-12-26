@@ -7,7 +7,7 @@ use windows::Win32::Globalization::{GetDateFormatEx, GetTimeFormatEx, DATE_SHORT
 use windows::Win32::Storage::FileSystem::{GetDiskFreeSpaceExW, GetDriveTypeW, GetFileAttributesW, FILE_ATTRIBUTE_DIRECTORY, INVALID_FILE_ATTRIBUTES};
 use windows::Win32::System::Environment::ExpandEnvironmentStringsW;
 use windows::Win32::System::Registry::{RegCloseKey, RegEnumKeyExW, RegGetValueW, RegOpenKeyExW, HKEY, HKEY_LOCAL_MACHINE, KEY_READ, RRF_RT_REG_BINARY, RRF_RT_REG_SZ};
-use windows::Win32::System::SystemInformation::{GetTickCount64, GetWindowsDirectoryW};
+use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToFileTime, SystemTimeToTzSpecificLocalTime, TzSpecificLocalTimeToSystemTime, TIME_ZONE_INFORMATION};
 use windows::Win32::System::WindowsProgramming::DRIVE_FIXED;
 use windows::Win32::UI::Shell::PathIsURLW;
@@ -244,11 +244,9 @@ pub fn ownOpen(what: &WString, mon: HMONITOR) {
     run.name = w("own part");
     let at = unsafe { GetFileAttributesW(&run.target.h()) };
     if at != INVALID_FILE_ATTRIBUTES && at & FILE_ATTRIBUTE_DIRECTORY.0 != 0 { // the window belongs to Explorer
-        let mut dir = [0u16; MAX_PATH as usize];
-        unsafe { GetWindowsDirectoryW(Some(&mut dir)); }
         let mut explorer = App::default();
         explorer.name = run.name.clone();
-        explorer.target = WString::upTo0(&dir) + "\\explorer.exe";
+        explorer.target = windowsDir() + "\\explorer.exe";
         launchApp(&run, mon, Some(&explorer), None);
     } else { launchApp(&run, mon, None, None); }
 }

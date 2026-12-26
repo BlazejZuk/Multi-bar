@@ -1,8 +1,10 @@
 //! bar.cpp in two files: a.rs has lines 1 to 847, b.rs the rest. Here is what both use: the Bar and the state of the file.
 pub(crate) mod a;
 pub(crate) mod b;
+pub(crate) mod keys;
 pub use a::*;
 pub use b::*;
+pub use keys::*;
 use crate::common::*;
 use std::ops::{Deref, DerefMut};
 
@@ -39,22 +41,40 @@ pub(crate) struct Bar {
     pub out: f32, pub outTo: f32,       // 0 to 1, how far it has come out of the screen edge
     pub placed: RECT,                   // the window
     pub strength: u8,                   // how strongly it was drawn last
-    /// Not in C++. A window procedure can change a Bar while a function further up has it as &mut Bar or &Bar (ShowWindow in frame, menus ...).
-    /// Without this the compiler may take it that nobody else does, and keep old values of its fields across such a call.
-    pub shared_: (std::cell::UnsafeCell<()>, std::marker::PhantomPinned),
 }
 impl Default for Bar {
     fn default() -> Self {
         Bar { v: BarView::default(), wnd: HWND::default(), mon: HMONITOR::default(), device: WString::new(), id: WString::new(), monRc: RECT::default(), strip: RECT::default(), rc: RECT::default(),
             primary: false, lowered: false, peeking: false, away: false, space_: Space::InPlace, leftAt: 0, cameAt: 0, blocked: false, clear: true, gives: 0, gaveAt: 0, downPt: POINT::default(), cut: SIZE::default(),
-            dragging: false, tracking: false, canvas: BarCanvas::default(), fxPause: 1e9, scene: Scene::default(), stale: true, resting: true, drawn: 0.0, showed: 0.0, out: 1.0, outTo: 1.0, placed: RECT::default(), strength: 0, shared_: (std::cell::UnsafeCell::new(()), std::marker::PhantomPinned) }
+            dragging: false, tracking: false, canvas: BarCanvas::default(), fxPause: 1e9, scene: Scene::default(), stale: true, resting: true, drawn: 0.0, showed: 0.0, out: 1.0, outTo: 1.0, placed: RECT::default(), strength: 0 }
     }
 }
 impl Deref for Bar { type Target = BarView; fn deref(&self) -> &BarView { &self.v } }
 impl DerefMut for Bar { fn deref_mut(&mut self) -> &mut BarView { &mut self.v } }
 
-/// Boxed, so a bar stays where it is while others come and go. Messages can remove bars in the middle of a function, as in C++.
-pub(super) static g_bars: G<Vec<Box<Bar>>> = G::new(Vec::new());
+/// How the functions here hand a bar on. A call to Windows can let a message in, and that can use the same bar or rebuild all of them. So a function
+/// that calls Windows, or anything else that might, takes a BarRef and lends the bar only for a line or a block: `let edge = bar.get().d.edge;`.
+/// One that gets &Bar or &mut Bar only works things out. A bar that was taken off the screen stays whole for as long as somebody has its BarRef.
+#[derive(Clone)]
+pub(crate) struct BarRef(Rc<OneBar>);
+struct OneBar { wnd: HWND, bar: G<Bar> }
+impl BarRef {
+    pub fn new(b: Bar) -> Self { BarRef(Rc::new(OneBar { wnd: b.wnd, bar: G::new(b) })) }
+    pub fn wnd(&self) -> HWND { self.0.wnd } // without lending it: every message looks for its bar
+    #[track_caller] pub fn get(&self) -> Lent<'_, Bar> { self.0.bar.get() }
+}
+impl PartialEq for BarRef { fn eq(&self, o: &Self) -> bool { Rc::ptr_eq(&self.0, &o.0) } }
+static g_bars: G<Vec<BarRef>> = G::new(Vec::new());
+pub(super) fn bars() -> Vec<BarRef> { g_bars.copy() }
+pub(super) fn barsCount() -> usize { g_bars.get().len() }
+/// None past the end. Loops that call Windows ask for each bar anew, because the list can be another one by then.
+pub(super) fn barNo(i: usize) -> Option<BarRef> { g_bars.get().get(i).cloned() }
+pub(super) fn barAdd(b: BarRef) { g_bars.get().push(b); }
+pub(super) fn barsTake() -> Vec<BarRef> { g_bars.take() }
+/// Whether one of them is like that
+pub(super) fn anyBar(is: impl Fn(&Bar) -> bool) -> bool { bars().iter().any(|b| is(&b.get())) }
+pub(super) static g_pace: G<f64> = G::new(0.0046);      // see barsPace
+pub(super) static g_covered: G<bool> = G::new(false);   // something fills a whole monitor
 pub(super) static g_needAppbar: G<Vec<WString>> = G::new(Vec::new()); // monitors where Windows reserves no space for us
 pub(super) static g_given: G<BTreeMap<WString, RECT>> = G::new(BTreeMap::new()); // monitors whose space for windows we have set
 pub(super) static g_inst: G<HINSTANCE> = G::new(HINSTANCE(std::ptr::null_mut()));

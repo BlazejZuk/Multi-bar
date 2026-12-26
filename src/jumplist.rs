@@ -14,15 +14,14 @@ use windows::Win32::Storage::FileSystem::{
 };
 use windows::Win32::System::Com::StructuredStorage::CreateStreamOnHGlobal;
 use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, IPersistStream, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED};
-use windows::Win32::System::Environment::GetEnvironmentVariableW;
 use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
 use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows::Win32::System::Variant::{VT_BOOL, VT_LPWSTR};
 use windows::Win32::UI::Shell::Common::IObjectArray;
 use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
 use windows::Win32::UI::Shell::{
-    ApplicationDocumentLists, BHID_EnumItems, IApplicationDocumentLists, IEnumShellItems, IShellItem, IShellItem2, IShellLinkW, SHCreateItemFromParsingName, SHGetFolderPathW, SHLoadIndirectString,
-    ShellLink, ADLT_FREQUENT, ADLT_RECENT, CSIDL_COMMON_PROGRAMS, CSIDL_PROGRAMS, CSIDL_RECENT, SIGDN_FILESYSPATH, SIGDN_NORMALDISPLAY,
+    ApplicationDocumentLists, BHID_EnumItems, IApplicationDocumentLists, IEnumShellItems, IShellItem, IShellItem2, IShellLinkW, SHCreateItemFromParsingName, SHLoadIndirectString,
+    ShellLink, ADLT_FREQUENT, ADLT_RECENT, FOLDERID_CommonPrograms, FOLDERID_Programs, FOLDERID_Recent, SIGDN_FILESYSPATH, SIGDN_NORMALDISPLAY,
 };
 
 fn upper(s: impl Ws) -> WString {
@@ -196,9 +195,9 @@ fn idFromPath(path: &WString) -> WString {
         ("SystemRoot", "", "{F38BF404-1D43-42F2-9305-67DE0B28FC23}"),
     ];
     for (var, sub, guid) in dirs {
-        let mut b = [0u16; MAX_PATH as usize];
-        if unsafe { GetEnvironmentVariableW(&w(var).h(), Some(&mut b)) } == 0 { continue; }
-        let p = WString::upTo0(&b) + sub + "\\";
+        let root = environment(var);
+        if root.empty() { continue; }
+        let p = root + sub + "\\";
         if path.size() > p.size() && lower(path.substrn(0, p.size())) == lower(&p) { return w(guid) + path.substr(p.size() - 1); }
     }
     path.clone()
@@ -260,14 +259,16 @@ fn scanStartApps(ids: &mut KnownIds) { // the list behind Start > All apps
 fn collectIds() {
     let mut ids = KnownIds::new();
     scanStartApps(&mut ids);
-    for folder in [CSIDL_PROGRAMS, CSIDL_COMMON_PROGRAMS] {
-        let mut b = [0u16; MAX_PATH as usize];
-        if unsafe { SHGetFolderPathW(None, folder as i32, None, 0, &mut b) }.is_ok() { scanShortcuts(&WString::upTo0(&b), &mut ids, 0); }
+    for folder in [&FOLDERID_Programs, &FOLDERID_CommonPrograms] {
+        let dir = knownFolder(folder);
+        if !dir.empty() { scanShortcuts(&dir, &mut ids, 0); }
     }
     let mut g = idsLock();
     g.ids = ids;
     g.at = unsafe { GetTickCount64() };
 }
+/// waits until the IDs are there; for tests
+pub fn jumpListWait() { if idsLock().at == 0 { collectIds(); } }
 pub fn jumpListPrepare() { // ahead of the first right-click, off the UI thread
     static busy: AtomicBool = AtomicBool::new(false);
     if busy.swap(true, Ordering::SeqCst) { return; }
@@ -285,9 +286,9 @@ pub fn appIdOf(a: &App) -> WString {
     let exe = baseName(&t);
     if exe == "explorer.exe" { return w("Microsoft.Windows.Explorer"); }
     if exe == "steam.exe" { return w("Valve.Steam.Client"); } // set by the program itself, recorded nowhere
+    // Right after the start they can still be on their way. The bars do not wait for them: until then the ID comes from the path.
     let at = idsLock().at;
-    if at == 0 { collectIds(); }
-    else if unsafe { GetTickCount64() }.wrapping_sub(at) > 10 * 60 * 1000 { jumpListPrepare(); }
+    if at == 0 || unsafe { GetTickCount64() }.wrapping_sub(at) > 10 * 60 * 1000 { jumpListPrepare(); }
     let g = idsLock();
     if let Some(k) = g.ids.get(&t) { if k.id[0] != b'{' as u16 { return k.id.clone(); } }
     for (path, k) in &g.ids {
@@ -301,9 +302,7 @@ pub fn jumpList(a: &App) -> Vec<JumpItem> {
     let mut out: Vec<JumpItem> = vec![];
     let id = appIdOf(a);
     if id.empty() { return out; }
-    let mut b = [0u16; MAX_PATH as usize];
-    unsafe { let _ = SHGetFolderPathW(None, CSIDL_RECENT as i32, None, 0, &mut b); }
-    let file = WString::upTo0(&b) + "\\CustomDestinations\\" + jumpListFileId(&id) + ".customDestinations-ms";
+    let file = knownFolder(&FOLDERID_Recent) + "\\CustomDestinations\\" + jumpListFileId(&id) + ".customDestinations-ms";
     let custom = readCustomJumpList(&file, &id, &mut out);
     if !custom { out.clear(); addRecent(&id, false, &mut out); }
     logf!("jump list for {}: {} lines{}", baseName(&a.target), out.len() as u32, if custom { ", custom" } else { "" });

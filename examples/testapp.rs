@@ -1,9 +1,12 @@
-// A stand-in app for tests. testapp <title> <x> <y> [delay=ms] [jump=ms] [single] [max] [cls=Name] [w=..] [h=..]
+// A stand-in app for tests. testapp <title> <x> <y> [delay=ms] [jump=ms] [single] [max] [cls=Name] [w=..] [h=..] [blankicon] [goneicon] [cover] [lazy=ms] [late=ms] [stays] [hold=path]
+//   lazy: answers nothing for that long after it is minimized; late: makes itself small that long after it was taken out of the maximized state
+//   stays: cannot be minimized, as programs with administrator rights cannot by us
+//   hold: nobody else can read or write that file for three seconds, as when a virus scanner has it
 //   jump: moves itself back to x,y after that long, like apps that restore their old position
 //   single: a second copy only brings the first one's window forward
 #![windows_subsystem = "windows"]
 #![allow(non_snake_case, non_upper_case_globals, unused_must_use)]
-use mb::base::*;
+use rb::base::*;
 use std::os::windows::ffi::OsStrExt;
 use windows::core::{BOOL, GUID, HRESULT, PCWSTR};
 use windows::Win32::Foundation::*;
@@ -13,6 +16,8 @@ use windows::Win32::System::{Com::*, DataExchange::COPYDATASTRUCT, LibraryLoader
 use windows::Win32::UI::{HiDpi::*, Input::KeyboardAndMouse::VK_LWIN, Shell::*, WindowsAndMessaging::*};
 static X: G<i32> = G::new(0);
 static Y: G<i32> = G::new(0);
+static lazy: G<i32> = G::new(0);
+static late: G<i32> = G::new(0);
 #[repr(C, packed(4))]
 struct IconMsg { magic: u32, message: u32, cbSize: u32, hWnd: u32, uID: u32, uFlags: u32, cb: u32, hIcon: u32, tip: [u16; 128], st: u32, stm: u32, info: [u16; 256], ver: u32, title: [u16; 64], inf: u32, g: GUID, bal: u32 }
 fn icon(n: PCWSTR) -> HICON { unsafe { LoadIconW(None, n).unwrap_or_default() } }
@@ -56,9 +61,14 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, l: LPARAM) -> LRESUL
     if m == WM_LBUTTONDOWN && !dragged.get().empty() { dragFile(); return LRESULT(0); }
     if m == WM_KEYUP && wp.0 == VK_LWIN.0 as usize && has(h, "start") { ShowWindow(h, SW_HIDE); }   // like the Start menu
     if m == WM_DESTROY { let n = NOTIFYICONDATAW { cbSize: size_of::<NOTIFYICONDATAW>() as u32, hWnd: h, uID: 5, ..Default::default() }; Shell_NotifyIconW(NIM_DELETE, &n); PostQuitMessage(0); }
+    if m == WM_SIZE && wp.0 == SIZE_MINIMIZED as usize && lazy.v() > 0 { Sleep(lazy.v() as u32); }
+    if m == WM_SIZE && wp.0 == SIZE_RESTORED as usize && late.v() > 0 && has(h, "was") { SetTimer(Some(h), 2, late.v() as u32, None); late.set(0); }
+    if m == WM_SIZE && wp.0 == SIZE_MAXIMIZED as usize { SetPropW(h, &w("was").h(), Some(HANDLE(1 as _))); }
+    if m == WM_TIMER && wp.0 == 2 { KillTimer(Some(h), 2); ShowWindow(h, SW_RESTORE); return LRESULT(0); }
     if m == WM_TIMER { KillTimer(Some(h), wp.0); SetWindowPos(h, None, X.v(), Y.v(), 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE); }
     DefWindowProcW(h, m, wp, l)
 }
+unsafe extern "system" fn stays(code: i32, _: WPARAM, l: LPARAM) -> LRESULT { LRESULT((code == HCBT_MINMAX as i32 && l.0 & 0xFFFF != SW_SHOWNORMAL.0 as isize) as isize) }
 fn main() { std::process::exit(unsafe { wWinMain() }); }
 unsafe fn wWinMain() -> i32 {
     let argv: Vec<WString> = std::env::args_os().map(|a| WString(a.encode_wide().collect())).collect(); let argc = argv.len();
@@ -67,15 +77,23 @@ unsafe fn wWinMain() -> i32 {
     for i in 4..argc { if argv[i] == "aware" { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2); } }
     let title = if argc > 1 { argv[1].clone() } else { w("None") }; let mut cls = w("TestApp");
     X.set(if argc > 3 { argv[2].toi() } else { 100 }); Y.set(if argc > 3 { argv[3].toi() } else { 100 });
-    let (mut delay, mut jump, mut wide, mut ht) = (0, 0, 400, 300); let (mut single, mut mx) = (false, false);
+    let (mut delay, mut jump, mut wide, mut ht) = (0, 0, 400, 300); let (mut single, mut mx) = (false, false); let mut cover = false;
     for i in 4..argc {
         let a = &argv[i];
+        if *a == "cover" { cover = true; }   // a strip that lies over everything and is no app
         if a.isAt(0, 6, "delay=") { delay = wtoi(&a[6..]); }
+        if a.isAt(0, 5, "lazy=") { lazy.set(wtoi(&a[5..])); }
+        if a.isAt(0, 5, "late=") { late.set(wtoi(&a[5..])); }
         if a.isAt(0, 5, "jump=") { jump = wtoi(&a[5..]); }
         if a.isAt(0, 2, "w=") { wide = wtoi(&a[2..]); }
         if a.isAt(0, 2, "h=") { ht = wtoi(&a[2..]); }
         if a.isAt(0, 4, "cls=") { cls = a.substr(4); }
         if a.isAt(0, 5, "file=") { dragged.set(a.substr(5)); }
+        if a.isAt(0, 5, "hold=") {
+            use windows::Win32::Storage::FileSystem::*;
+            if let Ok(f) = CreateFileW(&a.substr(5).h(), 0x80000000, FILE_SHARE_NONE, None, OPEN_EXISTING, FILE_FLAGS_AND_ATTRIBUTES(0), None) { Sleep(3000); CloseHandle(f); }
+            return 0;
+        }
         if *a == "single" { single = true; }
         if *a == "max" { mx = true; }
     }
@@ -86,9 +104,17 @@ unsafe fn wWinMain() -> i32 {
         hbrBackground: CreateSolidBrush(COLORREF(70 | 110 << 8 | 160 << 16)), hIcon: icon(IDI_INFORMATION), hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(), ..Default::default() };
     RegisterClassW(&wc);
     let bar = cls.isAt(0, 6, "Shell_");
-    let h = CreateWindowExW(if bar { WS_EX_TOOLWINDOW } else { WINDOW_EX_STYLE(0) }, &cls.h(), &title.h(), if bar || wide >= 1000 { WS_POPUP } else { WS_OVERLAPPEDWINDOW }, X.v(), Y.v(), wide, ht, None, None, Some(inst), None).unwrap_or_default();
+    let h = CreateWindowExW(if cover { WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE } else if bar { WS_EX_TOOLWINDOW } else { WINDOW_EX_STYLE(0) }, &cls.h(), &title.h(), if bar || cover || wide >= 1000 { WS_POPUP } else { WS_OVERLAPPEDWINDOW }, X.v(), Y.v(), wide, ht, None, None, Some(inst), None).unwrap_or_default();
     let one = Some(HANDLE(1 as _));
+    for i in 4..argc { if argv[i] == "blankicon" || argv[i] == "goneicon" {   // an icon with nothing in it, as some web apps of browsers have; one that is destroyed again
+        let (hide, show) = ([0xFFu8; 128], [0u8; 128]);
+        if let Ok(ic) = CreateIcon(Some(inst), 32, 32, 1, 1, hide.as_ptr(), show.as_ptr()) {
+            SendMessageW(h, WM_SETICON, Some(WPARAM(ICON_BIG as usize)), Some(LPARAM(ic.0 as isize)));
+            if argv[i] == "goneicon" { DestroyIcon(ic); }
+        }
+    } }
     for i in 4..argc { if argv[i] == "tray" { SetPropW(h, &w("tray").h(), one); addTray(h); } }
+    for i in 4..argc { if argv[i] == "stays" { SetWindowsHookExW(WH_CBT, Some(stays), None, windows::Win32::System::Threading::GetCurrentThreadId()); } }
     if cls == "Windows.UI.Core.CoreWindow" { SetPropW(h, &w("start").h(), one); }
     ShowWindow(h, if mx { SW_MAXIMIZE } else { SW_SHOW });
     let (hw, send) = (Some(WPARAM(h.0 as usize)), |b: HWND, m: u32, wp: Option<WPARAM>, l: isize| { SendMessageW(b, m, wp, Some(LPARAM(l))); });
@@ -106,7 +132,7 @@ unsafe fn wWinMain() -> i32 {
             t.SetOverlayIcon(h, icon(IDI_ERROR), &w("test").h()); t.SetProgressState(h, TBPF_NORMAL); t.SetProgressValue(h, 60, 100); } std::mem::forget(t); }
     } else if argv[i] == "realtray" {
         let mut n = NOTIFYICONDATAW { cbSize: size_of::<NOTIFYICONDATAW>() as u32, hWnd: h, uID: 5, uFlags: NIF_MESSAGE | NIF_ICON | NIF_TIP, uCallbackMessage: WM_APP + 9, hIcon: icon(IDI_WARNING), ..Default::default() };
-        let mut t = [0u16; 128]; lstrcpynW(&mut t, &w("Multi-bar test icon").h()); n.szTip = t; Shell_NotifyIconW(NIM_ADD, &n);
+        let mut t = [0u16; 128]; lstrcpynW(&mut t, &w("RustyBar test icon").h()); n.szTip = t; Shell_NotifyIconW(NIM_ADD, &n);
     } }
     if jump != 0 { SetTimer(Some(h), 1, jump as u32, None); }
     let mut m = MSG::default(); while GetMessageW(&mut m, None, 0, 0).0 > 0 { TranslateMessage(&m); DispatchMessageW(&m); }

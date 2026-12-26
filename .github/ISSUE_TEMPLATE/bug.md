@@ -10,8 +10,8 @@ about: Tell what happened and on what kind of PC
 
 
 **Your PC**
-- Version of Multi-bar:
+- Version of RustyBar:
 - Windows version (Settings > System > About):
 - Monitors, their arrangement and scaling (for example: two side by side, 150% and 100%):
 
-**Log**, if you can: the last lines of `%APPDATA%\MultiBar\log.txt`. It has the names of programs you use, so look through it first.
+**Log**, if you can: the last lines of `%APPDATA%\RustyBar\log.txt`. It has the names of programs you use, so look through it first.

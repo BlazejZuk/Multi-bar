@@ -2,10 +2,12 @@
 use crate::common::*;
 use std::sync::OnceLock;
 use windows::Win32::Storage::FileSystem::*;
+use windows::Win32::System::Environment::GetEnvironmentVariableW;
 use windows::Win32::System::Registry::*;
 use windows::Win32::System::SystemInformation::*;
 
 pub static g_designs: L<Designs> = L::new(Designs::default);
+pub static g_previewing: G<bool> = G::new(false); // g_designs is what the designer tries out on the bars, not what is saved
 
 // The filters for pickFile, with their \0. In C++ these two are in designer.cpp.
 pub static kIcons: &str = "Pictures, icons and programs\0*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.ico;*.exe;*.dll\0All files\0*.*\0";
@@ -126,12 +128,12 @@ static kFields: &[Field] = &[
     NUM!(showPower, 5, 100, "Animation", "Strength", "%", Some(|d| d.show != 0)),
     ONE!(rim, 4, "Animation", "Light along the edge", "None|Runs round|Breathes|Rainbow", None),
     COL!(rimColour, "Animation", "Its colour", Some(|d| d.rim == 1 || d.rim == 2)),
-    ONE!(follow, 13, "Animation", "Follows the mouse", "Nothing|Light|Comet|Water|Sparks|Grass|Dots|Columns|Lightning|Fire|Bubbles|Colours the whole bar|A cat", None),
-    ONE!(followHue, 3, "Animation", "Its colours", "One colour|Change along the bar|Change as the mouse moves", Some(|d| d.follow != 0 && d.follow != 12)),
-    COL!(followColour, "Animation", "Its colour ", Some(|d| d.follow != 0 && (d.followHue == 0 || d.follow == 12))),
+    ONE!(follow, 15, "Animation", "Follows the mouse", "Nothing|Light|Comet|Water|Sparks|Grass|Dots|Columns|Lightning|Fire|Bubbles|Colours the whole bar|Rusty the cat|Kumek the frog|Rusty and Kumek", None),
+    ONE!(followHue, 3, "Animation", "Its colours", "One colour|Change along the bar|Change as the mouse moves", Some(|d| d.follow != 0 && d.follow < 12)),
+    COL!(followColour, "Animation", "Its colour ", Some(|d| d.follow != 0 && (d.followHue == 0 || d.follow >= 12))),
     NUM!(followSize, 40, 250, "Animation", "Its size", "%", Some(|d| d.follow != 0 && d.follow != 11)),
     NUM!(followPower, 10, 100, "Animation", "Its strength", "%", Some(|d| d.follow != 0)),
-    NUM!(followStay, 20, 400, "Animation", "How long its trail stays", "%", Some(|d| d.follow != 0 && d.follow != 8 && d.follow != 12)),
+    NUM!(followStay, 20, 400, "Animation", "How long its trail stays", "%", Some(|d| d.follow != 0 && d.follow != 8 && d.follow < 12)),
     ONE!(clickShow, 13, "Animation", "A click on empty space", "Nothing|Ripple|Sparks|Confetti|Wave along the bar|Lightning|Water|Bouncing balls|Pixels|Hearts|Ink|Whirl|Another one every time", Some(|d| d.motion != 4)),
     ONE!(clickHue, 3, "Animation", "Colours of the click", "The accent colour|Two of your own|All colours", Some(|d| d.motion != 4 && d.clickShow != 0)),
     COL!(click1, "Animation", "The click's first colour", Some(|d| d.motion != 4 && d.clickShow != 0 && d.clickHue == 1)),
@@ -230,7 +232,8 @@ static kFields: &[Field] = &[
 
     TXT!(Text, nightDesign, "Night", "Design at night", None),
     TXT!(Text, appDesigns, "Night", "Designs for single apps (one.exe=Neon grid)", None),
-    ONE!(daily, 4, "Night", "Another design every day", "Off|Ready-made ones|My own ones|All of them", None),
+    ONE!(daily, 4, "Night", "Another design by itself", "Off|Ready-made ones|My own ones|All of them", None),
+    ONE!(dailyStart, 2, "Night", "Another design comes", "Every day|A random one each time the PC starts", Some(|d| d.daily != 0)),
     NUM!(nightFrom, 0, 23, "Night", "From", "h", Some(|d| !d.nightDesign.empty())),
     NUM!(nightTo, 0, 23, "Night", "Until", "h", Some(|d| !d.nightDesign.empty())),
 ];
@@ -244,13 +247,15 @@ pub fn same(a: &Design, b: &Design) -> bool {
 }
 
 // ---- as text -------------------------------------------------------------------
-const kHead: &str = "multi-bar design 1";
+const kHead: &str = "rustybar design 1";
+pub const kDesigns: &str = ".rustybar"; // the ending of their files
+pub const kStandard: &str = "RustyBar"; // the name of the standard one
 fn standard() -> &'static Design { static standard: OnceLock<Design> = OnceLock::new(); standard.get_or_init(Design::default) }
 pub fn designText(d: &Design) -> WString {
     let standard = standard();
     let mut t = w(kHead) + "\r\n";
     for f in designFields() {
-        if let Some(s) = f.str { if d.txt(s) != standard.txt(s) { t += f.key; t += "="; t += d.txt(s); t += "\r\n"; } continue; }
+        if let Some(s) = f.str { if d.txt(s) != standard.txt(s) { t += f.key; t += "="; t += oneLine(d.txt(s)); t += "\r\n"; } continue; }
         let Some(n) = f.num else { continue };
         if d.num(n) == standard.num(n) { continue; }
         let v = if f.type_ == FieldType::Colour { format!("#{:08X}", d.num(n)) } else { format!("{}", d.num(n)) };
@@ -259,12 +264,27 @@ pub fn designText(d: &Design) -> WString {
     t
 }
 
+// How long a text may be. Nobody types that much, but the lists of apps can grow, and those end with a whole entry.
+const kMostText: usize = 1000;
+const kMostList: usize = 20000;
+fn isList(f: &Field) -> bool { f.str == Some(txt!(hidden)) || f.str == Some(txt!(appDesigns)) }
+fn shortened(f: &Field, v: WString) -> WString {
+    let most = if isList(f) { kMostList } else { kMostText };
+    if v.size() <= most { return v; }
+    logf!("the text of {} has {} characters, {} were kept", f.key, v.size(), most);
+    let t = v.substrn(0, most);
+    let end = if isList(f) { t.rfindc(';') } else { NPOS };
+    if end == NPOS { t } else { t.substrn(0, end) }
+}
+// A blank at the end of a text on the bar is there on purpose
+fn keepsBlanks(f: &Field) -> bool { f.type_ == FieldType::Text && (f.page == "Own parts" || f.str == Some(txt!(startText)) || f.str == Some(txt!(dateFormat))) }
 // Accepts anything a person may paste, so every value is brought into its range.
 fn setField(d: &mut Design, key: &WString, mut v: WString) {
     for f in designFields() {
         if *key != f.key { continue; }
+        if !keepsBlanks(f) { while !v.empty() && v.back() <= b' ' as u16 { v.pop_back(); } }
         if f.type_ == FieldType::Parts { v = zoneText(&partsOf(&v)); }
-        if let Some(s) = f.str { *d.txtMut(s) = v.substrn(0, 1000); }
+        if let Some(s) = f.str { *d.txtMut(s) = shortened(f, v.clone()); }
         else if let Some(n) = f.num {
             let z = v.z();
             if f.type_ == FieldType::Colour { *d.numMut(n) = unsafe { wcstoul(z.as_ptr().add((z[0] == b'#' as u16) as usize), std::ptr::null_mut(), 16) } as i32; }
@@ -272,19 +292,28 @@ fn setField(d: &mut Design, key: &WString, mut v: WString) {
         }
     }
 }
+// Where the design begins, and whether MultiBar wrote it. At the start of a line if there is one: the same words can be in a text of its own
+fn headOf(text: &WString) -> (usize, bool) {
+    for a in [(lineOf(text, kHead, 0), lineOf(text, kOldHead, 0)), (text.find(kHead, 0), text.find(kOldHead, 0))] {
+        if a.0 != NPOS || a.1 != NPOS { return if a.0 <= a.1 { (a.0, false) } else { (a.1, true) }; } // NPOS is the largest number
+    }
+    (NPOS, false)
+}
+pub fn isDesign(text: &WString) -> bool { headOf(text).0 != NPOS }
 pub fn readDesign(text: &WString, d: &mut Design) -> bool {
-    let mut a = text.find(kHead, 0);
+    let (mut a, old) = headOf(text);
     if a == NPOS { return false; }
     *d = Design::default();
     while a < text.size() {
         let mut b = text.findc('\n', a);
         if b == NPOS { b = text.size(); }
         let mut line = text.substrn(a, b - a);
-        while !line.empty() && line.back() <= b' ' as u16 { line.pop_back(); }
+        while !line.empty() && line.back() == b'\r' as u16 { line.pop_back(); }
         let e = line.findc('=', 0);
         if e != NPOS { setField(d, &line.substrn(0, e), line.substr(e + 1)); }
         a = b + 1;
     }
+    if old { oldDesignNames(d); }
     // One part cannot be in two places.
     let mut seen: Vec<Kind> = vec![];
     for z in [&mut d.left, &mut d.centre, &mut d.right] {
@@ -389,7 +418,7 @@ fn makeReady() -> Vec<NamedDesign> {
         change(&mut n.d);
         v.push(n);
     };
-    add("Multi-bar", "The standard bar", |_| {});
+    add(kStandard, "The standard bar", |_| {});
     add("Windows 11", "Centred icons, no titles", |d| {
         d.left = w("widgets"); d.centre = w("start search taskview apps"); d.labels = 0; d.group = 1; d.clickShow = 0;
     });
@@ -477,9 +506,17 @@ fn makeReady() -> Vec<NamedDesign> {
         d.mode = 1; d.back = c(0xFF0A0D18); d.back2 = c(0xFF1A2036); d.gradient = 2; d.show = 6; d.showPower = 55; d.follow = 8; d.followHue = 0; d.followColour = c(0xFF8FA8FF); d.accent = c(0xFF9DB4FF); d.text = c(0xFFE8EEFF);
         d.labels = 0; d.group = 1; d.hairline = 0; d.height = 50; d.press = 1;
     });
-    add("Cat on the bar", "It runs after the mouse, then sleeps", |d| {
+    add("Cat on the bar", "Rusty runs after the mouse, then sleeps", |d| {
         d.mode = 1; d.back = c(0xFF241C2E); d.back2 = c(0xFF37283F); d.gradient = 2; d.follow = 12; d.followPower = 100; d.accent = c(0xFFFFB266); d.text = c(0xFFFFF1E0); d.hairline = 0; d.height = 52; d.buttonCorner = 10;
         d.labels = 0; d.group = 1; d.mark = 1; d.markSize = 5; d.hoverStyle = 2;
+    });
+    add("Frog pond", "Kumek hops after the mouse and catches flies", |d| {
+        d.mode = 1; d.back = c(0xFF0C2B33); d.back2 = c(0xFF14463F); d.gradient = 2; d.follow = 13; d.followPower = 100; d.accent = c(0xFF9BE36B); d.text = c(0xFFEFFBE8); d.hairline = 0; d.height = 52; d.buttonCorner = 16;
+        d.labels = 0; d.group = 1; d.mark = 1; d.markSize = 5; d.hoverStyle = 2; d.clickShow = 6;
+    });
+    add("Best friends", "Rusty and Kumek, together", |d| {
+        d.mode = 2; d.back = c(0xFFFFF1DC); d.back2 = c(0xFFE3F3D3); d.gradient = 2; d.follow = 14; d.followPower = 100; d.accent = c(0xFFD9772B); d.text = c(0xFF3B2A1C); d.hairline = 0; d.height = 54; d.buttonCorner = 14;
+        d.labels = 0; d.group = 1; d.hover = c(0x70FFFFFF); d.active = c(0xB0FFFFFF); d.mark = 1; d.markSize = 5; d.hoverStyle = 2;
     });
     add("Paint", "Black, and the mouse colours it", |d| {
         d.mode = 1; d.back = c(0xFF07070A); d.follow = 1; d.followHue = 1; d.followStay = 300; d.followSize = 130; d.accent = c(0xFFFFFFFF); d.text = c(0xFFFFFFFF); d.labels = 0; d.group = 1; d.left = WString::new(); d.centre = w("start apps");
@@ -554,35 +591,36 @@ fn designsDir() -> WString {
     unsafe { let _ = CreateDirectoryW(&d.h(), None); }
     d + "\\"
 }
-fn fileName(n: &WString) -> WString {
+/// The name of its file for a design of that name
+pub fn designFile(n: &WString) -> WString {
     let mut n = n.clone();
     let not = w("\\/:*?\"<>|");
     for c in n.iter_mut() { if *c < 32 || not.contains(c) { *c = b'_' as u16; } }
     while !n.empty() && (n.back() == b' ' as u16 || n.back() == b'.' as u16) { n.pop_back(); }
     n.substrn(0, 60)
 }
-pub fn savedDesigns() -> Vec<NamedDesign> {
-    let mut v = vec![];
+pub fn savedDesigns() -> Vec<NamedDesign> { savedDesignsAll().0 }
+pub fn savedDesignsAll() -> (Vec<NamedDesign>, bool) { // false: one of them cannot be read now
+    let (mut v, mut all) = (vec![], true);
     let mut fd = WIN32_FIND_DATAW::default();
     let dir = designsDir();
     unsafe {
-        let Ok(f) = FindFirstFileW(&(&dir + "*.multibar").h(), &mut fd) else { return v };
+        let Ok(f) = FindFirstFileW(&(&dir + "*" + kDesigns).h(), &mut fd) else { return (v, all) };
         loop {
             let mut n = NamedDesign::default();
             let file = WString::upTo0(&fd.cFileName);
             n.name = file.substrn(0, file.size().wrapping_sub(9));
-            if readDesign(&readText(&dir + &file), &mut n.d) { v.push(n); }
+            match readBytes(&(&dir + &file), true) { Ok(b) => if readDesign(&wide(&b), &mut n.d) { v.push(n); }, Err(_) => all = false }
             if FindNextFileW(f, &mut fd).is_err() { break; }
         }
         let _ = FindClose(f);
     }
-    v
+    (v, all)
 }
-pub fn saveDesign(name: &WString, d: &Design) -> bool {
-    let n = fileName(name);
-    !n.empty() && writeText(designsDir() + n + ".multibar", designText(d))
-}
-pub fn deleteDesign(name: &WString) { unsafe { let _ = DeleteFileW(&(designsDir() + fileName(name) + ".multibar").h()); } }
+pub fn goodDesignName(name: &WString) -> bool { !designFile(name).empty() }
+pub fn designSaved(name: &WString) -> bool { goodDesignName(name) && fileIsThere(&(designsDir() + designFile(name) + kDesigns)) } // there is one with that name
+pub fn saveDesign(name: &WString, d: &Design) -> bool { goodDesignName(name) && writeBytes(&(designsDir() + designFile(name) + kDesigns), &narrow(&designText(d)), true) }
+pub fn deleteDesign(name: &WString) { unsafe { let _ = DeleteFileW(&(designsDir() + designFile(name) + kDesigns).h()); } }
 
 pub fn appLooks(t: &WString) -> Vec<(WString, WString)> {
     let mut v = vec![];
@@ -596,27 +634,75 @@ pub fn appLooks(t: &WString) -> Vec<(WString, WString)> {
     v
 }
 // The look with that name, or none. Files are read again now and then: this is asked for every two seconds.
-// What it returns holds until the next call, as in C++.
-fn lookNamed(name: &WString) -> Option<&'static Design> {
-    static all: G<BTreeMap<WString, Design>> = G::new(BTreeMap::new());
-    static at: G<u64> = G::new(0);
+static g_namedAt: G<u64> = G::new(0);
+fn lookNamed(name: &WString) -> Option<Rc<Design>> {
+    static all: G<BTreeMap<WString, Rc<Design>>> = G::new(BTreeMap::new());
     let tick = || unsafe { GetTickCount64() };
-    if all.get().is_empty() || tick() - at.v() > 30000 {
-        at.set(tick());
-        all.get().clear();
-        for d in savedDesigns() { all.get().insert(d.name, d.d); }
-        for d in readyDesigns() { all.get().insert(d.name.clone(), d.d.clone()); }
+    if all.get().is_empty() || tick() - g_namedAt.v() > 30000 {
+        g_namedAt.set(tick());
+        let mut now = BTreeMap::new();
+        for d in savedDesigns() { now.insert(d.name, Rc::new(d.d)); }
+        for d in readyDesigns() { now.insert(d.name.clone(), Rc::new(d.d.clone())); }
+        all.set(now);
     }
-    all.get().get(name)
+    let look = all.get().get(name).cloned();
+    look
+}
+// ---- another design each time the PC starts
+// It is remembered in a part of the registry that Windows forgets when somebody signs out or shuts down, but not in sleep. The time
+// since the start would not do: after shutting down with "fast startup" it goes on counting.
+fn sessionKey() -> WString { w("Software\\") + APP_NAME + if unsafe { GetEnvironmentVariableW(windows::core::w!("RUSTYBAR_HOME"), None) } != 0 { ".TestSession" } else { ".Session" } }
+static g_random: G<(i32, WString)> = G::new((0, WString::new())); // which kind of designs, and the one that was picked
+pub fn looksForget() { g_random.set((0, WString::new())); g_namedAt.set(0); } // look them up again: the settings can have picked another, or saved one
+fn randomDesign(kind: i32) -> Option<Rc<Design>> {
+    if g_random.get().0 != kind {
+        let mut buf = [0u16; 200];
+        let mut size = std::mem::size_of_val(&buf) as u32;
+        let had = unsafe { RegGetValueW(HKEY_CURRENT_USER, &sessionKey().h(), windows::core::w!("Design"), RRF_RT_REG_SZ, None, Some(buf.as_mut_ptr() as *mut _), Some(&mut size)) } == ERROR_SUCCESS;
+        let t = WString::upTo0(&buf); // "1=Neon grid"
+        if had && t.starts(&ws!("{}=", kind)) { g_random.set((kind, t.substr(2))); }
+    }
+    let (of, name) = g_random.copy();
+    if of == kind { if let Some(look) = lookNamed(&name) { return Some(look); } }
+    lookNamed(&randomPick(kind))
+}
+pub fn randomPick(kind: i32) -> WString { // returns its name; empty when there is none of that kind
+    use std::hash::{BuildHasher, Hasher};
+    let mut names: Vec<WString> = vec![];
+    if kind != 2 { names.extend(readyDesigns().iter().map(|d| d.name.clone())); }
+    if kind != 1 { names.extend(savedDesigns().into_iter().map(|d| d.name)); }
+    let file = dataDir() + "\\random.txt"; // the one before, so that it is never the same twice
+    let last = readText(&file);
+    if names.len() > 1 { names.retain(|n| *n != last); }
+    let chance = std::collections::hash_map::RandomState::new().build_hasher().finish() as usize;
+    let name = if names.is_empty() { WString::new() } else { names.swap_remove(chance % names.len()) };
+    g_random.set((kind, name.clone()));
+    g_namedAt.set(0); // it can be a new one
+    if name.empty() { return name; }
+    writeText(&file, &name);
+    let t = (ws!("{}=", kind) + &name).z();
+    unsafe {
+        let mut k = HKEY::default();
+        if RegCreateKeyExW(HKEY_CURRENT_USER, &sessionKey().h(), None, PCWSTR::null(), REG_OPTION_VOLATILE, KEY_SET_VALUE, None, &mut k, None) == ERROR_SUCCESS {
+            let _ = RegSetValueExW(k, windows::core::w!("Design"), None, REG_SZ, Some(std::slice::from_raw_parts(t.as_ptr() as *const u8, t.len() * 2)));
+            let _ = RegCloseKey(k);
+        }
+    }
+    name
 }
 // design.txt: the design for all monitors, then one block per monitor that has its own.
 const kMonitor: &str = "monitor: ";
+pub fn lineOf(t: &WString, start: &str, from: usize) -> usize { // where a line begins that way. The same words can be in a text somebody wrote
+    let mut a = t.find(start, from);
+    while a != NPOS && a != 0 && t[a - 1] != b'\n' as u16 { a = t.find(start, a + 1); }
+    a
+}
 impl Designs {
     pub fn of(&self, monitor: &WString) -> &Design { self.own.get(monitor).unwrap_or(&self.all) }
     pub fn now(&self, monitor: &WString, exe: &WString) -> Design { // exe: of the window in use there, or empty
         let day = self.of(monitor);
         let all = &self.all;
-        let mut look: Option<&Design> = None;
+        let mut look: Option<Rc<Design>> = None;
         let mut app = false;
         if !exe.empty() && !all.appDesigns.empty() {
             for a in appLooks(&all.appDesigns) { if a.0 == *exe { look = lookNamed(&a.1); if look.is_some() { app = true; break; } } }
@@ -625,22 +711,23 @@ impl Designs {
         let hour = t.wHour as i32;
         let in_ = !all.nightDesign.empty() && all.nightFrom != all.nightTo && (if all.nightFrom < all.nightTo { hour >= all.nightFrom && hour < all.nightTo } else { hour >= all.nightFrom || hour < all.nightTo });
         if look.is_none() && in_ { look = lookNamed(&all.nightDesign); }
-        if look.is_none() && !in_ && all.daily != 0 {
+        if look.is_none() && !in_ && all.daily != 0 && all.dailyStart != 0 { look = randomDesign(all.daily); }
+        else if look.is_none() && !in_ && all.daily != 0 {
             static own: G<Vec<NamedDesign>> = G::new(Vec::new());
             static at: G<u64> = G::new(0);
             let tick = || unsafe { GetTickCount64() };
             if at.v() == 0 || tick() - at.v() > 30000 { at.set(tick()); own.set(savedDesigns()); }
             let ready = readyDesigns();
-            let mine: &'static [NamedDesign] = own.get();
+            let mine = own.get();
             let first = if all.daily == 2 { 0 } else { ready.len() };
             let n = first + if all.daily == 1 { 0 } else { mine.len() };
             if n != 0 {
                 let i = daysBetween(&SYSTEMTIME { wYear: 2020, wMonth: 1, wDay: 1, ..Default::default() }, &SYSTEMTIME { wYear: t.wYear, wMonth: t.wMonth, wDay: t.wDay, ..Default::default() }) as usize % n;
-                look = Some(if i < first { &ready[i].d } else { &mine[i - first].d });
+                look = Some(Rc::new(if i < first { ready[i].d.clone() } else { mine[i - first].d.clone() }));
             }
         }
         let Some(look) = look else { return day.clone() };
-        let mut d = dressed(look, day);
+        let mut d = dressed(&look, day);
         d.edge = day.edge; // windows should not have to move twice a day
         d.autoHide = day.autoHide;
         d.reserve = day.reserve;
@@ -655,30 +742,55 @@ impl Designs {
     pub fn edit(&mut self, monitor: &WString) -> &mut Design {
         if self.own.contains_key(monitor) { self.own.get_mut(monitor).unwrap() } else { &mut self.all }
     }
-    pub fn load(&mut self) {
-        let t = readText(dataDir() + "\\design.txt");
-        *self = Designs::default();
-        if t.empty() { // before 0.8 the few choices were in settings.txt
-            let all = &mut self.all;
-            let cfg = g_cfg.get();
-            all.labels = cfg.labels as i32;
-            all.group = cfg.group as i32;
-            all.autoHide = cfg.autoHide as i32;
-            setPart(all, Kind::Search, cfg.search);
-            setPart(all, Kind::TaskView, cfg.taskView);
-            setPart(all, Kind::Widgets, cfg.widgets);
-            setPart(all, Kind::Bell, cfg.bell);
-            if cfg.centre { std::mem::swap(&mut all.left, &mut all.centre); }
-            return;
-        }
+    // What the bars show: the design that is being tried out, but only while the window of the designer is there.
+    // Without it the saved one counts, so nothing stays if that window ends in a way nobody planned.
+    pub fn loadShown(&mut self) {
+        let t = if designerWindow().0.is_null() { Err(No::Missing) } else { readBytes(&previewFile(), true) };
+        if t == Err(No::Busy) { return; } // what they show stays
+        let t = t.map_or_else(|_| WString::new(), |b| wide(&b));
+        g_previewing.set(!t.empty());
+        if t.empty() { self.load(); } else { *self = Designs::parse(&t); }
+    }
+    pub fn savePreview(&self) -> bool {
+        let mut d = self.clone();
+        d.all.daily = 0; // these would show another design instead
+        d.all.nightDesign = WString::new();
+        d.all.appDesigns = WString::new();
+        writeText(previewFile(), d.text())
+    }
+    pub fn load(&mut self) -> bool { // false: the file is there but cannot be read, and what is here stays
+        *self = match keptRead("design.txt") { Kept::Busy => return false, Kept::Text(t) => Designs::parse(&t), _ => Designs::before() };
+        true
+    }
+    fn before() -> Designs { // up to 0.7 the few choices were in settings.txt
+        let mut d = Designs::default();
+        let (all, cfg) = (&mut d.all, g_cfg.get());
+        all.labels = cfg.labels as i32;
+        all.group = cfg.group as i32;
+        all.autoHide = cfg.autoHide as i32;
+        setPart(all, Kind::Search, cfg.search);
+        setPart(all, Kind::TaskView, cfg.taskView);
+        setPart(all, Kind::Widgets, cfg.widgets);
+        setPart(all, Kind::Bell, cfg.bell);
+        if cfg.centre { std::mem::swap(&mut all.left, &mut all.centre); }
+        d
+    }
+    pub fn parse(t: &WString) -> Designs {
+        let mut all = Designs::default();
         let mut a = 0;
         let mut monitor = WString::new();
+        // Up to 0.18 this was off unless somebody switched it on. A file from then that has it on for all bars but not for one means that one:
+        // since then only "off" is written, so such a line is never one of ours.
+        const kOne: &str = "desktopOne=";
+        let onThen = lineOf(&t.substrn(0, lineOf(t, kMonitor, 0)), "desktopOne=1", 0) != NPOS;
         while a != NPOS {
-            let b = t.find(kMonitor, a);
+            let b = lineOf(t, kMonitor, a);
             let mut d = Design::default();
-            if readDesign(&t.substrn(a, if b == NPOS { b } else { b - a }), &mut d) {
-                if monitor.empty() { self.all = d; }
-                else { self.own.insert(monitor.clone(), d); }
+            let one = t.substrn(a, if b == NPOS { b } else { b - a });
+            if readDesign(&one, &mut d) {
+                if onThen && !monitor.empty() && lineOf(&one, kOne, 0) == NPOS { d.desktopOne = 0; }
+                if monitor.empty() { all.all = d; }
+                else { all.own.insert(monitor.clone(), d); }
             }
             if b == NPOS { break; }
             let from = b + kMonitor.len();
@@ -686,13 +798,18 @@ impl Designs {
             monitor = t.substrn(from, if a == NPOS { a } else { a - from });
             while !monitor.empty() && monitor.back() <= b' ' as u16 { monitor.pop_back(); }
         }
+        all
     }
-    pub fn save(&self) -> bool {
+    pub fn text(&self) -> WString {
         let mut t = designText(&self.all);
-        for (id, d) in &self.own { t += w(kMonitor) + id + "\r\n" + designText(d); }
-        writeText(dataDir() + "\\design.txt", t)
+        for (id, d) in &self.own { t += w(kMonitor) + oneLine(id) + "\r\n" + designText(d); }
+        t
     }
+    pub fn save(&self) -> bool { keptWrite("design.txt", &self.text()) }
 }
+fn previewFile() -> WString { dataDir() + "\\preview.txt" }
+pub fn endPreview() { unsafe { let _ = DeleteFileW(&previewFile().h()); } }
+pub fn designerWindow() -> HWND { unsafe { FindWindowW(windows::core::w!("RustyBar.Designer"), None).unwrap_or_default() } }
 
 pub fn appsCentred(d: &Design) -> bool {
     for k in partsOf(&d.centre) { if k == Kind::Apps { return true; } }
@@ -763,6 +880,10 @@ fn readableOn(mut c: Color, back: Color) -> Color { // a colour that hardly show
     c
 }
 pub fn themeOf(d: &Design) -> Theme {
+    if let Some(k) = contrastNow() { // high contrast: only colours that somebody has chosen in Windows
+        let ref_ = |c: Color| COLORREF(c.GetR() as u32 | (c.GetG() as u32) << 8 | (c.GetB() as u32) << 16);
+        return Theme { bg: k.back, bg2: k.back, hover: k.tint(), active: k.tint(), text: k.text, dim: k.text, accent: k.mark, flash: k.tint(), border: k.text, line: k.text, badge: k.mark, textRef: ref_(k.text), light: contrastOf(k.back, Color::rgb(0, 0, 0)) > 4.5 };
+    }
     let light = d.mode == 2 || (d.mode == 0 && regDword("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize", "SystemUsesLightTheme", 0) != 0);
     let ac = regDword("Software\\Microsoft\\Windows\\DWM", "AccentColor", 0xFFD47800); // ABGR
     let accent = Color::rgb((ac & 255) as i32, (ac >> 8 & 255) as i32, (ac >> 16 & 255) as i32);
@@ -770,10 +891,10 @@ pub fn themeOf(d: &Design) -> Theme {
     let rgb = Color::rgb;
     let mut t = if light {
         Theme { bg: rgb(238, 238, 238), bg2: rgb(210, 214, 222), hover: argb(150, 255, 255, 255), active: argb(230, 255, 255, 255), text: rgb(27, 27, 27),
-                dim: argb(120, 90, 90, 90), accent, flash: argb(255, 244, 178, 102), border: argb(90, 128, 128, 128), badge: accent, textRef: COLORREF(0), light: true }
+                dim: argb(120, 90, 90, 90), accent, flash: argb(255, 244, 178, 102), border: argb(90, 128, 128, 128), line: argb(90, 128, 128, 128), badge: accent, textRef: COLORREF(0), light: true }
     } else {
         Theme { bg: rgb(32, 32, 32), bg2: rgb(52, 56, 70), hover: argb(22, 255, 255, 255), active: argb(38, 255, 255, 255), text: rgb(255, 255, 255),
-                dim: argb(140, 200, 200, 200), accent, flash: argb(255, 150, 84, 20), border: argb(90, 160, 160, 160), badge: accent, textRef: COLORREF(0), light: false }
+                dim: argb(140, 200, 200, 200), accent, flash: argb(255, 150, 84, 20), border: argb(90, 160, 160, 160), line: argb(90, 128, 128, 128), badge: accent, textRef: COLORREF(0), light: false }
     };
     if d.accent != 0 { t.badge = colourOf(d.accent); t.accent = t.badge; }
     if d.back != 0 { t.bg = colourOf(d.back | c(0xFF000000)); }

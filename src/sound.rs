@@ -2,6 +2,8 @@
 //! The panel for sound and network. mixer.rs does what it asks for.
 use crate::common::*;
 use windows::Win32::System::Com::CoTaskMemFree;
+use windows::Win32::UI::Accessibility::{ROLE_SYSTEM_CHECKBUTTON, ROLE_SYSTEM_PUSHBUTTON, ROLE_SYSTEM_RADIOBUTTON, ROLE_SYSTEM_SLIDER};
+use windows::Win32::UI::Input::KeyboardAndMouse::{VIRTUAL_KEY, VK_END, VK_HOME, VK_LEFT, VK_NEXT, VK_PRIOR, VK_RIGHT};
 use windows::Win32::UI::Shell::{IShellItem2, SHCreateItemFromParsingName};
 
 #[derive(Clone, Copy, PartialEq, Eq)] enum What { Head, Speaker, App_, Out, Link, Windows }
@@ -15,36 +17,41 @@ struct Row {
     glyph: u16,
 }
 impl Row { fn new(what: What, text: impl Ws, target: impl Ws) -> Self { Row { what, rc: rc(0, 0, 0, 0), text: text.ws(), target: target.ws(), volume: 0, muted: false, on: false, glyph: 0 } } }
-static g_rows: G<Vec<Row>> = G::new(Vec::new());
+static g_rows: List<Row> = List::new();
 static g_drag: G<i32> = G::new(-1); // the row whose slider the mouse holds
 
 fn px(v: i32) -> i32 { panelPx(v) }
 const kWide: i32 = 340;
 
 fn appName(exe: &WString) -> WString { // "Mozilla Firefox" rather than "firefox"
-    static known: G<BTreeMap<WString, WString>> = G::new(BTreeMap::new());
-    if let Some(it) = known.get().get(exe) { return it.clone(); }
-    let mut name = baseName(exe);
-    name = name.substrn(0, name.rfindc('.'));
-    for w in g_windows.get().iter() { if w.app.target == *exe && !w.title.empty() { name = w.title.clone(); } } // games often have no description
+    static known: G<BTreeMap<WString, WString>> = G::new(BTreeMap::new()); // empty: it has no description
+    let mut name = known.get().get(exe).cloned();
+    if name.is_none() { let d = description(exe); known.get().insert(exe.clone(), d.clone()); name = Some(d); }
+    if let Some(name) = name { if !name.empty() { return name; } }
+    // Games often have none, so their window says it. A title changes, so it is looked up each time.
+    for w in g_windows.all() { if w.app.target == *exe && !w.title.empty() { return w.title.clone(); } }
+    let name = baseName(exe);
+    name.substrn(0, name.rfindc('.'))
+}
+fn description(exe: &WString) -> WString {
+    let mut name = WString::new();
     unsafe {
         if let Ok(i) = SHCreateItemFromParsingName::<_, _, IShellItem2>(&exe.h(), None) {
             const description: PROPERTYKEY = PROPERTYKEY { fmtid: GUID::from_values(0x0cef7d53, 0xfa64, 0x11d1, [0xa2, 0x03, 0x00, 0x00, 0xf8, 0x1f, 0xed, 0xee]), pid: 3 };
             if let Ok(s) = i.GetString(&description) { if !s.is_null() { if *s.0 != 0 { name = WString::fromPtr(s.0); } CoTaskMemFree(Some(s.0 as *const _)); } }
         }
     }
-    known.get().insert(exe.clone(), name.clone());
     name
 }
 fn build() -> SIZE { // what is in the panel, and where
     let s = soundNow();
     let q = quickStatus();
-    g_rows.get().clear();
+    let rows = std::cell::RefCell::new(Vec::new()); // the list gets them all at once
     let (mut y, wide) = (px(10), px(kWide));
     let add = |y: &mut i32, mut r: Row, high: i32, col: i32, cols: i32| {
         let w = (wide - px(16)) / cols;
         r.rc = rc(px(8) + col * w, *y, px(8) + (col + 1) * w, *y + px(high));
-        g_rows.get().push(r);
+        rows.borrow_mut().push(r);
         if col == cols - 1 { *y += px(high); }
     };
     if s.volume >= 0 {
@@ -86,6 +93,7 @@ fn build() -> SIZE { // what is in the panel, and where
     let mut w = Row::new(What::Windows, tr("Windows' panel"), "");
     w.glyph = 0xE713;
     add(&mut y, w, 36, 1, 2);
+    g_rows.set(rows.take());
     sz(wide, y + px(8))
 }
 
@@ -95,24 +103,23 @@ fn track(r: &Row) -> RECT {
     rc(r.rc.left + px(50), mid - px(2), r.rc.right - px(50), mid + px(2))
 }
 fn slides(r: &Row) -> bool { r.what == What::Speaker || r.what == What::App_ }
-fn rowAt(p: POINT) -> i32 { g_rows.get().iter().position(|r| ptIn(&r.rc, p)).map_or(-1, |i| i as i32) }
+fn rowNo(i: i32) -> Option<Rc<Row>> { g_rows.at(usize::try_from(i).ok()?) }
+fn rowAt(p: POINT) -> i32 { g_rows.placeOf(|r| ptIn(&r.rc, p)).map_or(-1, |i| i as i32) }
 
 fn paint(g: &Graphics, c: &RECT) {
     let t = g_theme.v();
     let font = popupFont();
     let accent = SolidBrush::new(t.accent);
-    let edge = Pen::new(Color::argb(90, 128, 128, 128), 1);
+    let edge = Pen::new(g_theme.v().line, 1);
     let mouse = panelMouse();
     let over = if g_drag.v() >= 0 { g_drag.v() } else { rowAt(mouse) };
     let mut line = false;
-    let mut i = 0;
-    while i < g_rows.get().len() as i32 {
-        let r = g_rows.get()[i as usize].clone(); // a copy: the icon of an app comes from elsewhere
+    for (i, r) in g_rows.all().iter().enumerate() {
         if (r.what == What::Link || r.what == What::Windows) && !line {
             line = true;
             g.DrawLine(&edge, px(12), r.rc.top - px(5), c.right - px(12), r.rc.top - px(5));
         }
-        let hot = i == over;
+        let hot = i as i32 == over;
         if hot && !slides(&r) && r.what != What::Head { fillRound(g, &r.rc, px(5) as f32, t.hover); }
         let text = rc(r.rc.left + px(44), r.rc.top, r.rc.right - px(8), r.rc.bottom);
         if slides(&r) {
@@ -127,7 +134,7 @@ fn paint(g: &Graphics, c: &RECT) {
                 drawText(g, &r.text, &rc(k.left, r.rc.top + px(4), r.rc.right - px(8), r.rc.top + px(24)), &font, px(12) as f32, false, if r.muted { t.dim } else { t.text }, 0, false);
             }
             let (x, d) = (k.left + (k.right - k.left) * r.volume / 100, px(if hot { 8 } else { 7 }));
-            fillRound(g, &k, px(2) as f32, Color::argb(110, 128, 128, 128));
+            fillRound(g, &k, px(2) as f32, t.line);
             if x > k.left { fillRound(g, &rc(k.left, k.top, x, k.bottom), px(2) as f32, if r.muted { t.dim } else { t.accent }); }
             let knob = SolidBrush::new(if r.muted { t.dim } else { t.accent });
             g.FillEllipse(&knob, x - d, (k.top + k.bottom) / 2 - d, 2 * d, 2 * d);
@@ -143,40 +150,35 @@ fn paint(g: &Graphics, c: &RECT) {
             } else { panelGlyph(g, r.glyph, &ic, px(16) as f32, t.text); }
             drawText(g, &r.text, &text, &font, px(12) as f32, false, t.text, 0, false);
         }
-        i += 1;
     }
 }
 
 fn slide(row: i32, volume: i32) {
-    let r = &mut g_rows.get()[row as usize]; // nothing before panelPaint can change the rows
+    let Some(r) = rowNo(row) else { return }; // the rows can get fewer while the mouse holds one
     let volume = max(0, min(100, volume));
     if volume == r.volume && !r.muted { return; }
     let app = r.what == What::App_;
     if r.muted { soundSet(&SoundOrder { what: if app { SoundWhat::AppMute } else { SoundWhat::Mute }, target: r.target.clone(), value: 0 }); }
     soundSet(&SoundOrder { what: if app { SoundWhat::AppVolume } else { SoundWhat::Volume }, target: r.target.clone(), value: volume });
-    r.volume = volume;
-    r.muted = false;
+    g_rows.changeAt(row as usize, |r| { r.volume = volume; r.muted = false; });
     panelPaint();
 }
 fn slideTo(row: i32, x: i32) {
-    if row as usize >= g_rows.get().len() { return; } // the rows can get fewer while the mouse holds one; C++ reads past the end then
-    let k = track(&g_rows.get()[row as usize]); slide(row, mulDiv(x - k.left, 100, max(1, k.right - k.left)));
+    let Some(r) = rowNo(row) else { return };
+    let k = track(&r); slide(row, mulDiv(x - k.left, 100, max(1, k.right - k.left)));
 }
 
 fn down(p: POINT) {
     let i = rowAt(p);
-    if i < 0 || !slides(&g_rows.get()[i as usize]) { return; }
-    let ic = iconRect(&g_rows.get()[i as usize]);
-    if ptIn(&ic, p) { return; }
+    let Some(r) = rowNo(i) else { return };
+    if !slides(&r) || ptIn(&iconRect(&r), p) { return; }
     g_drag.set(i);
     slideTo(i, p.x);
 }
 fn move_(p: POINT) { if g_drag.v() >= 0 { slideTo(g_drag.v(), p.x); } }
 fn up(p: POINT) {
     if g_drag.v() >= 0 { g_drag.set(-1); return; }
-    let i = rowAt(p);
-    if i < 0 { return; }
-    let r = g_rows.get()[i as usize].clone();
+    let Some(r) = rowNo(rowAt(p)) else { return };
     if slides(&r) { soundSet(&SoundOrder { what: if r.what == What::App_ { SoundWhat::AppMute } else { SoundWhat::Mute }, target: r.target.clone(), value: !r.muted as i32 }); panelPlace(); }
     else if r.what == What::Out { if !r.on { soundSet(&SoundOrder { what: SoundWhat::Output, target: r.target.clone(), value: 0 }); } panelPlace(); }
     else if r.what == What::Link || r.what == What::Windows {
@@ -188,9 +190,32 @@ fn up(p: POINT) {
 }
 fn wheel(p: POINT, steps: i32) {
     let mut i = rowAt(p);
-    if i < 0 || !slides(&g_rows.get()[i as usize]) { i = 0; }
-    if g_drag.v() < 0 && !g_rows.get().is_empty() && slides(&g_rows.get()[i as usize]) { slide(i, g_rows.get()[i as usize].volume + 2 * steps); }
+    if !rowNo(i).is_some_and(|r| slides(&r)) { i = 0; }
+    if let Some(r) = rowNo(i) { if g_drag.v() < 0 && slides(&r) { slide(i, r.volume + 2 * steps); } }
 }
 fn open(h: HWND) { soundWatch(h); } // the first answer shows the panel
 fn close() { soundWatch(HWND::default()); g_drag.set(-1); }
-pub static kSoundPanel: PanelKind = PanelKind { open: Some(open), close: Some(close), build: Some(build), paint: Some(paint), down: Some(down), move_: Some(move_), up: Some(up), wheel: Some(wheel) };
+/// The rows as the keyboard goes through them. With a slider there are two: its button for silence, and itself (true)
+fn spots() -> Vec<(usize, bool)> { g_rows.all().iter().enumerate().flat_map(|(i, r)| if slides(r) { vec![(i, false), (i, true)] } else { vec![(i, false)] }).collect() }
+fn parts() -> Vec<Told> {
+    spots().into_iter().filter_map(|(i, slider)| rowNo(i as i32).map(|r| (r, slider))).map(|(r, slider)| {
+        let r = &*r;
+        let name = if r.what == What::Speaker { tr("Volume") } else { r.text.clone() };
+        if slider {
+            let k = track(r);
+            return Told { rc: rc(k.left - px(10), k.top - px(8), r.rc.right - px(4), k.bottom + px(8)), role: ROLE_SYSTEM_SLIDER, state: ABLE, name, value: ws!("{}%", r.volume), ..Told::default() };
+        }
+        if r.what == What::Head { return toldWords(&r.rc, name); }
+        let mut t = Told { rc: r.rc, role: ROLE_SYSTEM_PUSHBUTTON, state: ABLE, name, does: "Press", ..Told::default() };
+        if slides(r) { t.rc = iconRect(r); t.role = ROLE_SYSTEM_CHECKBUTTON; t.name = tr1("Mute: %1", &t.name); if r.muted { t.state |= STATE_SYSTEM_CHECKED; } }
+        if r.what == What::Out { t.role = ROLE_SYSTEM_RADIOBUTTON; t.does = "Choose"; if r.on { t.state |= STATE_SYSTEM_CHECKED; } }
+        t
+    }).collect()
+}
+fn key(i: i32, key: VIRTUAL_KEY) -> bool {
+    let Some(&(row, true)) = spots().get(i as usize) else { return false };
+    let Some(now) = rowNo(row as i32).map(|r| r.volume) else { return false };
+    slide(row as i32, match key { VK_LEFT => now - 2, VK_RIGHT => now + 2, VK_NEXT => now - 10, VK_PRIOR => now + 10, VK_HOME => 0, VK_END => 100, _ => return false });
+    true
+}
+pub static kSoundPanel: PanelKind = PanelKind { name: "Sound", parts, key, open: Some(open), close: Some(close), build: Some(build), paint: Some(paint), down: Some(down), move_: Some(move_), up: Some(up), wheel: Some(wheel) };
