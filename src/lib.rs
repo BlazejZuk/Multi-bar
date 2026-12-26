@@ -27,6 +27,7 @@ pub mod launch;
 pub mod media;
 pub mod mixer;
 pub mod motion;
+pub mod notes;
 pub mod notify;
 pub mod oldname;
 pub mod own;

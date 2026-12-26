@@ -29,7 +29,9 @@ taskbar back if the first one crashes.
 - Drag a file onto a button: open it with that app, on this monitor. Rest on the button of an open window
   first to bring it forward and drop the file inside. Drag a program or shortcut to a bar: pin it there.
 - Previews of apps that play music or video have previous, play and next buttons.
-- The bell counts notifications that arrived since you last opened the notification centre.
+- The bell counts notifications that arrived since you last opened them. Windows shows its notification centre on the
+  main monitor only, so the bell of the other bars opens a list of its own there: scroll for older ones, click one to
+  go to its app. Removing them, or answering, works in Windows' own; there is a link to it.
 - Apps opened from the desktop open on the monitor where you clicked. A file that opens in a window you already have,
   such as a PDF in the browser, brings that window along (RustyBar settings > Behaviour can switch that off).
 - Right-click a button > Always open on this monitor: new windows of that app go there however you start it. Only a
@@ -107,8 +109,9 @@ Manager and run `RustyBar.exe --restore`; restart the PC.
 - Blur needs Windows' own "Transparency effects" (Settings > Personalization > Colors). Without them the bar is
   see-through without blur.
 - The bell and the badges of Microsoft Store apps read the database in which Windows keeps notifications.
-  RustyBar opens it read-only and counts; it never looks at what a notification says. Windows does not
-  document this file, so an update could end it. The bell then stays, without a number.
+  RustyBar opens it read-only and counts. It reads what they say only while you have its own list open on
+  another monitor, and keeps and logs none of it. Windows does not document this file, so an update could end it. The
+  bell then stays, without a number, and opens Windows' notifications on the main monitor.
 - Buttons that an app adds to its own preview for anything but media do not show.
 - Windows does not let a normal program move windows that run as administrator, and while such a window
   is in front the Windows key opens Start on the main monitor.

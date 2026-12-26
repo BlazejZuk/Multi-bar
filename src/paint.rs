@@ -9,6 +9,7 @@ pub fn clear(&mut self, width: i32, height: i32) {
     self.w = max(1, width);
     self.h = max(1, height);
     self.at = 0;
+    self.every = true;
     self.busy_ = false;
     self.frames = vec![Frame { px: vec![0; self.w as usize * self.h as usize], delay: 200 }];
 }
@@ -34,6 +35,7 @@ pub fn keep(&self) -> WString { if self.empty() { WString::new() } else { keepPi
 /// after this one
 pub fn addFrame(&mut self, copy: bool) {
     if self.frames.len() as i32 >= kMostDrawn || self.busy_ { return; }
+    self.every = false; // from now on each picture is drawn by itself
     let mut f = self.frames[self.at as usize].clone();
     if !copy { f.px.fill(0); }
     self.at += 1;
@@ -57,7 +59,8 @@ pub fn down(&mut self, ink: &Ink, p: Point2) {
     self.from_ = p;
     self.last_ = p;
     self.was_.clone_from(&self.frames[self.at as usize].px);
-    if self.ink_.tool == Tool::Fill { self.fill(p); return; }
+    self.printed_.clear();
+    if self.ink_.tool == Tool::Fill { self.fill(p); self.touched_ = rc(0, 0, self.w, self.h); self.spread(); return; }
     self.clearMask();
     self.touched_ = RECT::default();
     self.busy_ = true;
@@ -95,7 +98,7 @@ pub fn move_(&mut self, mut p: Point2, straight: bool) {
     if self.ink_.tool == Tool::Line { self.cover(from_, p); } else { self.outline(from_, p); }
     self.lay(old);
 }
-pub fn up(&mut self) { self.busy_ = false; }
+pub fn up(&mut self) { if self.busy_ { self.busy_ = false; self.spread(); } }
 pub fn cancel(&mut self) { if self.busy_ { self.frames[self.at as usize].px.clone_from(&self.was_); self.busy_ = false; } }
 }
 
@@ -239,8 +242,22 @@ fn lay(&mut self, q: RECT) {
         }
     }
 }
+/// A finished stroke onto all the other pictures as well: on one of many it would only flash up once a round.
+fn spread(&mut self) {
+    if !self.every || self.frames.len() < 2 { return; }
+    let (at, printed, q) = (self.at, std::mem::take(&mut self.printed_), self.touched_);
+    for i in 0..self.frames.len() as i32 {
+        if i == at { continue; }
+        self.at = i;
+        if self.prints() { for &p in &printed { self.print(p); } }
+        else { self.was_.clone_from(&self.frames[i as usize].px); self.lay(q); }
+    }
+    self.at = at;
+    self.printed_.clear();
+}
 fn print(&mut self, p: Point2) {
     if self.stamp.is_empty() || self.stampW <= 0 || self.stampH <= 0 { return; }
+    self.printed_.push(p);
     self.printOne(p);
     if self.ink_.mirror { self.printOne(self.other(p)); }
 }
@@ -387,6 +404,7 @@ pub fn animate(&mut self, how: Life) -> bool {
     }
     self.frames = out;
     self.at = 0;
+    self.every = true;
     true
 }
 }

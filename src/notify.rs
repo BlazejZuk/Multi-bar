@@ -1,7 +1,8 @@
 //! Port of src/notify.cpp
 //! New notifications for the bell, and the badges of Microsoft Store apps. Windows only tells
 //! packaged apps about these, but it keeps them in a small database in the user's own folder.
-//! We open that read-only every two seconds and never look at what a notification says.
+//! We open that read-only every two seconds and only count. What they say is read when somebody opens our own
+//! list of them (notes.rs).
 use crate::common::*;
 use std::ffi::{c_char, c_void};
 use std::ptr::null_mut;
@@ -119,41 +120,109 @@ fn databaseState(exact: &mut bool) -> WString {
     s
 }
 
-pub fn readNotifications(since: u64, state: &mut NotifyState, badges: &mut Vec<(WString, WString)>) -> bool {
+/// Reads from the database; false: it could not be opened
+unsafe fn withDatabase(f: impl FnOnce(&Sqlite, *mut c_void) -> bool) -> bool {
     static q_: OnceLock<Option<Sqlite>> = OnceLock::new();
-    let q = q_.get_or_init(Sqlite::load);
     let file = databaseFile();
-    let Some(q) = q else { return false };
+    let Some(q) = q_.get_or_init(Sqlite::load) else { return false };
     if file.empty() { return false; }
-    unsafe {
-        let mut u8_ = vec![0u8; file.size() * 3 + 1];
-        WideCharToMultiByte(CP_UTF8, 0, &file.z(), Some(&mut u8_), PCSTR::null(), None);
-        let mut db = null_mut();
-        let mut done = (q.open)(u8_.as_ptr() as *const c_char, &mut db, 1 /* read only */, std::ptr::null()) == 0;
-        if done {
-            (q.timeout)(db, 200);
-            let mut st = null_mut();
-            done = (q.prepare)(db, c"SELECT COUNT(*) FROM Notification WHERE Type='toast' AND ArrivalTime>?1 AND (ExpiryTime=0 OR ExpiryTime>?2)".as_ptr(),
-                               -1, &mut st, null_mut()) == 0;
-            if done {
-                (q.bindInt)(st, 1, since as i64);
-                (q.bindInt)(st, 2, nowTime() as i64);
-                done = (q.step)(st) == 100;
-                if done { state.fresh = (q.columnInt)(st, 0) as i32; }
-            }
-            (q.finalize)(st);
-            st = null_mut();
-            if done && (q.prepare)(db, c"SELECT h.PrimaryId, n.Payload FROM Notification n JOIN NotificationHandler h ON n.HandlerId=h.RecordId \
-                                         WHERE n.Type='badge' AND (n.ExpiryTime=0 OR n.ExpiryTime>?1) ORDER BY n.ArrivalTime".as_ptr(), -1, &mut st, null_mut()) == 0 {
-                (q.bindInt)(st, 1, nowTime() as i64);
-                while (q.step)(st) == 100 { badges.push((lower(wide(&q.text(st, 0))), badgeOf(&q.text(st, 1)))); }
-            }
-            (q.finalize)(st);
-        }
-        (q.close)(db);
-        state.known = done;
-        done
+    let mut u8_ = vec![0u8; file.size() * 3 + 1];
+    WideCharToMultiByte(CP_UTF8, 0, &file.z(), Some(&mut u8_), PCSTR::null(), None);
+    let mut db = null_mut();
+    let mut done = (q.open)(u8_.as_ptr() as *const c_char, &mut db, 1 /* read only */, std::ptr::null()) == 0;
+    if done {
+        (q.timeout)(db, 200);
+        done = f(q, db);
     }
+    (q.close)(db);
+    done
+}
+
+/// The texts of a notification: <toast><visual><binding><text>Title</text><text>More</text>...
+pub fn toastTexts(xml: &[u8]) -> Vec<WString> {
+    let x = if xml.len() > 1 && (xml[1] == 0 || xml[..2] == [0xFF, 0xFE]) { WString(xml.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect()) } else { wide(xml) };
+    let mut v = Vec::new();
+    let mut at = 0;
+    loop {
+        let a = x.find("<text", at);
+        if a == NPOS { break; }
+        let end = x.findc('>', a);
+        if end == NPOS { break; }
+        at = end + 1;
+        let tag = x.substrn(a, end - a);
+        if tag.get(5).is_some_and(|&c| c != b' ' as u16 && c != b'/' as u16 && c > 32) || tag.last() == Some(&(b'/' as u16)) { continue; }
+        let close = x.find("</text", at);
+        if close == NPOS { break; }
+        if tag.find("placement", 0) == NPOS { // otherwise a line about where it is from
+            let t = unescaped(&x.substrn(at, close - at));
+            if !t.empty() { v.push(t); }
+        }
+        at = close;
+    }
+    v
+}
+fn unescaped(t: &WString) -> WString { // on one line, without &amp; and the like
+    let s = String::from_utf16_lossy(t);
+    let s = s.trim().strip_prefix("<![CDATA[").and_then(|s| s.strip_suffix("]]>")).map(str::to_string).unwrap_or_else(|| {
+        let (mut out, mut rest) = (String::new(), &s[..]);
+        while let Some(p) = rest.find('&') {
+            out += &rest[..p];
+            rest = &rest[p + 1..];
+            let Some(e) = rest.find(';').filter(|&e| e < 10) else { out.push('&'); continue };
+            let number = |n: &str| if let Some(h) = n.strip_prefix(['x', 'X']) { u32::from_str_radix(h, 16).ok() } else { n.parse().ok() };
+            let c = match &rest[..e] { "amp" => Some('&'), "lt" => Some('<'), "gt" => Some('>'), "quot" => Some('"'), "apos" => Some('\''), n => n.strip_prefix('#').and_then(number).and_then(char::from_u32) };
+            match c { Some(c) => { out.push(c); rest = &rest[e + 1..]; } None => out.push('&') }
+        }
+        out + rest
+    });
+    w(&s.split_whitespace().collect::<Vec<_>>().join(" "))
+}
+/// The notifications that wait, newest first. None: they cannot be read
+pub fn readNotes() -> Option<Vec<Note>> {
+    let mut v = Vec::new();
+    let ok = unsafe { withDatabase(|q, db| {
+        let mut st = null_mut();
+        let ok = (q.prepare)(db, c"SELECT h.PrimaryId, n.Payload, n.ArrivalTime FROM Notification n JOIN NotificationHandler h ON n.HandlerId=h.RecordId \
+                                   WHERE n.Type='toast' AND (n.ExpiryTime=0 OR n.ExpiryTime>?1) ORDER BY n.ArrivalTime DESC LIMIT 50".as_ptr(), -1, &mut st, null_mut()) == 0;
+        if ok {
+            (q.bindInt)(st, 1, nowTime() as i64);
+            while (q.step)(st) == 100 {
+                let mut n = Note { from: wide(&q.text(st, 0)), at: (q.columnInt)(st, 2) as u64, ..Default::default() };
+                n.app.aumid = n.from.clone();
+                let mut t = toastTexts(&q.text(st, 1)).into_iter();
+                n.title = t.next().unwrap_or_default();
+                n.text = t.fold(WString::new(), |a, b| if a.empty() { b } else { a + " " + b });
+                v.push(n);
+            }
+        }
+        (q.finalize)(st);
+        ok
+    }) };
+    ok.then_some(v)
+}
+
+pub fn readNotifications(since: u64, state: &mut NotifyState, badges: &mut Vec<(WString, WString)>) -> bool {
+    state.known = unsafe { withDatabase(|q, db| {
+        let mut st = null_mut();
+        let mut done = (q.prepare)(db, c"SELECT COUNT(*) FROM Notification WHERE Type='toast' AND ArrivalTime>?1 AND (ExpiryTime=0 OR ExpiryTime>?2)".as_ptr(),
+                                   -1, &mut st, null_mut()) == 0;
+        if done {
+            (q.bindInt)(st, 1, since as i64);
+            (q.bindInt)(st, 2, nowTime() as i64);
+            done = (q.step)(st) == 100;
+            if done { state.fresh = (q.columnInt)(st, 0) as i32; }
+        }
+        (q.finalize)(st);
+        st = null_mut();
+        if done && (q.prepare)(db, c"SELECT h.PrimaryId, n.Payload FROM Notification n JOIN NotificationHandler h ON n.HandlerId=h.RecordId \
+                                     WHERE n.Type='badge' AND (n.ExpiryTime=0 OR n.ExpiryTime>?1) ORDER BY n.ArrivalTime".as_ptr(), -1, &mut st, null_mut()) == 0 {
+            (q.bindInt)(st, 1, nowTime() as i64);
+            while (q.step)(st) == 100 { badges.push((lower(wide(&q.text(st, 0))), badgeOf(&q.text(st, 1)))); }
+        }
+        (q.finalize)(st);
+        done
+    }) };
+    state.known
 }
 
 pub fn notifyStart() {

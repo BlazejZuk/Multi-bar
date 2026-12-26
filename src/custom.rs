@@ -321,8 +321,9 @@ fn preparePaper() {
         let drawing = g_d.get().drawing.clone();
         if g_made.get().contains(g_paperIs.get()) && g_made.get().contains(&drawing) { g_steps.get().insert(g_paperIs.get().clone()); g_steps.get().remove(&drawing); }
         let paper = g_paper.get();
-        let (w, h) = (paper.w, paper.h);
+        let (w, h, every) = (paper.w, paper.h, paper.every);
         paper.load(&drawing, w, h);
+        if g_made.get().contains(&drawing) { paper.every = every; }
         paper.at = min(at, paper.frames.len() as i32 - 1);
         g_paperIs.set(drawing);
     }
@@ -713,6 +714,8 @@ pub fn customPage(r: &RECT, mut y: i32) -> i32 {
         if *g_active.get() == "paperTime" && g_in.get().released { for f in g_paper.get().frames.iter_mut() { f.delay = each.v(); } changed = true; }
         let v = flip(&mut x, y, line, "See the one before", g_onion.v());
         g_onion.set(v);
+        let v = flip(&mut x, y, line, "Draw on all", g_paper.get().every);
+        g_paper.get().every = v;
     }
     y += line + gap;
     x = r.left;
