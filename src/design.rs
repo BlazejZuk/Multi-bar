@@ -613,12 +613,12 @@ pub fn appLooks(t: &WString) -> Vec<(WString, WString)> {
 }
 // The look with that name, or none. Files are read again now and then: this is asked for every two seconds.
 // What it returns holds until the next call, as in C++.
+static g_namedAt: G<u64> = G::new(0);
 fn lookNamed(name: &WString) -> Option<&'static Design> {
     static all: G<BTreeMap<WString, Design>> = G::new(BTreeMap::new());
-    static at: G<u64> = G::new(0);
     let tick = || unsafe { GetTickCount64() };
-    if all.get().is_empty() || tick() - at.v() > 30000 {
-        at.set(tick());
+    if all.get().is_empty() || tick() - g_namedAt.v() > 30000 {
+        g_namedAt.set(tick());
         all.get().clear();
         for d in savedDesigns() { all.get().insert(d.name, d.d); }
         for d in readyDesigns() { all.get().insert(d.name.clone(), d.d.clone()); }
@@ -630,7 +630,7 @@ fn lookNamed(name: &WString) -> Option<&'static Design> {
 // since the start would not do: after shutting down with "fast startup" it goes on counting.
 fn sessionKey() -> WString { w("Software\\") + APP_NAME + if unsafe { GetEnvironmentVariableW(windows::core::w!("RUSTYBAR_HOME"), None) } != 0 { ".TestSession" } else { ".Session" } }
 static g_random: G<(i32, WString)> = G::new((0, WString::new())); // which kind of designs, and the one that was picked
-pub fn randomForget() { g_random.set((0, WString::new())); } // look it up again: the settings can have picked another
+pub fn looksForget() { g_random.set((0, WString::new())); g_namedAt.set(0); } // look them up again: the settings can have picked another, or saved one
 fn randomDesign(kind: i32) -> Option<&'static Design> {
     if g_random.get().0 != kind {
         let mut buf = [0u16; 200];
@@ -653,6 +653,7 @@ pub fn randomPick(kind: i32) -> WString { // returns its name; empty when there 
     let chance = std::collections::hash_map::RandomState::new().build_hasher().finish() as usize;
     let name = if names.is_empty() { WString::new() } else { names.swap_remove(chance % names.len()) };
     g_random.set((kind, name.clone()));
+    g_namedAt.set(0); // it can be a new one
     if name.empty() { return name; }
     writeText(&file, &name);
     let t = (ws!("{}=", kind) + &name).z();
@@ -667,6 +668,11 @@ pub fn randomPick(kind: i32) -> WString { // returns its name; empty when there 
 }
 // design.txt: the design for all monitors, then one block per monitor that has its own.
 const kMonitor: &str = "monitor: ";
+pub fn lineOf(t: &WString, start: &str, from: usize) -> usize { // where a line begins that way. The same words can be in a text somebody wrote
+    let mut a = t.find(start, from);
+    while a != NPOS && a != 0 && t[a - 1] != b'\n' as u16 { a = t.find(start, a + 1); }
+    a
+}
 impl Designs {
     pub fn of(&self, monitor: &WString) -> &Design { self.own.get(monitor).unwrap_or(&self.all) }
     pub fn now(&self, monitor: &WString, exe: &WString) -> Design { // exe: of the window in use there, or empty
@@ -745,7 +751,7 @@ impl Designs {
         let mut a = 0;
         let mut monitor = WString::new();
         while a != NPOS {
-            let b = t.find(kMonitor, a);
+            let b = lineOf(t, kMonitor, a);
             let mut d = Design::default();
             if readDesign(&t.substrn(a, if b == NPOS { b } else { b - a }), &mut d) {
                 if monitor.empty() { self.all = d; }

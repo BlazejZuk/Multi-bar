@@ -503,10 +503,10 @@ fn restore(t: &WString) -> bool { // only the files we know, and only through th
     if !t.starts(kAllHead) && !t.starts(kOldAllHead) { return false; }
     for f in kKept {
         let head = w(kPart) + f + "\r\n";
-        let mut a = t.find(&head, 0);
+        let mut a = lineOf(t, &head.text(), 0);
         if a == NPOS { continue; }
         a += head.size();
-        let b = t.find(kPart, a);
+        let b = lineOf(t, kPart, a);
         writeText(dataDir() + "\\" + f, t.substrn(a, if b == NPOS { b } else { b - a }));
     }
     rulesLoad();
@@ -555,8 +555,8 @@ pub fn generalPage(r: &RECT, y: i32) -> i32 {
         g_later.set(Some(Box::new(|| {
             let mut p = tr("My settings.rustybarset");
             if !pickFile(g_wnd.v(), true, kKinds, "rustybarset", &mut p) { return; }
-            let mut pictures = picturesOf(&g_edit.get().all);
-            for m in g_edit.get().own.values() {
+            let mut pictures = picturesOf(&g_saved.get().all); // of the design in the file, not of one that is only tried out
+            for m in g_saved.get().own.values() {
                 for n in picturesOf(m) { if !pictures.contains(&n) { pictures.push(n); } }
             }
             note(if savePackage(&p, &everything(), &pictures) { "Saved." } else { "The file could not be saved." });
