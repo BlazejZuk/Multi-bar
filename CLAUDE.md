@@ -6,6 +6,9 @@ Windows is the only target. Linux is just where Claude compiles and tests it.
 
 - Build: `cargo build --release` (MSVC toolchain, `+crt-static`). `src/base.rs` stands for std::wstring and globals (`G<T>`: never keep a reference
   into a global across a call that pumps messages), `src/gdip.rs` for the GDI+ classes, `common.rs`, `design_h.rs` and `ui_h.rs` for the headers.
+- GitHub (`.github/workflows/checks.yml`) builds every pull request on Windows and runs Clippy, `cargo test` and `test/texts.py`; strangers can send one, so it stays without
+  secrets and with read-only rights. `rust-toolchain.toml` fixes the version of Rust. Quick tests go into `tests/`; one that touches settings sets `RUSTYBAR_HOME` first, as `tests/quick.rs` does.
+  On Linux: `cargo clippy --target x86_64-pc-windows-gnu --all-targets -- -D warnings`; `cargo test --target x86_64-pc-windows-gnu --no-run` and start the exe it names under Wine.
 - Test: `apt install wine wine64 openbox xvfb imagemagick xdotool`, `test/setup.sh` (two fake monitors), copy
   `test/testapp.exe` into the prefix as `C:\t\{left,right,jumpy,solo}.exe`, then `test/all.sh`, or
   `test/run.sh`; `D=:9 PFX=/tmp/wp6 test/features.sh` covers 0.7's additions (`test/part.sh` runs a stretch of it); `WINBAR=1 D=:8 PFX=/tmp/wp5 test/run.sh` also

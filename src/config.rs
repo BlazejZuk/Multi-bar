@@ -3,7 +3,6 @@ use crate::common::*;
 use windows::Win32::Globalization::{MultiByteToWideChar, WideCharToMultiByte, CP_UTF8, MULTI_BYTE_TO_WIDE_CHAR_FLAGS};
 use windows::Win32::Storage::FileSystem::*;
 use windows::Win32::System::Registry::{RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW, HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_SZ};
-use windows::Win32::System::Threading::Sleep;
 use windows::Win32::UI::Shell::FOLDERID_RoamingAppData;
 
 extern "C" { fn wcstoull(t: *const u16, end: *mut *mut u16, base: i32) -> u64; } // the C runtime's own: its spaces, digits and limits

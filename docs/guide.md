@@ -3,9 +3,11 @@
 A separate taskbar for every monitor, for Windows 11 only. Each bar has its own pinned apps and lists only
 the windows on its monitor. Apps open on the monitor whose bar you used.
 
-It hides the Windows taskbar while it runs and shows it again when it exits. It changes no Windows
-settings. A second, idle copy of RustyBar (you will see two in Task Manager) looks after the first one: if it
-crashes, the Windows taskbar comes back at once and your bars a moment later.
+It hides the Windows taskbar while it runs and shows it again when it exits. It does not change how
+Windows is set up. A few small things it does write outside its own folder: "Start with Windows", if you switch that on; the sound
+output, if you pick another one on a bar; the place where Task Manager remembers its window, when you open it from a bar; and which
+random design this session has, a note that Windows drops when you sign out. A second, idle copy of RustyBar (you will see two in Task Manager) looks after
+the first one: if it crashes, the Windows taskbar comes back at once and your bars a moment later.
 
 ## Using it
 - Click a pin: open the app on this monitor. Middle-click: open another window here.

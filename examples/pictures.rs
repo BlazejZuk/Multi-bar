@@ -3,15 +3,9 @@
 //! pictures.exe <folder> [file...]: one line for each file, and <folder>\pictures.png with all of them.
 //! It is its own helper process, as RustyBar.exe is for the designer.
 #![allow(non_snake_case, non_upper_case_globals)]
-use rb::app::*;
 use rb::canvas::*;
 use rb::common::*;
-use rb::design::*;
-use rb::design_h::*;
-use rb::motion::*;
-use rb::pictures::*;
-use rb::render::*;
-use rb::{gdip, util::*, ws};
+use rb::{gdip, ws};
 use std::cell::Cell;
 use std::rc::Rc;
 use windows::core::GUID;
@@ -327,7 +321,7 @@ fn main() {
         let pack = &args[1] + "\\pack.rustybar";
         let t = designText(&d);
         let mut other = WString::new();
-        let saved = savePackage(&pack, &t, &[good.clone()]);
+        let saved = savePackage(&pack, &t, std::slice::from_ref(&good));
         unsafe { let _ = DeleteFileW(&file.h()); }
         let mut n = Design::default();
         let opened = openPackage(&pack, &mut other) && readDesign(&other, &mut n);
