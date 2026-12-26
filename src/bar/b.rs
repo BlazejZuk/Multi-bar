@@ -842,11 +842,12 @@ pub fn barsSync() {
 }
 pub fn barsDesignChanged() {
     languageLoad();
-    g_designs.get().load();
+    g_designs.get().loadShown();
     loadTheme();
     barsSync();
     barsRepaint();
 }
+pub fn barsPreviewCheck() { if g_previewing.v() && designerWindow().0.is_null() { logf!("the designer is gone, its preview ends"); endPreview(); barsDesignChanged(); } }
 pub fn openDesigner(monitor: &WString, settings: bool) {
     let mut exe = [0u16; MAX_PATH as usize];
     unsafe { GetModuleFileNameW(None, &mut exe); }

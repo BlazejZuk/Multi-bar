@@ -348,6 +348,8 @@ pub fn tellBars() {
 pub(super) fn apply(quiet: bool) {
     if !g_edit.get().save() { note("The design could not be saved."); return; }
     g_saved.set(g_edit.get().clone());
+    g_live.set(false);
+    endPreview();
     let w = !barsWindow().0.is_null();
     tellBars();
     let saved = g_saved.get();
@@ -363,22 +365,50 @@ pub(super) fn putDesign() { // a monitor gets a design of its own with its first
     if g_target.get().empty() { e.all = g_d.get().clone(); }
     else if e.own.contains_key(g_target.get()) || !same(g_d.get(), &e.all) { e.own.insert(g_target.get().clone(), g_d.get().clone()); }
 }
+// The preview: the bars show what is being designed, and nothing is saved. Switched off, or without this window, they go back.
+fn sendPreview() {
+    if !g_edit.get().savePreview() { note("The preview could not be shown."); g_live.set(false); }
+    tellBars();
+}
+pub fn setPreview(on: bool) {
+    putDesign();
+    g_live.set(on);
+    if on { sendPreview(); note("Your bars show this design until you stop the preview."); }
+    else { endPreview(); tellBars(); note("Your bars have their previous design again."); }
+}
+// The bars changed something themselves, from their menu
+pub(super) fn takeChanges() {
+    let mut now = Designs::default();
+    now.load();
+    if sameAll(&now, g_saved.get()) { return; }
+    putDesign();
+    let was = g_saved.get().clone();
+    g_edit.set(brought(&was, &now, g_edit.get()));
+    g_done.set(brought(&was, &now, g_done.get()));
+    g_saved.set(now);
+    take();
+    if g_live.v() { sendPreview(); }
+}
 // Outside the designer a change counts at once, but only that change: a design somebody is still trying out
 // stays where it is. What differs between the first two is brought over to what is saved.
 fn carry(from: &Designs, to: &Designs) {
-    let differs = |f: &Field, a: &Design, b: &Design| -> bool { if let Some(n) = f.num { a.num(n) != b.num(n) } else if let Some(s) = f.str { a.txt(s) != b.txt(s) } else { false } };
-    let copy = |f: &Field, a: &mut Design, b: &Design| { if let Some(n) = f.num { *a.numMut(n) = b.num(n); } else if let Some(s) = f.str { *a.txtMut(s) = b.txt(s).clone(); } };
-    let mut next = g_saved.get().clone();
-    for f in designFields() { if differs(f, &from.all, &to.all) { copy(f, &mut next.all, &to.all); } }
-    for (id, m) in &to.own {
-        let d = next.own.entry(id.clone()).or_insert_with(|| g_saved.get().all.clone());
-        for f in designFields() { if differs(f, from.of(id), m) { copy(f, d, m); } }
-    }
-    for id in from.own.keys() { if !to.own.contains_key(id) { next.own.remove(id); } }
+    let next = brought(from, to, g_saved.get());
     if sameAll(&next, g_saved.get()) { return; }
     if !next.save() { note("The settings could not be saved."); return; }
     g_saved.set(next);
     tellBars();
+}
+fn brought(from: &Designs, to: &Designs, into: &Designs) -> Designs {
+    let differs = |f: &Field, a: &Design, b: &Design| -> bool { if let Some(n) = f.num { a.num(n) != b.num(n) } else if let Some(s) = f.str { a.txt(s) != b.txt(s) } else { false } };
+    let copy = |f: &Field, a: &mut Design, b: &Design| { if let Some(n) = f.num { *a.numMut(n) = b.num(n); } else if let Some(s) = f.str { *a.txtMut(s) = b.txt(s).clone(); } };
+    let mut next = into.clone();
+    for f in designFields() { if differs(f, &from.all, &to.all) { copy(f, &mut next.all, &to.all); } }
+    for (id, m) in &to.own {
+        let d = next.own.entry(id.clone()).or_insert_with(|| into.all.clone());
+        for f in designFields() { if differs(f, from.of(id), m) { copy(f, d, m); } }
+    }
+    for id in from.own.keys() { if !to.own.contains_key(id) { next.own.remove(id); } }
+    next
 }
 pub fn commit() { // one undo step per finished change
     putDesign();
@@ -394,13 +424,14 @@ pub fn commit() { // one undo step per finished change
             }
         }
     }
-    if !design && !g_live.v() { carry(g_done.get(), g_edit.get()); }
+    if !design { carry(g_done.get(), g_edit.get()); }
     g_again.set(true); // what the page says about it was drawn before
     g_undo.get().push(g_done.get().clone());
     if g_undo.get().len() > 200 { g_undo.get().remove(0); }
     g_redo.get().clear();
     g_done.set(g_edit.get().clone());
-    if g_live.v() { apply(true); }
+    g_before.set(false);
+    if g_live.v() { sendPreview(); }
 }
 pub fn replaceDesigns(d: &Designs) {
     let d = d.clone(); // it may be g_edit or a part of it
@@ -409,16 +440,30 @@ pub fn replaceDesigns(d: &Designs) {
     commit();
     g_again.set(true);
 }
+// Everything at once, also over a design that is still being tried out
+pub fn loadDesigns(d: &Designs) {
+    putDesign();
+    if !sameAll(g_edit.get(), g_saved.get()) { // that one gets an undo step of its own, below what the bars have
+        g_undo.get().push(g_edit.get().clone());
+        g_done.set(g_saved.get().clone());
+        g_edit.set(g_saved.get().clone());
+    }
+    if !d.save() { note("The settings could not be saved."); take(); return; }
+    replaceDesigns(d);
+    g_saved.set(d.clone());
+    tellBars();
+}
 pub(super) fn step(from: &mut Vec<Designs>, to: &mut Vec<Designs>) {
     let Some(back) = from.last() else { return };
     to.push(g_edit.get().clone());
-    if g_section.v() != Section::Designer && !g_live.v() { carry(g_edit.get(), back); }
+    if g_section.v() != Section::Designer { carry(g_edit.get(), back); }
     g_done.set(back.clone());
     g_edit.set(back.clone());
     from.pop();
     take();
     g_focus.get().clear();
-    if g_live.v() { apply(true); }
+    g_before.set(false);
+    if g_live.v() { sendPreview(); }
 }
 
 // ---- the pretend desktop ----------------------------------------------------------------
@@ -480,6 +525,29 @@ static g_dragY: G<f64> = G::new(0.0);
 static g_desk: G<RECT> = G::new(rc(0, 0, 0, 0));
 static g_barRc: G<RECT> = G::new(rc(0, 0, 0, 0));
 
+fn spotifyIcon() -> BitmapPtr {
+    let p = Arc::new(Bitmap::new(96, 96, PixelFormat32bppPARGB));
+    {
+        let g = Graphics::fromImage(&p);
+        g.SetSmoothingMode(SmoothingModeAntiAlias);
+        g.FillEllipse(&SolidBrush::new(Color::rgb(30, 215, 96)), 4, 4, 88, 88);
+        for (x, y, w, h, thick) in [(18, 29, 62, 40, 8.0f32), (22, 43, 53, 34, 7.0), (26, 56, 44, 28, 5.5)] {
+            let pen = Pen::new(Color::rgb(18, 18, 18), thick);
+            pen.SetStartCap(2); // round
+            pen.SetEndCap(2);
+            g.DrawArc(&pen, x, y, w, h, 212, 122);
+        }
+    }
+    Some(p)
+}
+// A web page that a browser shows as an app: its shortcut starts the browser, but does not have its name
+fn isWebPage(a: &App) -> bool {
+    let (exe, name) = (lower(baseName(&a.target)), lower(&a.name));
+    for (browser, own) in [("firefox", "firefox"), ("chrome", "chrome"), ("msedge", "edge"), ("brave", "brave"), ("opera", "opera"), ("vivaldi", "vivaldi")] {
+        if exe.starts(browser) { return name.find(own, 0) == NPOS && name.find("browser", 0) == NPOS; }
+    }
+    false
+}
 fn letterIcon(letter: &str, a: Color, b: Color) -> BitmapPtr {
     let p = Arc::new(Bitmap::new(96, 96, PixelFormat32bppPARGB));
     {
@@ -495,26 +563,35 @@ fn letterIcon(letter: &str, a: Color, b: Color) -> BitmapPtr {
     Some(p)
 }
 pub(super) fn loadApps() {
+    const kSpotify: usize = 4;
     static made: [(&str, &str, u32, u32); 8] = [ // name, letter, a, b
         ("Files", "F", 0xFFF6B73C, 0xFFE8892B), ("Browser", "B", 0xFF3FA7F5, 0xFF2563EB),
         ("Mail", "M", 0xFF38BDF8, 0xFF0E7490), ("Chat", "C", 0xFF8B8CF8, 0xFF5B45E0),
-        ("Music", "M", 0xFF34D399, 0xFF0F8A5F), ("Photos", "P", 0xFFF472B6, 0xFFBE2A76),
+        ("Spotify", "", 0, 0), ("Photos", "P", 0xFFF472B6, 0xFFBE2A76),
         ("Code", "<", 0xFF5EA1F7, 0xFF274690), ("Game", "G", 0xFFFB7185, 0xFFB91C3C)];
-    // The person's own pins when there are any, so the preview looks like their PC.
+    let example = |n: usize| -> FakeApp {
+        let (name, letter, a, b) = made[n];
+        FakeApp { app: App { name: tr(name), target: w("pretend\\") + name, ..Default::default() }, icon: if n == kSpotify { spotifyIcon() } else { letterIcon(letter, colourOf(a as i32), colourOf(b as i32)) } }
+    };
+    let mut spotify = false;
+    // The person's own pins when there are any, so the preview looks like their PC. Pages of a browser are not apps that others know:
+    // Spotify is in place of the first one.
     for m in g_cfg.get().pins.iter() {
         if !g_apps.get().is_empty() { break; }
         for p in m.apps.iter() {
             if g_apps.get().len() >= 7 { break; }
+            if isWebPage(p) { if !spotify { spotify = true; g_apps.get().push(example(kSpotify)); } continue; }
             let i = appIcon(p, 96);
+            spotify |= i.is_some() && lower(&p.name).find("spotify", 0) != NPOS;
             if i.is_some() { g_apps.get().push(FakeApp { app: p.clone(), icon: i }); }
         }
     }
     g_pins.get().clear();
     let own = g_apps.get().len();
-    for &(name, letter, a, b) in made.iter() {
+    if own > 0 && !spotify { spotify = true; g_apps.get().push(example(kSpotify)); }
+    for n in 0..made.len() {
         if g_apps.get().len() >= 8 && own >= 5 { break; }
-        let app = App { name: tr(name), target: w("pretend\\") + name, ..Default::default() };
-        g_apps.get().push(FakeApp { app, icon: letterIcon(letter, colourOf(a as i32), colourOf(b as i32)) });
+        if n != kSpotify || !spotify { g_apps.get().push(example(n)); }
     }
     for i in 0..min(5, g_apps.get().len() as i32) { g_pins.get().push(i); }
 }

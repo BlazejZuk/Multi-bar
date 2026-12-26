@@ -48,8 +48,9 @@ pub(super) static g_quiet: G<bool> = G::new(false); // but not now
 pub(super) static g_scrollAt: G<f32> = G::new(0.0);
 pub(super) static g_undo: G<Vec<Designs>> = G::new(Vec::new());
 pub(super) static g_redo: G<Vec<Designs>> = G::new(Vec::new());
-pub(super) static g_live: G<bool> = G::new(false);
-pub(super) static g_own: G<Vec<NamedDesign>> = G::new(Vec::new()); // saved ones
+pub static g_live: G<bool> = G::new(false); // the preview is on: the bars show g_edit, though g_saved is what is saved
+pub(super) static g_before: G<bool> = G::new(false); // the picture shows what the bars have now, to compare
+pub static g_own: G<Vec<NamedDesign>> = G::new(Vec::new()); // saved ones
 pub(super) static g_note: G<WString> = G::new(WString::new()); // a short message at the bottom
 pub(super) static g_noteUntil: G<u64> = G::new(0);
 // ---- the pretend desktop
@@ -116,3 +117,4 @@ pub(super) static g_aliveAt: G<f64> = G::new(0.0); // when they were last drawn
 pub(super) const kAlivePause: f64 = 1.0 / 31.0;
 // ---- the window (c.rs)
 pub(super) const kSections: [(Section, &str); 6] = [(Section::Home, "Home"), (Section::Monitors, "Monitors"), (Section::Apps, "Apps"), (Section::Behaviour, "Behaviour"), (Section::Designer, "Designer"), (Section::General, "General")];
+pub static g_starts: G<i32> = G::new(-1); // whether it starts with Windows, for every page that shows it; -1: look again

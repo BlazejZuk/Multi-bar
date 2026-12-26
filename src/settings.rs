@@ -95,11 +95,11 @@ fn looksRows(r: &RECT, y: i32, from: i32, rows: i32) -> i32 { // designs to clic
     }
     rows * (px(96) + gap)
 }
-fn ownDesigns() -> &'static [NamedDesign] { // looked for now and then: the page is drawn far more often than they change
-    static own: G<Vec<NamedDesign>> = G::new(Vec::new());
-    static asked: G<f64> = G::new(-100.0);
-    if g_now.v() - asked.v() > 5.0 { asked.set(g_now.v()); own.set(savedDesigns()); }
-    own.get()
+fn ownDesigns() -> &'static [NamedDesign] { g_own.get() } // the list of the designer, so that all pages have the same
+
+fn startsToggle(c: &RECT) {
+    if g_starts.v() < 0 { g_starts.set(startsWithWindows() as i32); }
+    if toggle(c, g_starts.v() != 0) { setStartsWithWindows(g_starts.v() == 0); g_starts.set(-1); g_again.set(true); }
 }
 
 pub fn homePage(r: &RECT, y: i32) -> i32 {
@@ -161,7 +161,7 @@ pub fn homePage(r: &RECT, y: i32) -> i32 {
     let now = unsafe { GetLocalTime() };
     y += looksRows(r, y, now.wDay as i32 * 4, 1);
 
-    y += heading(r, y, "Changed most often", if g_target.get().empty() { "" } else { "These count for one monitor now. Choose \u{201C}All monitors\u{201D} on another page to change every bar." });
+    y += heading(r, y, "Changed most often", if g_target.get().empty() { "" } else { "These count for one monitor now. Choose \u{201C}All monitors\u{201D} at the top to change every bar." });
     let (half, rowH) = (if wide > px(760) { (wide - gap) / 2 } else { wide }, px(46));
     let a = rect(r.left, y, half, rowH);
     let b = if half == wide { rect(r.left, y + rowH + gap, half, rowH) } else { rect(r.left + half + gap, y, half, rowH) };
@@ -170,9 +170,7 @@ pub fn homePage(r: &RECT, y: i32) -> i32 {
     if toggle(&c, appsCentred(g_d.get())) { centreApps(g_d.get()); }
     c = card(&b, "Start with Windows", "", None);
     c.left = b.left;
-    static starts: G<i32> = G::new(-1);
-    if starts.v() < 0 { starts.set(startsWithWindows() as i32); }
-    if toggle(&c, starts.v() != 0) { setStartsWithWindows(starts.v() == 0); starts.set(-1); g_again.set(true); }
+    startsToggle(&c);
     y = b.bottom + gap;
     y += fieldList(r, y, &fieldsOfNums(&[num!(labels), num!(group), num!(autoHide), num!(allMonitors), num!(preview), num!(motion)]), 0);
     y - top
@@ -487,21 +485,35 @@ fn restore(t: &WString) -> bool { // only the files we know, and only through th
     rulesSave();
     let mut d = Designs::default();
     d.load();
-    replaceDesigns(&d);
+    loadDesigns(&d);
     true
 }
 const kKinds: &str = "Multi-bar settings\0*.multibarset\0All files\0*.*\0";
 fn ask(t: &str) -> bool { unsafe { MessageBoxW(Some(g_wnd.v()), &tr(t).h(), &w(APP_TITLE).h(), MB_OKCANCEL | MB_ICONQUESTION) == IDOK } }
+fn defaultsRow(q: &RECT) {
+    let mut c = card(q, "Default settings", "The design, the behaviour and where apps open, as they were at first. Saved designs, pictures, pins and rules for single apps stay.", None);
+    let t = "Load default settings\u{2026}";
+    c.left = c.right - widthOf(t, 13.0, false) - px(32);
+    if !button(t, &c, false, true) { return; }
+    g_later.set(Some(Box::new(|| {
+        if !ask("Load the default settings for every bar? This changes the design, the behaviour and where apps open.\n\nCtrl + Z brings the design and behaviour back until you close this window.") { return; }
+        g_rules.set(Rules::default());
+        rulesSave();
+        loadDesigns(&Designs::default());
+        note("Your bars use the default settings now.");
+    })));
+}
+// Among what somebody looks for with "Find a setting"
+pub fn defaultsHigh() -> i32 { if finds(w("Default settings load reset standard ") + tr("Default settings") + " " + tr("Load default settings\u{2026}")) { px(62) } else { 0 } }
+pub fn defaultsFound(r: &RECT, y: i32) -> i32 { let h = defaultsHigh(); if h > 0 { defaultsRow(&rect(r.left, y, r.right - r.left, px(54))); } h }
 pub fn generalPage(r: &RECT, y: i32) -> i32 {
     let mut y = y;
     let (top, h, gap) = (y, px(54), px(8));
     let row = |y: &mut i32, t: &str, about: &str| -> RECT { let q = rect(r.left, *y, r.right - r.left, h); *y += h + gap; card(&q, t, about, None) };
     let end = |mut c: RECT, t: &str| -> RECT { c.left = c.right - widthOf(t, 13.0, false) - px(32); c };
-    static starts: G<i32> = G::new(-1);
-    if starts.v() < 0 { starts.set(startsWithWindows() as i32); }
     let on = barsRun();
     y += heading(r, y, "Multi-bar", "");
-    if toggle(&row(&mut y, "Start with Windows", "The bars are there as soon as you sign in."), starts.v() != 0) { setStartsWithWindows(starts.v() == 0); starts.set(-1); g_again.set(true); }
+    startsToggle(&row(&mut y, "Start with Windows", "The bars are there as soon as you sign in."));
     let mut c = row(&mut y, if on { "The bars are running" } else { "The bars are not running" }, if on { "Stopping them brings the Windows taskbar back." } else { "The Windows taskbar is in use." });
     if if on { button("Stop the bars", &end(c, "Stop the bars"), false, true) } else { button("Start the bars", &end(c, "Start the bars"), true, true) } {
         if on { let _ = unsafe { PostMessageW(Some(barsWindow()), WM_CLOSE, WPARAM(0), LPARAM(0)) }; } else { startBars(); }
@@ -534,12 +546,8 @@ pub fn generalPage(r: &RECT, y: i32) -> i32 {
             }));
         })));
     }
-    c = row(&mut y, "Back to the standard", "The design and behaviour of every bar. Saved designs, pins and rules for apps stay.");
-    if button("Reset\u{2026}", &end(c, "Reset\u{2026}"), false, true) {
-        g_later.set(Some(Box::new(|| {
-            if ask("Set the design and behaviour of every bar back to the standard? You can undo this until you close the window.") { replaceDesigns(&Designs::default()); }
-        })));
-    }
+    defaultsRow(&rect(r.left, y, r.right - r.left, h));
+    y += h + gap;
     c = row(&mut y, "Folder with the settings", "Also has the log, with program names but no window titles.");
     if button("Open", &end(c, "Open"), false, true) { run(&dataDir()); }
 

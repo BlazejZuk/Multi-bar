@@ -58,6 +58,8 @@ waits for "Use on my bars".
 - Buttons can show the name of the app instead of the window title, and apps you name can stay off the bars.
 - Everything is in English and Polish. It follows the language of Windows; General > Language changes it.
 - General > Keep a copy saves the designs, the behaviour and the rules for all apps in one file, with your pictures in it.
+- General > Load default settings brings back the design, the behaviour and the rules for where apps open that Multi-bar came with. Saved
+  designs, pictures, pins and rules for single apps stay.
 
 ## The designer
 It is the section Designer of that window. Right-click an empty spot > Design this bar, or start `Design the bar.bat`. It works without the bars running.
@@ -95,7 +97,10 @@ It is the section Designer of that window. Right-click an empty spot > Design th
   windows of a monitor without a bar are on the main one.
 - The bar can be at the bottom, the top, the left or the right (Size and place > Screen edge). Window titles need the
   bottom or the top.
-- Nothing changes on your real bars until you press "Use on my bars", or switch on "Change them while I design".
+- Nothing changes on your real bars until you press "Use on my bars". "Preview" shows the design on them without saving it:
+  they follow what you do in the designer, and "Stop preview" brings the previous design back. If you close the window during
+  a preview, it asks whether to keep the design. Should the window crash, the bars go back by themselves.
+- "Before" and "New design" on the picture switch between what your bars have now and what you are making.
 
 ## Getting the Windows taskbar back
 Any one of: right-click an empty spot > Exit; Ctrl+Alt+Shift+Q; end both Multi-bar entries in Task

@@ -82,7 +82,7 @@ unsafe fn tick() {
     let all = !g_calm.v() || { look.set(look.v().wrapping_add(1)); look.v() % 3 == 0 };
     if all { barsTick(); }
     turn.set(turn.v().wrapping_add(1));
-    if turn.v() % 4 == 0 { barsSync(); }
+    if turn.v() % 4 == 0 { barsPreviewCheck(); barsSync(); }
     if turn.v() % 60 == 0 { keptTidy(); } // it asks Explorer; a change of the monitors has a message of its own
     static minute: G<u16> = G::new(99);
     let t = GetLocalTime();
@@ -230,6 +230,7 @@ pub fn wWinMain(inst: HINSTANCE, _: PWSTR) -> i32 { // main.rs calls it
         framesTell(main);
         let _ = RegisterPowerSettingNotification(HANDLE(main.0), &kScreen, DEVICE_NOTIFY_WINDOW_HANDLE);
         barsInit(inst);
+        g_designs.get().loadShown(); // the designer can be open already, with its preview on
         barsSync();
         trayInit(inst);
         trayAskForBadges();

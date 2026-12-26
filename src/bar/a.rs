@@ -844,7 +844,9 @@ pub(super) fn menuFor(bar: &mut Bar, it: Item, at: POINT) {
         setRule(&app, &r);
         return;
     }
-    let d: &mut Design = g_designs.get().edit(&id);
+    let mut all = Designs::default(); // the saved ones, also while the bars show a preview
+    all.load();
+    let d: &mut Design = all.edit(&id);
     let was = d.clone();
     let part = |d: &mut Design, k: Kind| { let on = !hasPart(d, k); setPart(d, k, on); };
     let not = |v: i32| (v == 0) as i32;
@@ -876,8 +878,13 @@ pub(super) fn menuFor(bar: &mut Bar, it: Item, at: POINT) {
         Exit_ => { requestExit(); return; }
         _ => if c >= Look && c < Jump { *d = looks[(c - Look) as usize].d.clone(); keepWhole(d, &was); }
     }
-    // Asked for anew: a design of a BTreeMap does not stay in its place as in a std::map, if others came in the meantime
-    if !same(g_designs.get().edit(&id), &was) { g_designs.get().save(); barsDesignChanged(); return; }
+    if !same(d, &was) {
+        all.save();
+        barsDesignChanged();
+        let open = designerWindow(); // it shows the same settings
+        if !open.0.is_null() { unsafe { let _ = PostMessageW(Some(open), RegisterWindowMessageW(windows::core::w!("MultiBar.DesignChanged")), WPARAM(0), LPARAM(0)); } }
+        return;
+    }
     refreshWindows();
     barsRepaint();
 }

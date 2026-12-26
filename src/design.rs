@@ -6,6 +6,7 @@ use windows::Win32::System::Registry::*;
 use windows::Win32::System::SystemInformation::*;
 
 pub static g_designs: L<Designs> = L::new(Designs::default);
+pub static g_previewing: G<bool> = G::new(false); // g_designs is what the designer tries out on the bars, not what is saved
 
 // The filters for pickFile, with their \0. In C++ these two are in designer.cpp.
 pub static kIcons: &str = "Pictures, icons and programs\0*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.ico;*.exe;*.dll\0All files\0*.*\0";
@@ -655,8 +656,22 @@ impl Designs {
     pub fn edit(&mut self, monitor: &WString) -> &mut Design {
         if self.own.contains_key(monitor) { self.own.get_mut(monitor).unwrap() } else { &mut self.all }
     }
-    pub fn load(&mut self) {
-        let t = readText(dataDir() + "\\design.txt");
+    // What the bars show: the design that is being tried out, but only while the window of the designer is there.
+    // Without it the saved one counts, so nothing stays if that window ends in a way nobody planned.
+    pub fn loadShown(&mut self) {
+        let t = if designerWindow().0.is_null() { WString::new() } else { readText(previewFile()) };
+        g_previewing.set(!t.empty());
+        if t.empty() { self.load(); } else { self.read(&t); }
+    }
+    pub fn savePreview(&self) -> bool {
+        let mut d = self.clone();
+        d.all.daily = 0; // these would show another design instead
+        d.all.nightDesign = WString::new();
+        d.all.appDesigns = WString::new();
+        writeText(previewFile(), d.text())
+    }
+    pub fn load(&mut self) { self.read(&readText(dataDir() + "\\design.txt")); }
+    fn read(&mut self, t: &WString) {
         *self = Designs::default();
         if t.empty() { // before 0.8 the few choices were in settings.txt
             let all = &mut self.all;
@@ -687,12 +702,16 @@ impl Designs {
             while !monitor.empty() && monitor.back() <= b' ' as u16 { monitor.pop_back(); }
         }
     }
-    pub fn save(&self) -> bool {
+    fn text(&self) -> WString {
         let mut t = designText(&self.all);
         for (id, d) in &self.own { t += w(kMonitor) + id + "\r\n" + designText(d); }
-        writeText(dataDir() + "\\design.txt", t)
+        t
     }
+    pub fn save(&self) -> bool { writeText(dataDir() + "\\design.txt", self.text()) }
 }
+fn previewFile() -> WString { dataDir() + "\\preview.txt" }
+pub fn endPreview() { unsafe { let _ = DeleteFileW(&previewFile().h()); } }
+pub fn designerWindow() -> HWND { unsafe { FindWindowW(windows::core::w!("MultiBar.Designer"), None).unwrap_or_default() } }
 
 pub fn appsCentred(d: &Design) -> bool {
     for k in partsOf(&d.centre) { if k == Kind::Apps { return true; } }

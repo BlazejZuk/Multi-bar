@@ -423,6 +423,10 @@ fn sections() {
         x = q.right + px(4);
     }
     box_(&mark, 1.0, look.accent);
+    if g_live.v() && g_section.v() != Section::Designer {   // in the designer it is beside "Use on my bars"
+        let w = widthOf("Stop preview", 13.0, false) + px(26);
+        previewButton(&rect(g_clientW.v() - px(14) - w, px(6), w, h - px(12)));
+    }
 }
 fn undoButtons(x: i32, y: i32) -> i32 {   // returns where they end
     let h = px(32);
@@ -490,7 +494,7 @@ fn scrolled(page: &RECT, page_: &dyn Fn(i32) -> i32) {   // page_ draws from the
 fn settingsFrame() {
     let (pad, mut y) = (px(14), px(kStrip) + px(8));
     let section = g_section.v();
-    if section == Section::Monitors || section == Section::Behaviour { monitorPicker(if section == Section::Monitors { "Monitor" } else { "Settings for" }, pad, y); }
+    if section == Section::Home || section == Section::Monitors || section == Section::Behaviour { monitorPicker(if section == Section::Monitors { "Monitor" } else { "Settings for" }, pad, y); }
     else {
         let t = "Every change counts at once.";
         say(t, &rect(pad + px(2), y, px(300), px(32)), g_look.v().dim, 0, 12.0, false, false);
@@ -502,7 +506,7 @@ fn settingsFrame() {
     let left = pad + (g_clientW.v() - 2 * pad - px(6) - wide_) / 2;
     let page = rc(left, y, left + wide_, g_clientH.v());
     scrolled(&page, &|from| {
-        if !g_find.get().empty() { let rules = rulesFound(&page, from); return rules + fieldsPage(&page, from + rules, 0); }
+        if !g_find.get().empty() { let rules = defaultsFound(&page, from) + rulesFound(&page, from + defaultsHigh()); return rules + fieldsPage(&page, from + rules, 0); }
         match g_section.v() {
             Section::Home => homePage(&page, from),
             Section::Monitors => monitorsPage(&page, from),
@@ -525,6 +529,48 @@ fn overlays(real: &Input, area: &RECT) {
         popFrame();
     }
     g_popNew.set(false);
+}
+
+fn previewButton(q: &RECT) {   // on: the bars show the design; off: what they had before
+    let on = g_live.v();
+    if button(if on { "Stop preview" } else { "Preview" }, q, false, true) { setPreview(!on); g_again.set(true); }
+    if on { outline(q, 6.0, g_look.v().accent, 2.0); }
+}
+// The preview shows the new design, or what the bars had before it. The switch lies on the picture, away from the bar, once there are two.
+fn shownDesign() -> &'static Design { if g_before.v() { g_saved.get().of(g_target.get()) } else { g_d.get() } }
+fn differs() -> bool { !same(g_d.get(), g_saved.get().of(g_target.get())) }
+fn picture(area: &RECT) {
+    if g_before.v() && (!differs() || g_held.get().kind != Kind::None) { g_before.set(false); }
+    let (names, edge) = (["Before".ws(), "New design".ws()], g_d.get().edge);
+    let w = 2 * (max(widthOf(&names[0], 12.0, false), widthOf(&names[1], 12.0, false)) + px(20));
+    let q = rect(if edge == 3 { area.left + px(12) } else { area.right - px(12) - w }, if edge == 1 { area.bottom - px(40) } else { area.top + px(12) }, w, px(28));
+    let both = differs() && !isEmpty(area);
+    let real = g_in.get().clone();
+    let quiet = g_quiet.v();
+    g_quiet.set(true);
+    let away = g_before.v() || (both && ptIn(&q, real.p));
+    if away {   // that picture is only to look at, and a click on the switch is not one on the desktop
+        let i = g_in.get();
+        i.p = pt(-1000, -1000);
+        i.pressed = false; i.right = false;
+    }
+    if g_before.v() {
+        let now = g_d.get().clone();
+        g_d.set(shownDesign().clone());
+        preview(area);
+        g_d.set(now);
+    } else { preview(area); }
+    if away { let i = g_in.get(); i.p = real.p; i.pressed = real.pressed; i.right = real.right; }
+    if !both { g_quiet.set(quiet); return; }
+    let paint = g_paint.v();
+    if g_only.v() { g_paint.set(g_changed.v()); }
+    g_quiet.set(g_only.v());
+    if !isEmpty(&g_paint.v()) || g_in.get().pressed {
+        let hit = segments(&names, &q, !g_before.v() as i32);
+        if hit >= 0 { g_before.set(hit == 0); g_again.set(true); }
+    }
+    g_paint.set(paint);
+    g_quiet.set(quiet);
 }
 
 pub(super) fn frame() {
@@ -576,11 +622,8 @@ pub(super) fn frame() {
         }
         x -= w + px(10);
     } else {
-        let t = "Change them while I design";
-        w = widthOf(t, 12.0, false) + px(50);
-        let q = rect(x - w, y, w, h);
-        say(t, &q, look.dim, 0, 12.0, false, false);
-        if toggle(&q, g_live.v()) { g_live.set(!g_live.v()); if g_live.v() { putDesign(); apply(true); } }
+        w = max(widthOf("Preview", 13.0, false), widthOf("Stop preview", 13.0, false)) + px(26);
+        previewButton(&rect(x - w, y, w, h));
     }
     y += h + px(12);
 
@@ -589,12 +632,7 @@ pub(super) fn frame() {
     let area = rc(pad, y, g_clientW.v() - pad, g_clientH.v() - lower - px(44));
     g_area.set(area);
     g_quiet.set(true);
-    if *g_active.get() == "compare" {
-        let now = g_d.get().clone();
-        g_d.set(if g_target.get().empty() { g_saved.get().all.clone() } else { g_saved.get().of(g_target.get()).clone() });
-        preview(&area);
-        g_d.set(now);
-    } else { preview(&area); }
+    picture(&area);
     g_quiet.set(false);
     y = area.bottom + px(8);
     x = pad;
@@ -622,9 +660,6 @@ pub(super) fn frame() {
     };
     if flip("Badges and progress", &g_extras) { fillDesktop(); }
     flip("Full screen", &g_full);
-    let hold = if *g_active.get() == "compare" { "This is before" } else { "Hold to see before" };
-    let cmp = rect(x, y, widthOf("Hold to see before", 12.0, false) + px(22), px(28));
-    if changed && cmp.right < g_clientW.v() - pad && button(hold, &cmp, false, true) { g_active.set("compare".ws()); g_again.set(true); }
     y += px(36);
 
     // pages
@@ -721,7 +756,7 @@ pub(super) fn draw(only: Option<&RECT>, preview_: bool) {
             g_only.set(true);
             g_quiet.set(true);
             let now = g_d.get().clone();
-            preview(&g_area.v());
+            picture(&g_area.v());
             g_only.set(false);
             g_quiet.set(false);
             g_paint.set(g_changed.v());
@@ -761,14 +796,33 @@ pub(super) fn draw(only: Option<&RECT>, preview_: bool) {
     }
     plan();
 }
+// Is any of the window to be seen? It need not be the one in use: people look at it beside other windows.
+fn seen() -> bool {
+    static asked: G<f64> = G::new(-10.0);
+    static is: G<bool> = G::new(true);
+    let h = g_wnd.v();
+    unsafe {
+        if GetForegroundWindow() == h || !panelMonitor().0.is_null() { asked.set(-10.0); return true; }
+        if seconds() - asked.v() < 0.3 { return is.v(); }
+        asked.set(seconds());
+        is.set(false);
+        if IsIconic(h).as_bool() { return false; }
+        for n in 0..48 {   // points all over it: which window is on top there?
+            let mut p = pt(g_clientW.v() * (2 * (n % 8) + 1) / 16, g_clientH.v() * (2 * (n / 8) + 1) / 12);
+            let _ = ClientToScreen(h, &mut p);
+            if WindowFromPoint(p) == h { is.set(true); break; }
+        }
+    }
+    is.v()
+}
 // When the next picture is needed
 static g_follows: G<bool> = G::new(false);
 fn plan() {
     if g_wantAll.v() || !isEmpty(&g_wantPart.v()) || g_barMoves.v() || g_follows.v() { frameNext(0.0); return; }
-    // What moves all the time needs fewer pictures, and none while another window is in use.
-    if unsafe { GetForegroundWindow() } != g_wnd.v() && panelMonitor().0.is_null() { return; }
+    // What moves all the time needs fewer pictures, and none while nobody can see the window.
+    if !seen() { return; }
     let (mut pause, now) = (1e9f64, seconds());
-    if g_section.v() == Section::Designer && movesBehind(g_d.get()) { pause = g_showed.v() + showPause(g_d.get(), g_bar.get().stirred()) - 0.002 - now; }
+    if g_section.v() == Section::Designer && movesBehind(shownDesign()) { pause = g_showed.v() + showPause(shownDesign(), g_bar.get().stirred()) - 0.002 - now; }
     if !g_alive.get().is_empty() && g_pop.v() == Pop::None && g_held.get().kind == Kind::None { pause = min(pause, g_aliveAt.v() + kAlivePause - now); }
     if pause < 1e8 { frameNext(max(0.0, pause)); }
 }
@@ -781,10 +835,10 @@ fn tick(preview_: bool) {   // time for another picture
         draw(Some(&r), false);
         if g_wantAll.v() || intersect(&r, &g_area.v()).is_some() { return; }
     }
-    let front = unsafe { GetForegroundWindow() } == g_wnd.v() || !panelMonitor().0.is_null();
-    g_follows.set(front && playAlive());
+    let seen = seen();
+    g_follows.set(seen && playAlive());
     if g_section.v() != Section::Designer { g_barMoves.set(false); plan(); return; }
-    if !preview_ && !g_barMoves.v() && !(movesBehind(g_d.get()) && front && seconds() >= g_showed.v() + showPause(g_d.get(), g_bar.get().stirred()) - 0.003) { plan(); return; }
+    if !preview_ && !g_barMoves.v() && !(movesBehind(shownDesign()) && seen && seconds() >= g_showed.v() + showPause(shownDesign(), g_bar.get().stirred()) - 0.003) { plan(); return; }
     let over = unsafe { GetTickCount64() } < g_noteUntil.v() || g_pop.v() != Pop::None || g_held.get().kind != Kind::None;   // something lies on the preview
     if over { let area = g_area.v(); draw(Some(&area), false); }
     else { draw(None, true); }
@@ -853,6 +907,9 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
     let hiword = |v: usize| (v >> 16 & 0xFFFF) as u16;
     let at = pt(loword(lp.0 as usize) as i16 as i32, hiword(lp.0 as usize) as i16 as i32);   // GET_X_LPARAM, GET_Y_LPARAM
     const ZERO: LRESULT = LRESULT(0);
+    static changed: G<u32> = G::new(0);
+    if changed.v() == 0 { changed.set(RegisterWindowMessageW(wide!("MultiBar.DesignChanged"))); }
+    if msg == changed.v() && msg != 0 { takeChanges(); redraw(); return ZERO; }
     match msg {
         WM_PAINT => {
             let mut ps = PAINTSTRUCT::default();
@@ -868,7 +925,7 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
         }
         WM_ERASEBKGND => return LRESULT(1),
         WM_MOVE => panelClose(),
-        WM_ACTIVATE => if loword(wp.0) as u32 == WA_INACTIVE { panelClose(); },
+        WM_ACTIVATE => if loword(wp.0) as u32 == WA_INACTIVE { panelClose(); } else { g_starts.set(-1); appChoicesLoad(); rulesLoad(); redraw(); },   // the bars' menu can change it too
         WM_SIZE => {
             panelClose();
             g_clientW.set(loword(lp.0 as usize) as i32);
@@ -964,10 +1021,11 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
         WM_CLOSE => {
             putDesign();
             if !sameAll(g_edit.get(), g_saved.get()) {
-                let r = MessageBoxW(Some(h), &tr("Keep the changes to your bars?").h(), &APP_TITLE.ws().h(), MB_YESNOCANCEL | MB_ICONQUESTION);
+                let r = MessageBoxW(Some(h), &tr(if g_live.v() { "Your bars only show a preview of this design. Use it on them from now on?\n\nNo: the previous design comes back." } else { "Keep the changes to your bars?" }).h(), &APP_TITLE.ws().h(), MB_YESNOCANCEL | MB_ICONQUESTION);
                 if r == IDCANCEL { return ZERO; }
-                if r == IDYES { apply(true); }
+                if r == IDYES { apply(true); if !sameAll(g_edit.get(), g_saved.get()) { return ZERO; } }   // it could not be saved
             }
+            if g_live.v() { g_live.set(false); endPreview(); tellBars(); }
             let _ = DestroyWindow(h);
             return ZERO;
         }
@@ -1016,6 +1074,7 @@ pub fn runDesigner(inst: HINSTANCE, monitor: &WString, settings: bool) -> i32 {
         let _ = OleInitialize(None);
         gdip::startup();
         g_cfg.get().load();
+        endPreview();   // of a window that ended without cleaning up
         g_designs.get().load();
         rulesLoad();
         g_pretendSound.set(true);
