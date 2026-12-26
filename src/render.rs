@@ -99,8 +99,7 @@ impl Put for bool { #[inline] fn put(&self, p: &mut Print) { p.bytes(&[*self as 
 impl Put for WString { fn put(&self, p: &mut Print) { p.bytes(&self.len().to_ne_bytes()); for c in self.iter() { p.bytes(&c.to_ne_bytes()); } } }
 /// p << a << b << c
 macro_rules! put { ($p:expr; $($v:expr),* $(,)?) => { { $(Put::put(&$v, &mut $p);)* } } }
-/// (void*)icon.get()
-fn address(b: &BitmapPtr) -> usize { b.as_ref().map_or(0, |b| Arc::as_ptr(b) as usize) }
+fn numberOf(b: &BitmapPtr) -> u32 { b.as_ref().map_or(0, iconNumber) }
 
 // ---- pictures that are kept ------------------------------------------------------
 // Text and icons take most of the time of drawing a button, and they are the same in nearly every
@@ -401,6 +400,18 @@ pub fn hitItem(b: &BarView, p: POINT) -> i32 {
         let r = &it.rc;
         if it.kind == Kind::Space || it.kind == Kind::Line { continue; }
         if if sideways(&b.d) { p.y >= r.top && p.y < r.bottom } else { p.x >= r.left && p.x < r.right } { return i as i32; }
+    }
+    // So does the space at both ends of a bar that fills its side of the screen: the corner belongs to the outermost button.
+    if b.d.fit == 0 && b.d.length == 100 {
+        let side = sideways(&b.d);
+        let (at, length) = if side { (p.y, b.size.cy) } else { (p.x, b.size.cx) };
+        let most = b.px(b.d.inset) + b.px(b.d.margin) + 1;
+        for (i, it) in [(0, b.items.first()), (b.items.len() as i32 - 1, b.items.last())] {
+            let Some(it) = it else { break };
+            if it.kind == Kind::Space || it.kind == Kind::Line { continue; }
+            let (from, to) = if side { (it.rc.top, it.rc.bottom) } else { (it.rc.left, it.rc.right) };
+            if (i == 0 && from <= most && at >= 0 && at < from) || (i as usize + 1 == b.items.len() && to >= length - most && at >= to && at < length) { return i; }
+        }
     }
     -1
 }
@@ -764,14 +775,24 @@ fn fillPicture(g: &Graphics, p: &GraphicsPath, name: &WString, lay: &Lay, opacit
     let br = TextureBrush::new(&picture_, WrapModeClamp);
     g.FillPath(&br, p);
 }
+/// What the outline leaves for the inside of a bar of this size. A bar that touches the edge of the screen has none
+/// there: a line along the edge looks as if the bar did not reach it.
+pub fn insideOutline(b: &BarView, w: i32, h: i32) -> RECT {
+    let line = b.px(b.d.border);
+    let mut r = rc(line, line, w - line, h - line);
+    if b.d.away == 0 { match b.d.edge { 0 => r.bottom = h, 1 => r.top = 0, 2 => r.left = 0, _ => r.right = w } }
+    r
+}
 pub fn drawBack(g: &Graphics, b: &BarView, z: SIZE, pictures: bool) {
     let d = &b.d;
     let t = &b.theme;
-    let (W, H, line) = (z.cx as f32, z.cy as f32, b.px(d.border) as f32);
+    let (W, H, line, inner) = (z.cx as f32, z.cy as f32, b.px(d.border) as f32, insideOutline(b, z.cx, z.cy));
     let half = line / 2.0;
     let alpha = max(d.opacity as f32 / 100.0, 0.004f32); // never quite nothing, or clicks would fall through
+    // The corners at the edge of the screen are the easiest to hit, so clicks don't fall through there either.
+    if d.corner != 0 && d.away == 0 && !blurs(d) { g.FillRectangle(&SolidBrush::new(Color::argb(1, 0, 0, 0)), 0, 0, z.cx, z.cy); }
     let p = GraphicsPath::new();
-    roundPath(&p, half, half, W - line, H - line, max(0.0f32, b.px(d.corner) as f32 - half));
+    roundPath(&p, inner.left as f32 - half, inner.top as f32 - half, (inner.right - inner.left) as f32 + line, (inner.bottom - inner.top) as f32 + line, max(0.0f32, b.px(d.corner) as f32 - half));
     if d.gradient != 0 {
         let br = LinearGradientBrush::new(PointF::new(-1, -1), if d.gradient == 1 { PointF::new(W + 1.0, -1) } else { PointF::new(-1, H + 1.0) }, fade(t.bg, alpha), fade(t.bg2, alpha));
         g.FillPath(&br, &p);
@@ -897,7 +918,7 @@ fn lightRound(g: &Graphics, r: &RECT, round: f32, where_: f32, c: Color, thick: 
 
 pub fn contentOf(b: &BarView, s: &Scene, it: &Item, k: &ItemLook) -> u64 {
     let mut p = Print::new();
-    put!(p; it.kind as i32, it.id, it.all.len(), address(&k.icon), address(&k.badge), k.count, k.active, k.flash, k.minimized, k.progress, k.progressState);
+    put!(p; it.kind as i32, it.id, it.all.len(), numberOf(&k.icon), numberOf(&k.badge), k.count, k.active, k.flash, k.minimized, k.progress, k.progressState);
     if b.d.labels != 0 { put!(p; k.title); }
     let q = &s.quick;
     if it.kind == Kind::Quick { put!(p; q.net as i32, q.known, q.internet, q.muted, q.charging, q.bars, q.volume, q.battery); }
@@ -1085,7 +1106,7 @@ fn drawOne(g: &Graphics, b: &BarView, s: &Scene, a: &Act, n: i32) {
     if boxy {
         let used = if win { ease(a.on) } else { 0.0 };
         let mut p = Print::new();
-        put!(p; b'b' as u16, A, used, address(&k.icon), r.right - r.left, r.bottom - r.top, b.dpi, d.edge, d.buttonCorner, t.text.GetValue(), t.accent.GetValue());
+        put!(p; b'b' as u16, A, used, numberOf(&k.icon), r.right - r.left, r.bottom - r.top, b.dpi, d.edge, d.buttonCorner, t.text.GetValue(), t.accent.GetValue());
         for v in [d.appBox, d.boxFor, d.boxShape, d.boxFill, d.boxLine, d.boxSpace, d.boxFrom, d.boxColour, d.boxLineColour, d.boxUsed, d.boxShadow] { put!(p; v); }
         if !keptAt(g, p.h, r.left, r.top, r.right - r.left, r.bottom - r.top, |o| drawBox(o, b, k, &r, used, A)) { drawBox(g, b, k, &r, used, A); }
     }

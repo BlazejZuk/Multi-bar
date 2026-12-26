@@ -204,6 +204,35 @@ fn main() {
         }
         println!("drawing: {} of 18 tools, {} halves, {} of 10 move", tools, halves, lives);
     }
+    // A stroke on a drawing that moves is on all of its pictures; one drawn picture by picture stays as it was
+    {
+        let (mut all, mut single) = (0, 0);
+        for t in [Tool::Pen, Tool::Neon, Tool::Spray, Tool::Line, Tool::Round, Tool::Fill, Tool::Stamp, Tool::Eraser] {
+            for own in [false, true] {
+                let mut p = Paper::new();
+                p.clear(600, 48);
+                p.stamp = vec![0xFFFFFFFF; 40 * 20];
+                p.stampW = 40;
+                p.stampH = 20;
+                let mut ink = Ink::new();
+                p.down(&ink, Point2 { x: 20.0, y: 24.0 });
+                p.move_(Point2 { x: 500.0, y: 24.0 }, false);
+                p.up();
+                p.animate(Life::Colours);
+                if own { p.addFrame(true); }
+                let was = p.frames.clone();
+                ink.tool = t;
+                ink.size = 30.0;
+                p.down(&ink, Point2 { x: 300.0, y: 20.0 });
+                p.move_(Point2 { x: 340.0, y: 30.0 }, false);
+                p.up();
+                let n = p.frames.iter().zip(&was).filter(|(a, b)| a.px != b.px).count();
+                all += (!own && n == 16) as i32;
+                single += (own && n == 1) as i32;
+            }
+        }
+        println!("strokes on a moving drawing: {} of 8 on all, {} of 8 on one", all, single);
+    }
     // Letters are dark on a bright picture and white on a dark one, unless a colour is chosen
     {
         let mut s = String::new();

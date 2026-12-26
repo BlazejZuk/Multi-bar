@@ -17,6 +17,7 @@ has "a repeated picture slides along" "^sliding: 50 150 250 | 10 110 210 | 50 15
 has "a picture can be dark, grey and soft" "^changed colours: FF7F7F7F FF131313 soft"
 has "a short preview shows both ends of a long drawing" "short preview: 4 of 4"
 has "every drawing tool works, on both halves, and drawings move" "^drawing: 18 of 18 tools, 18 halves, 10 of 10 move"
+has "a stroke on a moving drawing is on all its pictures" "^strokes on a moving drawing: 8 of 8 on all, 8 of 8 on one"
 has "letters can be read on bright and dark pictures" "^letters: dark white dark white white white white white *$"
 has "tray icons show on every picture, and films that start dark count as bright" "^tray icons: seen seen seen seen seen seen dark letters"
 has "a design takes its pictures along" "comes back whole"

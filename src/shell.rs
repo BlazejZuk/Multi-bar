@@ -17,7 +17,7 @@ use windows::Win32::UI::Shell::{IAppVisibility, SHAppBarMessage, ABM_GETSTATE, A
 
 /// GetLastError() of a call that failed: the windows crate has taken it into its error
 fn lastError(e: &windows::core::Error) -> u32 { e.code().0 as u32 & 0xFFFF }
-fn monitorInfo(m: HMONITOR) -> (bool, MONITORINFO) {
+pub(crate) fn monitorInfo(m: HMONITOR) -> (bool, MONITORINFO) {
     let mut mi = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
     let ok = unsafe { GetMonitorInfoW(m, &mut mi) }.as_bool();
     (ok, mi)

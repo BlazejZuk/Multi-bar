@@ -120,7 +120,7 @@ fn up(p: POINT) {
     if ptIn(&g_back.v(), p) { turn(-1); }
     else if ptIn(&g_next.v(), p) { turn(1); }
     else if ptIn(&g_title.v(), p) { open(HWND::default()); } // back to this month
-    else if ptIn(&g_link.v(), p) { panelClose(); notifySeen(); pressWinKey('N' as u16); }
+    else if ptIn(&g_link.v(), p) { panelNotes(); }
 }
 fn wheel(_: POINT, steps: i32) { turn(-steps); }
 pub static kCalendarPanel: PanelKind = PanelKind { open: Some(open), close: Some(close), build: Some(build), paint: Some(paint), down: Some(down), move_: Some(move_), up: Some(up), wheel: Some(wheel) };

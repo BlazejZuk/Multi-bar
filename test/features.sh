@@ -47,7 +47,11 @@ w taskkill /f /im testapp.exe >/dev/null; app test/testapp.exe Files 500 300 'fi
 check "a dropped app is pinned where it was dropped" "$(grep -a '^pin' "$CFG/settings.txt" | cut -c5-9 | tr '\t\n' '  ' | tr -s ' ')" "Left Jumpy Solo Mail Left extra Jumpy Solo Mail "
 w taskkill /f /im testapp.exe >/dev/null; p move 900 300; sleep 1; shot $PFX/f_bell.png
 [ -f $PFX/drive_c/windows/system32/winsqlite3.dll ] && check "notifications and badges are read" "$(w test/extras.exe | grep -ao 'readable 1, waiting 2, badges 2 of 3')" "readable 1, waiting 2, badges 2 of 3"
+check "an icon with nothing in it counts as none" "$(w test/extras.exe | grep -ao 'empty icon.*' | tr -d '\r')" "empty icon 0, real icon 1"
+check "the texts of a notification are read" "$(w test/extras.exe | grep -ac 'texts .Fish & chips l|two lines. .Fish & chips l|two lines.')" 1
 p click 2532 776; sleep 1; shot $PFX/f_seen.png; [ -f $PFX/drive_c/windows/system32/winsqlite3.dll ] && check "opening the bell is remembered" "$(grep -ac '^seen=1.$' "$CFG/settings.txt")" 0
+[ -f $PFX/drive_c/windows/system32/winsqlite3.dll ] && check "the second monitor's bell opens the notifications there" "$(p list | grep -a RustyBar.Panel | sed 's/.*mon@//' | tr -d '\r')" 1280
+p click 2532 776; sleep .7; check "and closes them again" "$(p list | grep -ac RustyBar.Panel)" 0
 # the bar's own menu goes by its monitor too; the remembered place of Task Manager is corrected
 T=$PFX/drive_c/users/root/AppData/Local/Microsoft/Windows/TaskManager; mkdir -p $T
 printf '{"A":{"Left":5},"FullPosition":{"Left":200,"Top":100,"Right":800,"Bottom":600},"Z":[1,2]}' > $T/settings.json
@@ -130,7 +134,8 @@ closeall; endbar
 # the clock on the designer's pretend desktop opens the real calendar, above it
 settings; rm -f "$CFG/design.txt"; p move 1900 420; (w build/RustyBar-test.exe --design >/dev/null &); sleep 2.5; panel() { p list | grep -a RustyBar.Panel | cut -d'|' -f3; }
 key mousemove 2458 323 click 1; shot $PFX/f_pretend.png; check "the preview opens our panels" "$(panel | cut -d, -f2,4)" "4,339"
-key mousemove 2458 323 click 1; check "and closes them" "$(panel)" ""; endbar
+# the calendar covers the clock there, so this hits its link "Notifications"
+key mousemove 2458 323 click 1; check "and the link of the calendar our list" "$(panel | awk -F, '{print $3-$1}')" "$([ -f $PFX/drive_c/windows/system32/winsqlite3.dll ] && echo 360)"; endbar
 # at the left and the right; the first pin is at 74, 48 further down is the next
 settings; printf 'rustybar design 1\nedge=2\nlabels=0\n' > "$CFG/design.txt"; bar; shot $PFX/f_side.png
 check "bars at the left" "$(p list | grep -a RustyBar.Bar | cut -d'|' -f3 | sort | tr '\n' ' ')" "0,0,48,800 1280,0,1328,800 "
@@ -139,6 +144,11 @@ p drag 1304 74 24 500; sleep 1.5; check "and can be dragged to the other bar" "$
 closeall; endbar; settings; printf 'rustybar design 1\nedge=3\nlabels=0\nautoHide=1\n' > "$CFG/design.txt"; p move 900 300; bar; sleep 1
 check "bars at the right hide" "$(bars)" 0
 p move 1279 400; sleep .8; check "and come to the mouse" "$(p list | grep -a RustyBar.Bar | cut -d'|' -f3)" "1232,0,1280,800"
+closeall; endbar; rm -f "$CFG/design.txt"
+# space at both ends of a bar: the edge of the screen still belongs to the outermost button
+printf 'rustybar design 1\ninset=8\ncorner=18\nborder=1\nlabels=0\ndesktopOne=1\n' > "$CFG/design.txt"; p move 900 300; bar; app 'C:\t\left.exe' One 1500 100
+p click 2559 776; sleep 1; check "show desktop answers at the very edge of the screen" "$(st One)" min
+closeall; app 'C:\t\left.exe' Two 1500 100; p click 2559 799; sleep 1; check "and in the round corner" "$(st Two)" min
 closeall; endbar; rm -f "$CFG/design.txt"
 # centred, with all buttons, hiding itself
 settings centre=1 search=1 taskview=1 widgets=1 autohide=1; p move 900 300; bar; sleep 1
