@@ -11,7 +11,6 @@ use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{OnceLock, Weak};
 use windows::core::{s, w as wide_, HRESULT};
-use windows::Win32::Globalization::{MultiByteToWideChar, WideCharToMultiByte, CP_UTF8, MULTI_BYTE_TO_WIDE_CHAR_FLAGS};
 use windows::Win32::Graphics::Imaging::*;
 use windows::Win32::Media::MediaFoundation::*; // only constants and interfaces: its functions are looked up by hand, see readVideo
 use windows::Win32::Security::*;
@@ -186,7 +185,7 @@ impl Writer {
 
 impl Drop for Picture { fn drop(&mut self) { if self.file != INVALID_HANDLE_VALUE { unsafe { let _ = CloseHandle(self.file); } } } }
 // Believes nothing the file says about itself.
-fn readPicture(path: &WString) -> Option<Arc<Picture>> {
+pub fn readPicture(path: &WString) -> Option<Arc<Picture>> {
     let mut p = Picture::default();
     p.file = openFile(path, GENERIC_READ.0, FILE_SHARE_READ | FILE_SHARE_DELETE, None, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL);
     let mut size = 0i64;
@@ -261,11 +260,14 @@ fn dir() -> WString {
 }
 const kExt: &str = ".mbpic";
 /// The value of a setting that names a picture: ":" and the name of a kept picture. Settings made
-/// before 0.13 can also hold the path of a file; those are read as they were.
+/// before 0.13 can hold the path of a file instead: oldPicturesBring brings those in.
 pub fn isKept(n: &WString) -> bool { // a plain file name, never a way into another folder
     n.size() > 1 && n.size() < 100 && n[0] == b':' as u16 && n.find_first_of("\\/:*?\"<>|", 1) == NPOS && n[1] != b'.' as u16
 }
 fn pathOf(name: &WString) -> WString { dir() + name.substr(1) + kExt }
+pub fn pictureIsHere(name: &WString) -> bool { isKept(name) && readPicture(&pathOf(name)).is_some() }
+/// a file in our format, going by how it begins; whoever opens it checks the rest
+pub fn isPicture(bytes: &[u8]) -> bool { bytes.starts_with(&kMagic) }
 /// to show to people
 pub fn pictureTitle(n: &WString) -> WString {
     if !isKept(n) { return baseName(n); }
@@ -354,19 +356,10 @@ pub fn keepPicture(title: &WString, w: i32, h: i32, frames: &[Frame]) -> WString
 }
 
 // First the text, as before 0.13, then for each picture a line with its size and name, and its file as it is.
+// A copy of all settings says in its first line how long its text is (kCopyHead), so nothing in it can be taken for its end.
 const kPicture: &[u8] = b"\r\n#picture ";
-fn narrow(t: &WString) -> Vec<u8> {
-    let mut s = vec![0u8; t.size() * 3 + 1];
-    let n = unsafe { WideCharToMultiByte(CP_UTF8, 0, t, Some(&mut s), None, None) };
-    s.truncate(n as usize);
-    s
-}
-fn wide(s: &[u8]) -> WString {
-    let mut t = WString(vec![0u16; s.len() + 1]);
-    let n = unsafe { MultiByteToWideChar(CP_UTF8, MULTI_BYTE_TO_WIDE_CHAR_FLAGS(0), s, Some(&mut t.0)) };
-    t.resize(n as usize);
-    t
-}
+pub const kCopyHead: &str = "rustybar settings 2 ";
+const kMostPackageText: usize = 32 << 20;
 /// std::string::find
 fn findBytes(s: &[u8], t: &[u8], from: usize) -> usize {
     if from > s.len() { return NPOS; }
@@ -397,13 +390,13 @@ fn copyBytes(from: HANDLE, to: HANDLE, mut n: i64) -> bool {
     }
     true
 }
-/// A design in one file together with its pictures, for somebody else or another PC
-pub fn savePackage(path: &WString, text: &WString, names: &[WString]) -> bool {
+/// A design, or a copy of all settings, in one file together with its pictures, for somebody else or another PC
+pub fn savePackage(path: &WString, text: &[u8], names: &[WString]) -> bool {
     unsafe {
         let side = path + ".new";
         let f = openFile(&side, GENERIC_WRITE.0, FILE_SHARE_NONE, None, CREATE_ALWAYS, kNoFlags);
         if f == INVALID_HANDLE_VALUE { return false; }
-        let mut ok = writeAll(f, &narrow(text));
+        let mut ok = writeAll(f, text);
         for n in names {
             if !isKept(n) { continue; }
             let p = openFile(&pathOf(n), GENERIC_READ.0, FILE_SHARE_READ, None, OPEN_EXISTING, kNoFlags);
@@ -418,56 +411,92 @@ pub fn savePackage(path: &WString, text: &WString, names: &[WString]) -> bool {
             ok = ok && writeAll(f, &head) && copyBytes(p, f, size);
             let _ = CloseHandle(p);
         }
+        ok = ok && FlushFileBuffers(f).is_ok();
         let _ = CloseHandle(f);
         if !ok || MoveFileExW(&side.h(), &path.h(), MOVEFILE_REPLACE_EXISTING).is_err() { let _ = DeleteFileW(&side.h()); return false; }
         true
     }
 }
-/// the names in the text are those the pictures have here
-pub fn openPackage(path: &WString, text: &mut WString) -> bool {
+pub struct Package {
+    pub text: Vec<u8>,
+    pub names: BTreeMap<WString, WString>, // of its pictures: in the text, and the one they have here. Empty: it was no picture
+    pub whole: bool, // no picture had to be left out
+}
+impl Package {
+    /// A design in it, with the names that its pictures have here
+    pub fn named(&self, t: &WString) -> WString {
+        let mut out = WString::new();
+        let mut a = 0;
+        while a < t.size() {
+            let b = min(t.findc('\n', a), t.size());
+            let mut end = b;
+            while end > a && t[end - 1] == b'\r' as u16 { end -= 1; }
+            let e = t.findc('=', a);
+            match if e < end { self.names.get(&t.substrn(e + 1, end - e - 1)) } else { None } {
+                Some(here) => { out += &t[a..e + 1]; out += here; out += &t[end..b]; }
+                None => out += &t[a..b],
+            }
+            if b < t.size() { out += "\n"; }
+            a = b + 1;
+        }
+        out
+    }
+    pub fn design(&self) -> WString { self.named(&wide(&self.text)) }
+}
+/// Where the text ends and the first picture can begin
+fn textEnd(head: &[u8], size: i64) -> Option<i64> {
+    if let Some(rest) = head.strip_prefix(kCopyHead.as_bytes()) {
+        let line = findBytes(rest, b"\r\n", 0);
+        if line == NPOS { return None; }
+        let (from, n) = ((kCopyHead.len() + line + 2) as i64, number(rest));
+        return if n >= 0 && n <= kMostPackageText as i64 && from + n <= min(size, head.len() as i64) { Some(from + n) } else { None };
+    }
+    let at = findBytes(head, kPicture, 0);
+    if at != NPOS { Some(at as i64) } else if size <= head.len() as i64 { Some(size) } else { None }
+}
+pub fn openPackage(path: &WString) -> Option<Package> {
     unsafe {
         let f = openFile(path, GENERIC_READ.0, FILE_SHARE_READ, None, OPEN_EXISTING, kNoFlags);
-        if f == INVALID_HANDLE_VALUE { return false; }
+        if f == INVALID_HANDLE_VALUE { return None; }
         let mut size = 0i64;
         let _ = GetFileSizeEx(f, &mut size);
-        let mut head = vec![0u8; 65536];
+        let mut head = vec![0u8; min(size, kMostPackageText as i64 + 100) as usize];
         let mut got = 0u32;
         let _ = ReadFile(f, Some(&mut head), Some(&mut got), None);
         head.truncate(got as usize);
-        let at = findBytes(&head, kPicture, 0);
-        *text = wide(&head[..at.min(head.len())]);
-        let mut sum = 0i64; // without room, or past what we keep, the design comes without its pictures
-        let mut next = if at == NPOS || !roomLeft() { size } else { at as i64 };
-        let mut i = 0;
-        while i < 40 && next < size { // a design has five places for pictures, a copy of all settings several designs
-            i += 1;
-            let mut line = vec![0u8; 400];
-            if SetFilePointerEx(f, next, None, FILE_BEGIN).is_err() || ReadFile(f, Some(&mut line), Some(&mut got), None).is_err() { break; }
-            line.truncate(got as usize);
-            let skip = kPicture.len();
-            let (end, gap) = (findBytes(&line, b"\r\n", skip), findBytes(&line, b" ", skip));
-            if !line.starts_with(kPicture) || end == NPOS || gap == NPOS || gap > end { break; }
-            let n = number(&line[skip..]);
-            let name = wide(&line[gap + 1..end]);
-            let to = next + end as i64 + 2;
-            if n <= 0 || n > kMostPixels * 5 || to + n > size || { sum += n; sum > kMostStored } || !isKept(&name) { break; }
-            next = to + n;
-            let mut s = Side::new();
-            if s.f == INVALID_HANDLE_VALUE || SetFilePointerEx(f, to, None, FILE_BEGIN).is_err() || !copyBytes(f, s.f, n) { break; }
-            let here = s.keep(&pictureTitle(&name)); // checks it, and names it after what is really in it
-            let is = w("=") + &name;
-            let mut a = 0;
-            loop {
-                a = text.find(&is, a);
-                if a == NPOS { break; }
-                let e = a + 1 + name.size();
-                if e < text.size() && text[e] != b'\r' as u16 && text[e] != b'\n' as u16 { a = e; continue; }
-                text.replace(a + 1, name.size(), &here);
-                a += 1 + here.size();
+        let Some(at) = textEnd(&head, size) else { let _ = CloseHandle(f); return None };
+        head.truncate(at as usize);
+        let mut p = Package { text: head, names: BTreeMap::new(), whole: true };
+        let mut sum = 0i64;
+        let mut next = at;
+        for _ in 0..1000 {
+            if next >= size { break; }
+            let (mut line, mut ok) = (vec![0u8; 400], false);
+            if SetFilePointerEx(f, next, None, FILE_BEGIN).is_ok() && ReadFile(f, Some(&mut line), Some(&mut got), None).is_ok() {
+                line.truncate(got as usize);
+                let skip = kPicture.len();
+                let (end, gap) = (findBytes(&line, b"\r\n", skip), findBytes(&line, b" ", skip));
+                if !line.starts_with(kPicture) { break; } // something else that somebody put at the end
+                if end != NPOS && gap != NPOS && gap < end {
+                    let n = number(&line[skip..]);
+                    let name = wide(&line[gap + 1..end]);
+                    let to = next + end as i64 + 2;
+                    if n > 0 && n <= kMostPixels * 5 && to + n <= size && isKept(&name) && roomLeft() && { sum += n; sum <= kMostStored } { // past what we keep, the design comes without the rest
+                        next = to + n;
+                        let mut s = Side::new();
+                        ok = s.f != INVALID_HANDLE_VALUE && SetFilePointerEx(f, to, None, FILE_BEGIN).is_ok() && copyBytes(f, s.f, n);
+                        if ok {
+                            let here = s.keep(&pictureTitle(&name)); // checks it, and names it after what is really in it
+                            p.whole &= !here.empty();
+                            p.names.insert(name, here);
+                        }
+                    }
+                }
             }
+            if !ok { p.whole = false; break; }
         }
         let _ = CloseHandle(f);
-        true
+        Some(p)
     }
 }
 /// the newest first

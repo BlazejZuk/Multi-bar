@@ -675,6 +675,12 @@ pub(super) fn moveWindows(it: &Item, to: HMONITOR) {
     activateWindow(it.hwnd);
 }
 
+/// Another program, mostly our settings window, changed the files, or one can be read again
+pub fn barsSettingsAgain() {
+    g_cfg.get().load(); // the pins: a copy of the settings brings its own
+    barsIconsChanged();
+    barsDesignChanged();
+}
 pub fn barsIconsChanged() {
     appChoicesLoad();
     rulesLoad();

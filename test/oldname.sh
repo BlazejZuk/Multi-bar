@@ -14,7 +14,7 @@ w reg add "$RUN" /v MultiBar /d '"C:\t\MultiBar.exe"' /f >/dev/null; w reg add "
 before=$(cd "$O"; find . -type f ! -name log.txt | sort | xargs -d '\n' md5sum)
 (w RustyBar.exe --quiet >/dev/null &); sleep 5
 check "the old one is closed" "$(p list | grep -ac 'MultiBar\.')" 0; check "the new bars are there" "$(bars)" 2
-check "all files came along" "$(cd "$CFG"; find . -type f ! -name log.txt | sort | tr '\n' ' ')" "./design.txt ./designs/Mine ą.rustybar ./icons.txt ./icons/5.png ./language.txt ./pictures/Cat 1.mbpic ./settings.txt "
+check "all files came along" "$(cd "$CFG"; find . -type f ! -name log.txt ! -name "*.old" | sort | tr '\n' ' ')" "./design.txt ./designs/Mine ą.rustybar ./icons.txt ./icons/5.png ./language.txt ./pictures/Cat 1.mbpic ./settings.txt "
 check "the pins" "$(grep -c left.exe "$CFG/settings.txt")" 2
 check "the design, with the new name of the standard one" "$(tr -d '\r' < "$CFG/design.txt" | sort | tr '\n' ' ')" "appDesigns=left.exe=RustyBar;solo.exe=Neon grid labels=0 nightDesign=RustyBar rustybar design 1 "
 check "the chosen icon is the copy" "$(cut -f6 "$CFG/icons.txt" | tr -d '\r\n')" "${U}RustyBar\\icons\\5.png"

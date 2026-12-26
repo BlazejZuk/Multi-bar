@@ -347,7 +347,8 @@ pub fn tellBars() {
     if !w.0.is_null() { unsafe { let _ = PostMessageW(Some(w), RegisterWindowMessageW(windows::core::w!("RustyBar.DesignChanged")), WPARAM(0), LPARAM(0)); } }
 }
 pub(super) fn apply(quiet: bool) {
-    if !g_edit.get().save() { note("The design could not be saved."); return; }
+    catchUp();
+    if !g_edit.get().save() { notSaved("The design could not be saved."); return; }
     g_saved.set(g_edit.get().clone());
     g_live.set(false);
     endPreview();
@@ -377,10 +378,25 @@ pub fn setPreview(on: bool) {
     if on { sendPreview(); note("Your bars show this design until you stop the preview."); }
     else { endPreview(); tellBars(); note("Your bars have their previous design again."); }
 }
+/// Something could not be saved, and why
+pub fn notSaved(what: &str) { note(if keptAnyBusy() { "Another program is using your settings. They can be changed as soon as it lets go of them." } else { what }); }
+/// Settings that could not be read are there again
+pub fn catchUp() {
+    if !keptAnyBusy() || !keptFree() { return; }
+    g_cfg.get().load();
+    appChoicesLoad();
+    rulesLoad();
+    takeChanges();
+    g_again.set(true);
+}
 // The bars changed something themselves, from their menu
 pub(super) fn takeChanges() {
     let mut now = Designs::default();
-    now.load();
+    if !now.load() { return; }
+    if g_unread.v() { // everything up to here was a change of the defaults, and becomes one of the real designs
+        g_unread.set(false);
+        for s in g_undo.get().iter_mut().chain(g_redo.get().iter_mut()) { s.d = brought(g_saved.get(), &now, &s.d); }
+    }
     if sameAll(&now, g_saved.get()) { return; }
     putDesign();
     let was = g_saved.get().clone();
@@ -395,7 +411,7 @@ pub(super) fn takeChanges() {
 fn carry(from: &Designs, to: &Designs) {
     let next = brought(from, to, g_saved.get());
     if sameAll(&next, g_saved.get()) { return; }
-    if !next.save() { note("The settings could not be saved."); return; }
+    if !next.save() { notSaved("The settings could not be saved."); return; }
     g_saved.set(next);
     tellBars();
 }
@@ -434,10 +450,11 @@ pub(super) fn toEvery(to: &mut Designs, was: &Design) -> bool {
     });
     changed
 }
-pub fn commit() { commitChange(true); }
-fn commitChange(follow: bool) { // one undo step per finished change
+pub fn commit() { commitChange(true, None); }
+fn commitChange(follow: bool, files: Option<Files>) { // one undo step per finished change
+    catchUp();
     putDesign();
-    if sameAll(g_edit.get(), g_done.get()) { return; }
+    if files.is_none() && sameAll(g_edit.get(), g_done.get()) { return; }
     let design = g_section.v() == Section::Designer;
     if follow && g_target.get().empty() { // a setting for all monitors counts for those with a design of their own too
         let Designs { all, own } = g_edit.get();
@@ -454,42 +471,57 @@ fn commitChange(follow: bool) { // one undo step per finished change
     }
     if !design { carry(g_done.get(), g_edit.get()); }
     g_again.set(true); // what the page says about it was drawn before
-    g_undo.get().push(g_done.get().clone());
+    g_undo.get().push(Step { d: g_done.get().clone(), files });
     if g_undo.get().len() > 200 { g_undo.get().remove(0); }
     g_redo.get().clear();
     g_done.set(g_edit.get().clone());
     g_before.set(false);
     if g_live.v() { sendPreview(); }
 }
-pub fn replaceDesigns(d: &Designs) {
+pub fn replaceDesigns(d: &Designs) { replaceWith(d, None); }
+fn replaceWith(d: &Designs, files: Option<Files>) {
     let d = d.clone(); // it may be g_edit or a part of it
     g_edit.set(d);
     take();
-    commitChange(false); // it says itself what each monitor has
+    commitChange(false, files); // it says itself what each monitor has
     g_again.set(true);
 }
 // Everything at once, also over a design that is still being tried out
 static g_tried: G<Vec<Designs>> = G::new(Vec::new()); // those: undo brings them back into the designer, but not onto the bars
-pub fn loadDesigns(d: &Designs) {
+/// files: other settings as they were before, which undo brings back too. false: the designs could not be saved
+pub fn loadDesigns(d: &Designs, files: Option<Files>) -> bool {
+    catchUp();
     putDesign();
     if !sameAll(g_edit.get(), g_saved.get()) { // that one gets an undo step of its own, below what the bars have
-        g_undo.get().push(g_edit.get().clone());
+        g_undo.get().push(Step { d: g_edit.get().clone(), files: None });
         g_tried.get().push(g_edit.get().clone());
         g_done.set(g_saved.get().clone());
         g_edit.set(g_saved.get().clone());
     }
-    if !d.save() { note("The settings could not be saved."); take(); return; }
-    replaceDesigns(d);
+    if !d.save() { notSaved("The settings could not be saved."); take(); return false; }
+    replaceWith(d, files);
     g_saved.set(d.clone());
     tellBars();
+    true
 }
-pub(super) fn step(from: &mut Vec<Designs>, to: &mut Vec<Designs>) {
-    let Some(back) = from.last() else { return };
-    to.push(g_edit.get().clone());
-    if g_section.v() != Section::Designer && !g_tried.get().iter().any(|t| sameAll(t, back)) { carry(g_edit.get(), back); }
+pub(super) fn step(from: &mut Vec<Step>, to: &mut Vec<Step>) {
+    catchUp();
+    let Some(Step { d: back, files }) = from.pop() else { return };
+    let mut now = None;
+    if let Some(files) = &files { // these count at once, wherever undo is pressed
+        now = filesNow(files.iter().map(|f| f.0.clone()));
+        if now.is_none() || !filesPut(files) {
+            if let Some(now) = &now { filesPut(now); }
+            from.push(Step { d: back, files: Some(files.clone()) });
+            notSaved("The settings could not be saved.");
+            return;
+        }
+    }
+    to.push(Step { d: g_edit.get().clone(), files: now });
+    if files.is_some() || (g_section.v() != Section::Designer && !g_tried.get().iter().any(|t| sameAll(t, &back))) { carry(g_edit.get(), &back); }
     g_done.set(back.clone());
-    g_edit.set(back.clone());
-    from.pop();
+    g_edit.set(back);
+    if files.is_some() { settingsReplaced(); }
     take();
     g_focus.get().clear();
     g_before.set(false);
