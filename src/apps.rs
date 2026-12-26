@@ -20,7 +20,7 @@ use windows::Win32::UI::Shell::{
     SIGDN_NORMALDISPLAY, SIIGBF_ICONONLY,
 };
 
-pub static g_windows: G<Vec<Win>> = G::new(Vec::new()); // in first-seen order
+pub static g_windows: List<Win> = List::new(); // in first-seen order
 
 pub fn isCloaked(h: HWND) -> bool {
     let mut c = 0u32;
@@ -324,7 +324,7 @@ pub fn appChoicesLoad() {
 pub fn appsWithChoices() -> Vec<App> {
     let mut v = vec![];
     for c in [&g_ownIcons, &g_homes] {
-        let c = c.get();
+        let mut c = c.get();
         if !c.read { c.load(); }
         for r in &c.rows { v.push(r.app.clone()); }
     }
@@ -336,14 +336,14 @@ pub fn lastMonitorOf(a: &App) -> WString { g_last.get().of(a) }
 pub fn setLastMonitor(mut a: App, id: &WString) {
     if !isWebApp(&a) { a.args.clear(); } // what was opened is nobody's business
     a.name.clear();
-    let last = g_last.get();
+    let mut last = g_last.get();
     if last.of(&a) == *id { return; }
     if last.rows.len() > 200 { last.rows.remove(0); }
     last.set(&a, id);
 }
 pub fn anyHome(monitor: impl Ws) -> bool {
     let monitor = monitor.ws();
-    let homes = g_homes.get();
+    let mut homes = g_homes.get();
     if !homes.read { homes.load(); }
     homes.rows.iter().any(|r| r.value.starts(&monitor))
 }
@@ -532,9 +532,10 @@ fn windowIcon(h: HWND, a: &App, now: &BitmapPtr, is: &mut usize) -> BitmapPtr { 
 }
 
 // ---- window list ---------------------------------------------------------
-pub fn findWin(h: HWND) -> Option<&'static mut Win> { g_windows.get().iter_mut().find(|w| w.hwnd == h) }
-pub fn setFlash(h: HWND, on: bool) { if let Some(w) = findWin(h) { w.flash = on; } }
-pub fn forgetIcon(h: HWND) { if let Some(w) = findWin(h) { w.iconOld = true; } }
+pub fn findWin(h: HWND) -> Option<Rc<Win>> { g_windows.find(|w| w.hwnd == h) } // as it is now; what happens to it later does not show
+pub fn changeWin(h: HWND, how: impl FnOnce(&mut Win)) { g_windows.change(|w| w.hwnd == h, how); }
+pub fn setFlash(h: HWND, on: bool) { changeWin(h, |w| w.flash = on); }
+pub fn forgetIcon(h: HWND) { changeWin(h, |w| w.iconOld = true); }
 
 fn placement() -> WINDOWPLACEMENT { WINDOWPLACEMENT { length: std::mem::size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() } }
 fn info(m: HMONITOR) -> Option<MONITORINFO> {
@@ -577,15 +578,12 @@ pub fn refreshWindows() -> bool {
     }
     let mut live: Vec<HWND> = vec![];
     unsafe { let _ = EnumWindows(Some(each), LPARAM(&mut live as *mut _ as isize)); }
-    let mut changed = false;
-    let before = g_windows.get().len();
-    g_windows.get().retain(|w| live.contains(&w.hwnd));
-    changed |= before != g_windows.get().len();
+    let mut changed = g_windows.keep(|w| live.contains(&w.hwnd));
     live.reverse(); // oldest first
     for &h in &live {
         if findWin(h).is_none() {
             let n = Win { hwnd: h, app: appOf(h), ..Default::default() };
-            g_windows.get().push(n);
+            g_windows.push(n);
             changed = true;
         }
         let mut t = [0u16; 256];
@@ -593,22 +591,22 @@ pub fn refreshWindows() -> bool {
         let t = WString::upTo0(&t);
         let m = monitorOf(h);
         let Some(w) = findWin(h) else { continue };
-        if w.title != t { w.title = t; changed = true; }
+        if w.title != t { changeWin(h, |w| w.title = t); changed = true; }
         if w.mon != m {
-            if !w.mon.0.is_null() { logJump(w, m); }
-            w.mon = m;
+            if !w.mon.0.is_null() { logJump(&w, m); }
+            changeWin(h, |w| w.mon = m);
             changed = true;
         }
         // Asking a window for its icon means waiting for its answer, so not every time its title changes.
         if (w.icon.is_none() || (w.iconOld && unsafe { GetTickCount64() }.wrapping_sub(w.iconAt) > 1500)) && !unsafe { IsHungAppWindow(h) }.as_bool() {
             let was = w.icon.clone();
-            w.iconOld = false;
-            w.iconAt = unsafe { GetTickCount64() };
-            // The window and the shell are asked, so nothing of the list is held meanwhile.
+            let now = unsafe { GetTickCount64() };
+            changeWin(h, |w| { w.iconOld = false; w.iconAt = now; });
+            // The window and the shell are asked, and that takes a while: the list can be another one afterwards.
             let (app, mut is) = (w.app.clone(), w.iconIs);
             let icon = windowIcon(h, &app, &was, &mut is);
             changed |= !samePicture(&icon, &was);
-            if let Some(w) = findWin(h) { w.icon = icon; w.iconIs = is; }
+            changeWin(h, |w| { w.icon = icon; w.iconIs = is; });
         }
     }
     changed
@@ -694,7 +692,7 @@ pub fn moveToMonitor(h: HWND, to: HMONITOR) -> bool {
     if from == to { return true; }
     unsafe {
         if IsHungAppWindow(h).as_bool() { return false; }
-        if let Some(w) = findWin(h) { w.moved = GetTickCount64(); }
+        changeWin(h, |w| w.moved = GetTickCount64());
         let (Some(a), Some(b)) = (info(from), info(to)) else { return false };
         let mut wp = placement();
         let _ = GetWindowPlacement(h, &mut wp);

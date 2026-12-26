@@ -12,22 +12,16 @@ use windows::Win32::UI::Controls::{TOOLTIPS_CLASSW, TTF_ABSOLUTE, TTF_TRACK, TTM
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, GetDoubleClickTime, ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VK_LBUTTON, VK_RBUTTON};
 use windows::Win32::UI::Shell::{SHAppBarMessage, ShellExecuteW, ABE_BOTTOM, ABE_LEFT, ABE_RIGHT, ABE_TOP, ABM_NEW, ABM_QUERYPOS, ABM_REMOVE, ABM_SETPOS, ABN_POSCHANGED, APPBARDATA};
 
-// Functions of this file take a bar as a pointer where C++ has Bar&, if other ways to the same bar are used meanwhile: a &mut would promise that there are none.
-/// g_bars[i], or None past the end. Loops ask for each bar anew, because what they call can change the list.
-fn barNo(i: usize) -> Option<&'static mut Bar> { g_bars.get().get_mut(i).map(|b| &mut **b) }
-
 // Dropping on the other bar moves (windows) or copies (pins); on the same bar it reorders.
-fn drop(from: *mut Bar, it: Item, screen: POINT) {
+fn dropItem(from: &BarRef, it: Item, screen: POINT) {
     let Some(to) = barAt(screen) else { return };
-    if !std::ptr::eq(to, from) {
-        if it.kind == Kind::Window { moveWindows(&it, to.mon); }
-        else { pin(to, &it.app, usize::MAX); }
+    let (mon, id, group) = { let b = to.get(); (b.mon, b.id.clone(), b.d.group != 0) };
+    if to != *from {
+        if it.kind == Kind::Window { moveWindows(&it, mon); }
+        else { pin(&id, &it.app, usize::MAX); }
         return;
     }
-    let from = to;
-    let n = hitItem(from, onBar(from, screen));
-    if n < 0 { return; }
-    let over = from.items[n as usize].clone();
+    let Some(over) = ({ let b = to.get(); itemAt(&b, onBar(&b, screen)).map(|n| b.items[n].clone()) }) else { return };
     let w = findWin(it.hwnd).map(|w| w.app.clone());
     let ow = findWin(over.hwnd).map(|w| w.app.clone());
     let a = w.clone().unwrap_or_else(|| it.app.clone());
@@ -38,44 +32,46 @@ fn drop(from: *mut Bar, it: Item, screen: POINT) {
         if i < j { v[i..=j].rotate_left(1); }
         else { v[j..=i].rotate_right(1); }
     }
-    let pins = g_cfg.get().pinsFor(&from.id);
-    let find = |x: &App| pins.iter().position(|p| sameApp(p, x));
-    let (i, j) = (find(&a), find(&o));
-    if let (Some(i), Some(j)) = (i, j) {
-        if i != j { shift(pins, i, j); g_cfg.get().save(); return; }
+    {
+        let mut c = g_cfg.get();
+        let pins = c.pinsFor(&id);
+        let find = |x: &App| pins.iter().position(|p| sameApp(p, x));
+        if let (Some(i), Some(j)) = (find(&a), find(&o)) {
+            if i != j { shift(pins, i, j); c.save(); return; }
+        }
     }
     if w.is_none() || ow.is_none() || it.hwnd == over.hwnd { return; }
-    if from.d.group == 0 {
-        let at = |h: HWND| g_windows.get().iter().position(|x| x.hwnd == h);
-        if let (Some(i), Some(j)) = (at(it.hwnd), at(over.hwnd)) { shift(g_windows.get(), i, j); }
+    let mut order: Vec<HWND> = g_windows.all().iter().map(|x| x.hwnd).collect();
+    let sort = |order: &[HWND]| g_windows.sortBy(|x| order.iter().position(|&h| h == x.hwnd));
+    if !group {
+        let at = |h: HWND| order.iter().position(|&x| x == h);
+        if let (Some(i), Some(j)) = (at(it.hwnd), at(over.hwnd)) { shift(&mut order, i, j); sort(&order); }
         return;
     }
     // The order of the buttons follows the first window of each app, so move all of them.
     let right = it.rc.left < over.rc.left || it.rc.top < over.rc.top;
-    let inside = |i: &Item, x: &Win| i.all.contains(&x.hwnd);
-    let (mut moving, mut rest): (Vec<Win>, Vec<Win>) = (vec![], vec![]);
-    for x in g_windows.get().iter() { if inside(&it, x) { moving.push(x.clone()); } else { rest.push(x.clone()); } }
+    let (moving, mut rest): (Vec<HWND>, Vec<HWND>) = order.into_iter().partition(|h| it.all.contains(h));
     let mut to_ = 0;
     for k in 0..rest.len() {
-        if inside(&over, &rest[k]) { to_ = k + if right { 1 } else { 0 }; if !right { break; } }
+        if over.all.contains(&rest[k]) { to_ = k + if right { 1 } else { 0 }; if !right { break; } }
     }
     rest.splice(to_..to_, moving);
-    g_windows.set(rest);
+    sort(&rest);
 }
+fn itemAt(b: &Bar, p: POINT) -> Option<usize> { usize::try_from(hitItem(b, p)).ok() }
 
 // Windows key + number: the n-th app on the bar, as on the Windows taskbar.
 pub fn barsNumber(n: i32, newWindow: bool, mon: HMONITOR) {
     let mut n = n;
-    let mut b: Option<&'static mut Bar> = None;
-    for o in g_bars.get().iter_mut() { if o.mon == mon || b.is_none() { b = Some(&mut **o); } }
-    let Some(b) = b else { return };
+    let Some(bar) = barOn(mon) else { return };
     refreshWindows();
-    layout(b);
+    layout(&bar);
+    let (mon, id, items) = { let b = bar.get(); (b.mon, b.id.clone(), b.items.clone()) };
     let mut last = App::default();
     let mut any = false;
     let mut found = Item::new();
     let mut windows: Vec<HWND> = vec![];
-    for it in &b.items {
+    for it in &items {
         let w = if it.kind == Kind::Window { findWin(it.hwnd) } else { None };
         if w.is_none() && it.kind != Kind::Pin { continue; }
         let a = match w { Some(w) => w.app.clone(), None => it.app.clone() };
@@ -86,10 +82,10 @@ pub fn barsNumber(n: i32, newWindow: bool, mon: HMONITOR) {
         if n == 0 { found = it.clone(); windows.extend_from_slice(&it.all); }
     }
     previewClose();
-    if found.kind == Kind::Pin { launchApp(&found.app, b.mon, None, None); return; }
+    if found.kind == Kind::Pin { launchApp(&found.app, mon, None, None); return; }
     if windows.is_empty() { return; }
     if newWindow {
-        if let Some(w) = findWin(windows[0]) { let a = startable(b, &w.app); launchApp(&a, b.mon, None, None); }
+        if let Some(w) = findWin(windows[0]) { launchApp(&startable(&id, &w.app), mon, None, None); }
         return;
     }
     let fg = unsafe { GetForegroundWindow() };
@@ -226,13 +222,15 @@ pub fn barsTipTick() {
     let mut i = 0;
     while let Some(b) = barNo(i) {
         i += 1;
+        let b = &mut *b.get();
         if b.hot >= 0 && b.down < 0 && !ptIn(&b.rc, at) { // the "mouse left" message can get lost after a drag
             mouseOn(b, POINT::default(), false);
             setHot(b, -1);
             b.tracking = false;
         }
     }
-    for b in g_bars.get().iter() {
+    for b in bars() {
+        let b = b.get();
         if b.hot >= 0 && b.down < 0 && !g_menuOpen.v() && panelMonitor() != b.mon && trayPopupMonitor() != b.mon { w = b.wnd; n = b.hot; }
     }
     let now = unsafe { GetTickCount64() };
@@ -244,45 +242,42 @@ pub fn barsTipTick() {
         s_since.set(unsafe { GetTickCount64() });
     } else if !w.0.is_null() && !s_shown.v() && now - s_since.v() >= 400 {
         let Some(b) = barOf(w) else { return };
-        if n >= b.items.len() as i32 { return; }
-        let t = tipText(b);
+        let (over, dpi, t, edge) = { let b = b.get(); if n >= b.items.len() as i32 { return; } (buttonOnScreen(&b, n as usize), b.dpi, tipText(&b), b.d.edge) };
         if t.empty() { return; }
-        showTip(&buttonOnScreen(b, n as usize), b.dpi, t, b.d.edge);
+        showTip(&over, dpi, t, edge);
         s_shown.set(true);
         s_count.set(g_tipCount.v());
     }
 }
 
 // Mouse on a tray icon belongs to the program that owns the icon.
-fn iconMouse(b: *const Bar, p: POINT, msg: u32) -> bool {
-    let b = unsafe { &*b };
-    let n = hitItem(b, p);
-    if n < 0 || b.dragging || b.items[n as usize].kind != Kind::Icon { return false; }
-    let (h, id) = (b.items[n as usize].hwnd, b.items[n as usize].id);
+fn iconMouse(bar: &BarRef, p: POINT, msg: u32) -> bool {
+    let icon = { let b = bar.get(); itemAt(&b, p).filter(|&n| !b.dragging && b.items[n].kind == Kind::Icon).map(|n| (b.items[n].hwnd, b.items[n].id)) };
+    let Some((h, id)) = icon else { return false };
     trayMouse(h, id, msg);
     true
 }
 
 pub fn barsHover() -> Hover {
     let mut v = Hover::default();
-    for b in g_bars.get().iter() {
+    for b in bars() {
+        let b = b.get();
         if b.hot >= 0 && b.hot < b.items.len() as i32 && b.down < 0 && b.items[b.hot as usize].kind == Kind::Window {
-            v = hoverOf(b, &b.items[b.hot as usize]);
+            v = hoverOf(&b, &b.items[b.hot as usize]);
         }
     }
     v
 }
 
-fn cancelDrag(b: *mut Bar) {
-    let b = unsafe { &mut *b };
-    b.carriedOver = -1;
-    b.down = -1;
-    b.dragging = false;
-    repaint(b);
-    let mut i = 0;
-    while let Some(o) = barNo(i) {
-        i += 1;
-        if o.dropTarget { o.dropTarget = false; repaint(o); }
+fn cancelDrag(bar: &BarRef) {
+    { let b = &mut *bar.get(); b.carriedOver = -1; b.down = -1; b.dragging = false; repaint(b); }
+    dropTarget(None);
+}
+fn dropTarget(on: Option<&BarRef>) { // the bar that shows that it would take what the mouse carries
+    for o in bars() {
+        let is = on == Some(&o);
+        let o = &mut *o.get();
+        if o.dropTarget != is { o.dropTarget = is; repaint(o); }
     }
 }
 
@@ -310,10 +305,14 @@ struct BarDrops {
 }
 impl DropSite for BarDrops {
     fn over(&self, h: HWND, s: POINT, d: &Dragged) -> u32 {
-        let Some(b) = barOf(h) else { return 0 };
-        let s = onBar(b, s);
-        let n = hitItem(b, s);
-        let a = appUnder(b, n);
+        let Some(bar) = barOf(h) else { return 0 };
+        let (n, under, a, r, dpi, edge, id) = {
+            let b = bar.get();
+            let s = onBar(&b, s);
+            let n = hitItem(&b, s);
+            let under = if n >= 0 { b.items[n as usize].clone() } else { Item::new() };
+            (n, under, appUnder(&b, n), onScreen(&b, if n >= 0 { b.items[n as usize].rc } else { rc(s.x, s.y, s.x, s.y) }), b.dpi, b.d.edge, b.id.clone())
+        };
         let open = !d.isApp && !d.files.is_empty() && opensFiles(&a);
         let now = unsafe { GetTickCount64() };
         if h != self.tipBar.v() || n != self.tipItem.v() {
@@ -321,82 +320,76 @@ impl DropSite for BarDrops {
             self.tipItem.set(n);
             self.since.set(now);
             self.raised.set(false);
-            b.over = if n >= 0 && (b.items[n as usize].kind == Kind::Window || b.items[n as usize].kind == Kind::Pin) { n } else { -1 };
-            let r = onScreen(b, if n >= 0 { b.items[n as usize].rc } else { rc(s.x, s.y, s.x, s.y) });
+            bar.get().over = if n >= 0 && (under.kind == Kind::Window || under.kind == Kind::Pin) { n } else { -1 };
             let mut name = a.name.clone();
-            for p in g_cfg.get().pinsFor(&b.id).iter() { if sameApp(p, &a) { name = p.name.clone(); } }
-            let text = if d.isApp { tr(if isPinned(b, &d.app) { "Already on this taskbar" } else { "Pin to this taskbar" }) }
+            for p in g_cfg.get().pinsFor(&id).iter() { if sameApp(p, &a) { name = p.name.clone(); } }
+            let text = if d.isApp { tr(if isPinned(&id, &d.app) { "Already on this taskbar" } else { "Pin to this taskbar" }) }
                 else if open { tr1("Open with %1", name) } else { WString::new() };
-            showTip(&r, b.dpi, text, b.d.edge);
-            let hot = b.hot;
-            setHot(b, hot);
-        } else if !self.raised.v() && !d.isApp && n >= 0 && b.items[n as usize].kind == Kind::Window && now - self.since.v() > 700 {
+            showTip(&r, dpi, text, edge);
+            wake();
+        } else if !self.raised.v() && !d.isApp && n >= 0 && under.kind == Kind::Window && now - self.since.v() > 700 {
             self.raised.set(true);
-            activateWindow(b.items[n as usize].hwnd);
+            activateWindow(under.hwnd);
         }
-        if d.isApp { !isPinned(b, &d.app) as u32 } else { open as u32 }
+        if d.isApp { !isPinned(&id, &d.app) as u32 } else { open as u32 }
     }
     fn leave(&self, h: HWND) {
         self.tipBar.set(HWND::default());
         showTip(&RECT::default(), 96, "", 0);
-        if let Some(b) = barOf(h) { b.over = -1; let hot = b.hot; setHot(b, hot); }
+        if let Some(b) = barOf(h) { b.get().over = -1; wake(); }
     }
     // Done after the drag has ended, so the other program does not have to wait for us.
     fn drop(&self, h: HWND, s: POINT, d: &Dragged) {
         let Some(b) = barOf(h) else { return };
-        let n = hitItem(b, onBar(b, s));
-        let _ = g_dropped.post(h, WM_DROPPED, Dropped { on: if n < 0 { Item::new() } else { b.items[n as usize].clone() }, what: d.clone() });
+        let on = { let b = b.get(); itemAt(&b, onBar(&b, s)).map_or(Item::new(), |n| b.items[n].clone()) };
+        let _ = g_dropped.post(h, WM_DROPPED, Dropped { on, what: d.clone() });
     }
 }
 static g_drops: BarDrops = BarDrops { tipBar: G::new(HWND(std::ptr::null_mut())), tipItem: G::new(-1), since: G::new(0), raised: G::new(false) };
 
-fn dropped(b: *mut Bar, x: &Dropped) {
-    let b = unsafe { &mut *b };
+fn dropped(mon: HMONITOR, id: &WString, x: &Dropped) {
     let win = if x.on.kind == Kind::Window { findWin(x.on.hwnd) } else { None };
     let has = win.is_some();
     let a = match win { Some(o) => o.app.clone(), None => x.on.app.clone() };
     if x.what.isApp {
-        let pins = g_cfg.get().pinsFor(&b.id);
-        let mut at = 0;
-        while at < pins.len() && !((has || x.on.kind == Kind::Pin) && sameApp(&pins[at], &a)) { at += 1; }
-        pin(b, &x.what.app, at);
+        let at = if has || x.on.kind == Kind::Pin { g_cfg.get().pinsFor(id).iter().position(|p| sameApp(p, &a)) } else { None };
+        pin(id, &x.what.app, at.unwrap_or(usize::MAX));
         logf!("pinned by dropping: {}", x.what.app.name);
         return;
     }
     if !opensFiles(&a) { return; }
     logf!("open {} dropped file(s) with {}", x.what.files.len() as u32, baseName(&a.target));
-    if isStoreApp(&a) { launchApp(&a, b.mon, Some(&a), Some(&x.what.files)); return; }
+    if isStoreApp(&a) { launchApp(&a, mon, Some(&a), Some(&x.what.files)); return; }
     let mut run = a.clone();
     run.args.clear();
     for f in &x.what.files { let quote = if run.args.empty() { "\"" } else { " \"" }; run.args += w(quote) + f + "\""; }
-    launchApp(&run, b.mon, Some(&a), None);
+    launchApp(&run, mon, Some(&a), None);
 }
 
 // ---- hiding until the mouse is at the edge ---------------------------------
-fn slide(b: *mut Bar, in_: bool) {
-    let b = unsafe { &mut *b };
-    b.outTo = if in_ { 1.0 } else { 0.0 };
-    if in_ && b.away {
-        b.away = false;
-        b.placed = RECT::default();
-        unsafe { let _ = SetWindowPos(b.wnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); }
-        b.stale = true;
-        frame(b, seconds(), false);
-        unsafe { let _ = ShowWindow(b.wnd, SW_SHOWNA); }
+fn slide(bar: &BarRef, in_: bool) {
+    let comes = { let b = &mut *bar.get(); b.outTo = if in_ { 1.0 } else { 0.0 }; in_ && b.away };
+    if comes {
+        { let b = &mut *bar.get(); b.away = false; b.placed = RECT::default(); }
+        unsafe { let _ = SetWindowPos(bar.wnd(), Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); }
+        bar.get().stale = true;
+        frame(bar, seconds(), false);
+        unsafe { let _ = ShowWindow(bar.wnd(), SW_SHOWNA); }
     }
     wake();
 }
 pub fn barsHide() -> bool {
-    for b in g_bars.get().iter() { if b.d.autoHide != 0 && b.d.none == 0 { return true; } }
-    false
+    anyBar(|b| b.d.autoHide != 0 && b.d.none == 0)
 }
 // Looks where the windows are: some bars hide from them, others are opaque beside a maximized one.
 pub fn barsWindows() {
     let mut other = false;
-    for b in g_bars.get().iter_mut() {
+    let windows = g_windows.all();
+    for b in bars() {
+        let b = &mut *b.get();
         if b.d.hideWhen == 0 && b.d.solid == 0 { continue; }
         let (mut blocked, mut full) = (false, false);
-        for w in g_windows.get().iter() {
+        for w in &windows {
             let mut r = RECT::default();
             if w.mon != b.mon || unsafe { IsIconic(w.hwnd).as_bool() || GetWindowRect(w.hwnd, &mut r).is_err() } { continue; }
             let most = unsafe { IsZoomed(w.hwnd).as_bool() };
@@ -417,13 +410,15 @@ pub fn barsAutoHide() {
     let start = startMenuMonitor();
     let now = unsafe { GetTickCount64() };
     let mut i = 0;
-    while let Some(b) = barNo(i) {
+    while let Some(bar) = barNo(i) {
         i += 1;
+        let mut lent = bar.get();
+        let b = &mut *lent;
         if b.d.autoHide == 0 || b.d.none != 0 { continue; }
         let mut busy = b.down >= 0 || b.mon == start || (g_menuOpen.v() && g_menuMon.v() == b.mon) || previewMonitor() == b.mon ||
             trayPopupMonitor() == b.mon || panelMonitor() == b.mon;
         if b.d.hideWhen != 0 && !b.blocked { busy = true; } // nothing is in its way
-        for w in g_windows.get().iter() { busy |= w.flash && w.mon == b.mon; } // an app asks for attention
+        for w in g_windows.all() { busy |= w.flash && w.mon == b.mon; } // an app asks for attention
         if b.lowered && b.mon != start { busy = false; } // but not over a full-screen app
         let mut edge = b.monRc;
         if b.d.edge == 0 { edge.top = edge.bottom - 2; }
@@ -439,109 +434,111 @@ pub fn barsAutoHide() {
         }
         if busy || near_ {
             b.leftAt = 0;
-            if b.outTo < 1.0 { slide(b, true); }
+            if b.outTo < 1.0 { drop(lent); slide(&bar, true); }
         } else if b.outTo > 0.0 {
             if b.leftAt == 0 { b.leftAt = now; }
-            else if now.wrapping_sub(b.leftAt) >= b.d.hideDelay as u64 { slide(b, false); }
+            else if now.wrapping_sub(b.leftAt) >= b.d.hideDelay as u64 { drop(lent); slide(&bar, false); }
         }
     }
 }
 
+/// A tray icon on the bar: its window and number
+fn iconNo(b: &Bar, n: i32) -> Option<(HWND, u32)> { b.items.get(usize::try_from(n).ok()?).filter(|i| i.kind == Kind::Icon).map(|i| (i.hwnd, i.id)) }
+
 unsafe extern "system" fn barProc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     const DONE: LRESULT = LRESULT(0);
     const NOTCH: i32 = WHEEL_DELTA as i32;
-    let Some(b) = barOf(h) else { return DefWindowProcW(h, msg, wp, lp) };
+    let Some(bar) = barOf(h) else { return DefWindowProcW(h, msg, wp, lp) };
     let mut p = pt((lp.0 & 0xFFFF) as i16 as i32, (lp.0 >> 16 & 0xFFFF) as i16 as i32);
     let mut c = RECT::default();
     let _ = GetClientRect(h, &mut c);
     let within = ptIn(&c, p); // with a wheel message it means nothing
     if msg >= WM_MOUSEFIRST && msg <= WM_MOUSELAST { // the window can be larger than the bar: icons may reach over its edge
         if msg != WM_MOUSEWHEEL && msg != WM_MOUSEHWHEEL { let _ = ClientToScreen(h, &mut p); }
-        p = onBar(b, p);
+        p = onBar(&bar.get(), p);
     }
     let isAppButton = |k: Kind| k == Kind::Window || k == Kind::Pin;
     match msg {
         WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
         WM_MOUSEMOVE => {
-            if !b.tracking {
+            if !{ let b = bar.get(); b.tracking } {
                 paceCheck();
                 let mut t = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: h, dwHoverTime: 0 };
-                b.tracking = TrackMouseEvent(&mut t).is_ok();
+                bar.get().tracking = TrackMouseEvent(&mut t).is_ok();
             }
-            if b.down >= 0 && !b.dragging && ((p.x - b.downPt.x).abs() > b.px(8) || (p.y - b.downPt.y).abs() > b.px(8)) {
-                let k = b.items[b.down as usize].kind;
-                if b.d.lock == 0 && isAppButton(k) { b.dragging = true; b.carriedOver = b.down; previewClose(); }
-            }
-            if b.dragging {
-                let s = pt(p.x + b.rc.left, p.y + b.rc.top);
-                let me: *const Bar = &*b;
-                let over: *const Bar = match barAt(s) { Some(o) => &*o, None => std::ptr::null() };
-                let n = if over == me { hitItem(b, p) } else { -1 };
-                b.carried = (b.from + if b.side() { p.y } else { p.x }) as f32;
-                b.carriedOver = if n >= 0 && isAppButton(b.items[n as usize].kind) { n } else { b.down };
+            let starts = {
+                let b = &mut *bar.get();
+                let far = b.down >= 0 && !b.dragging && ((p.x - b.downPt.x).abs() > b.px(8) || (p.y - b.downPt.y).abs() > b.px(8));
+                let starts = far && b.d.lock == 0 && isAppButton(b.items[b.down as usize].kind);
+                if starts { b.dragging = true; b.carriedOver = b.down; }
+                starts
+            };
+            if starts { previewClose(); }
+            let (drags, s) = { let b = bar.get(); (b.dragging, pt(p.x + b.rc.left, p.y + b.rc.top)) };
+            if drags {
+                let over = barAt(s);
+                {
+                    let b = &mut *bar.get();
+                    let n = if over.as_ref() == Some(&bar) { hitItem(b, p) } else { -1 };
+                    b.carried = (b.from + if b.side() { p.y } else { p.x }) as f32;
+                    b.carriedOver = if n >= 0 && isAppButton(b.items[n as usize].kind) { n } else { b.down };
+                }
                 wake();
-                SetCursor(LoadCursorW(None, if !over.is_null() { IDC_HAND } else { IDC_NO }).ok());
-                let mut i = 0;
-                while let Some(o) = barNo(i) {
-                    i += 1;
-                    let t = std::ptr::eq(&*o, over) && over != me;
-                    if o.dropTarget != t { o.dropTarget = t; repaint(o); }
-                }
+                SetCursor(LoadCursorW(None, if over.is_some() { IDC_HAND } else { IDC_NO }).ok());
+                dropTarget(over.as_ref().filter(|o| **o != bar));
             }
-            let calm = !b.stirred();
-            let n = mouseOn(b, p, within);
-            if calm && alive(b) && b.stirred() { wake(); } // it asked for its next picture while more time between them was enough
-            if (b.d.follow != 0 && (!b.fxLive || b.fxWait > 0.02)) || b.d.hoverStyle >= 4 || (b.d.faint < 100 && b.near_ < 1.0) { wake(); } // follows the mouse, not only from button to button
-            if n >= 0 { iconMouse(b, p, msg); }
-            if n != b.hot {
-                for k in [b.hot, n] {
-                    if k >= 0 && k < b.items.len() as i32 && b.items[k as usize].kind == Kind::Icon {
-                        let (icon, id) = (b.items[k as usize].hwnd, b.items[k as usize].id);
-                        trayHover(icon, id, k == n);
-                    }
-                }
-                setHot(b, n);
+            let (n, was, icons) = {
+                let b = &mut *bar.get();
+                let calm = !b.stirred();
+                let n = mouseOn(b, p, within);
+                if calm && alive(b) && b.stirred() { wake(); } // it asked for its next picture while more time between them was enough
+                if (b.d.follow != 0 && (!b.fxLive || b.fxWait > 0.02)) || b.d.hoverStyle >= 4 || (b.d.faint < 100 && b.near_ < 1.0) { wake(); } // follows the mouse, not only from button to button
+                (n, b.hot, [b.hot, n].map(|k| iconNo(b, k)))
+            };
+            if n >= 0 { iconMouse(&bar, p, msg); }
+            if n != was {
+                for (on, icon) in icons.into_iter().enumerate() { if let Some((icon, id)) = icon { trayHover(icon, id, on == 1); } }
+                setHot(&mut bar.get(), n);
                 barsHoverTick();
             }
             return DONE;
         }
         WM_MOUSELEAVE => {
-            b.tracking = false;
-            if b.hot >= 0 && b.hot < b.items.len() as i32 && b.items[b.hot as usize].kind == Kind::Icon {
-                let (icon, id) = (b.items[b.hot as usize].hwnd, b.items[b.hot as usize].id);
-                trayHover(icon, id, false);
-            }
-            mouseOn(b, p, false);
-            setHot(b, -1);
+            let icon = { let b = &mut *bar.get(); b.tracking = false; iconNo(b, b.hot) };
+            if let Some((icon, id)) = icon { trayHover(icon, id, false); }
+            { let b = &mut *bar.get(); mouseOn(b, p, false); setHot(b, -1); }
             barsHoverTick();
             return DONE;
         }
-        WM_RBUTTONDOWN | WM_MBUTTONDOWN => { iconMouse(b, p, msg); return DONE; }
+        WM_RBUTTONDOWN | WM_MBUTTONDOWN => { iconMouse(&bar, p, msg); return DONE; }
         WM_LBUTTONDOWN => {
-            let mut b = b;
-            b.down = hitItem(b, p);
-            if b.down < 0 || b.items[b.down as usize].all.len() < 2 { previewBlock(); } // several windows: the preview is the answer
-            if b.down >= 0 && b.items[b.down as usize].kind == Kind::Icon { b.down = -1; iconMouse(b, p, msg); return DONE; }
-            if b.down < 0 { // empty space
+            let (down, several, near_, twice) = {
+                let b = &mut *bar.get();
+                let n = hitItem(b, p);
+                b.down = if iconNo(b, n).is_some() { -1 } else { n };
+                (n, n >= 0 && b.items[n as usize].all.len() >= 2, b.px(4), b.d.twice)
+            };
+            if !several { previewBlock(); } // several windows: the preview is the answer
+            if iconMouse(&bar, p, msg) { return DONE; }
+            if down < 0 { // empty space
                 static s_last: G<u32> = G::new(0);
                 static s_where: G<POINT> = G::new(pt(0, 0));
                 let now = GetMessageTime() as u32;
                 let at = s_where.v();
-                let second = now.wrapping_sub(s_last.v()) <= GetDoubleClickTime() && (p.x - at.x).abs() <= b.px(4) && (p.y - at.y).abs() <= b.px(4);
+                let second = now.wrapping_sub(s_last.v()) <= GetDoubleClickTime() && (p.x - at.x).abs() <= near_ && (p.y - at.y).abs() <= near_;
                 s_last.set(if second { 0 } else { now });
                 s_where.set(p);
                 if second {
-                    let what = b.d.twice;
-                    emptyAction(b, what);
-                    let Some(again) = barOf(h) else { return DONE }; // starting something can let other messages in, and those can replace the bars
-                    b = again;
+                    emptyAction(&bar, twice);
+                    if barOf(h).is_none() { return DONE; } // starting something can let other messages in, and those can replace the bars
                 }
             }
+            let mut lent = bar.get();
+            let b = &mut *lent;
             if b.down < 0 || b.d.clickButtons != 0 { clickOn(b, p); wake(); }
             b.downPt = p;
             b.dragging = false;
             if b.down >= 0 {
-                SetCapture(h);
                 let along = b.from + if b.side() { p.y } else { p.x };
                 let tapAt = if b.side() { pt(p.x, along) } else { pt(along, p.y) };
                 let n = b.down as usize;
@@ -551,80 +548,78 @@ unsafe extern "system" fn barProc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 a.tapAt = tapAt;
                 wake();
             }
+            let holds = b.down >= 0;
+            drop(lent);
+            if holds { SetCapture(h); } // whoever had the mouse is told at once
             return DONE;
         }
         WM_LBUTTONUP => {
-            if b.down < 0 { iconMouse(b, p, msg); return DONE; }
-            let it = b.items[b.down as usize].clone();
-            let drag = b.dragging;
-            // A hand that clicks fast slips a little, and "show desktop" is only 8 pixels wide. Less than what starts a drag still is a click.
-            let slip = !drag && (p.x - b.downPt.x).abs() <= b.px(8) && (p.y - b.downPt.y).abs() <= b.px(8);
-            let same = slip || (within && hitItem(b, p) == b.down);
-            cancelDrag(b);
+            let held = {
+                let b = bar.get();
+                (b.down >= 0).then(|| {
+                    // A hand that clicks fast slips a little, and "show desktop" is only 8 pixels wide. Less than what starts a drag still is a click.
+                    let slip = !b.dragging && (p.x - b.downPt.x).abs() <= b.px(8) && (p.y - b.downPt.y).abs() <= b.px(8);
+                    (b.items[b.down as usize].clone(), b.dragging, slip || (within && hitItem(&b, p) == b.down), pt(p.x + b.rc.left, p.y + b.rc.top))
+                })
+            };
+            let Some((it, drag, same, s)) = held else { iconMouse(&bar, p, msg); return DONE };
+            cancelDrag(&bar);
             let _ = ReleaseCapture();
-            if drag { let s = pt(p.x + b.rc.left, p.y + b.rc.top); drop(b, it, s); }
-            else if same { clickItem(b, &it); }
+            if drag { dropItem(&bar, it, s); }
+            else if same { clickItem(&bar, &it); }
             else if it.kind == Kind::Desktop { logf!("show desktop: the mouse went away before it was let go"); }
             refreshWindows();
             barsRepaint();
             return DONE;
         }
         WM_CAPTURECHANGED => {
-            if HWND(lp.0 as *mut c_void) != h && b.down >= 0 {
-                if b.items[b.down as usize].kind == Kind::Desktop { logf!("show desktop: something else took the mouse during the click"); }
-                cancelDrag(b);
+            let down = { let b = bar.get(); usize::try_from(b.down).ok().map(|n| b.items[n].kind) };
+            if let Some(kind) = down.filter(|_| HWND(lp.0 as *mut c_void) != h) {
+                if kind == Kind::Desktop { logf!("show desktop: something else took the mouse during the click"); }
+                cancelDrag(&bar);
             }
             return DONE;
         }
         WM_MBUTTONUP => { // another window of the same app, unless the design says otherwise
-            let n = hitItem(b, p);
-            if n < 0 { let what = b.d.emptyMiddle; emptyAction(b, what); return DONE; }
-            if iconMouse(b, p, msg) { return DONE; }
-            let it = b.items[n as usize].clone();
-            let middle = b.d.middle;
+            let (it, empty, middle, mon, id) = { let b = bar.get(); (itemAt(&b, p).map(|n| b.items[n].clone()), b.d.emptyMiddle, b.d.middle, b.mon, b.id.clone()) };
+            let Some(it) = it else { emptyAction(&bar, empty); return DONE };
+            if iconMouse(&bar, p, msg) { return DONE; }
             if it.kind == Kind::Window && middle == 3 { let _ = ShowWindowAsync(it.hwnd, SW_MINIMIZE); }
-            if it.kind == Kind::Window && middle == 4 {
-                let all = g_bars.get();
-                let at = all.iter().position(|o| std::ptr::eq(&**o, &*b)).unwrap_or(all.len());
-                let to = all[(at + 1) % all.len()].mon;
-                moveWindows(&it, to);
-            }
+            if it.kind == Kind::Window && middle == 4 { if let Some(to) = nextMonitor(&bar) { moveWindows(&it, to); } }
             if it.kind == Kind::Window && middle == 1 { let _ = PostMessageW(Some(it.hwnd), WM_SYSCOMMAND, WPARAM(SC_CLOSE as usize), LPARAM(0)); }
             if middle != 0 { return DONE; }
-            if it.kind == Kind::Pin { launchApp(&it.app, b.mon, None, None); }
-            else if let Some(w) = if it.kind == Kind::Window { findWin(it.hwnd) } else { None } { let a = startable(b, &w.app); launchApp(&a, b.mon, None, None); }
+            if it.kind == Kind::Pin { launchApp(&it.app, mon, None, None); }
+            else if let Some(w) = if it.kind == Kind::Window { findWin(it.hwnd) } else { None } { launchApp(&startable(&id, &w.app), mon, None, None); }
             return DONE;
         }
         WM_RBUTTONUP => {
-            if iconMouse(b, p, msg) { return DONE; }
-            let n = hitItem(b, p);
-            let it = if n < 0 { Item::new() } else { b.items[n as usize].clone() };
-            let at = pt(p.x + b.rc.left, p.y + b.rc.top);
-            menuFor(b, it, at);
+            if iconMouse(&bar, p, msg) { return DONE; }
+            let (it, at) = { let b = bar.get(); (itemAt(&b, p).map_or(Item::new(), |n| b.items[n].clone()), pt(p.x + b.rc.left, p.y + b.rc.top)) };
+            menuFor(&bar, it, at);
             return DONE;
         }
         WM_MOUSEWHEEL => { // the volume over the sound icon, as in Windows; elsewhere what the design says
             static s_rest: G<i32> = G::new(0);
-            let n = hitItem(b, p);
-            let volume = b.d.wheel == 1 || (n >= 0 && b.items[n as usize].kind == Kind::Quick);
-            if !volume && b.d.wheel < 2 { return DONE; }
+            let (over, wheel, step) = { let b = bar.get(); (itemAt(&b, p).map(|n| (b.items[n].kind, b.items[n].hwnd)), b.d.wheel, b.d.volumeStep) };
+            let volume = wheel == 1 || over.is_some_and(|o| o.0 == Kind::Quick);
+            if !volume && wheel < 2 { return DONE; }
             s_rest.set(s_rest.v() + (wp.0 >> 16 & 0xFFFF) as i16 as i32);
             let rest = s_rest.v();
-            if !volume && b.d.wheel == 3 { // up shows the window under the mouse, down minimizes it
-                if rest / NOTCH != 0 && n >= 0 && b.items[n as usize].kind == Kind::Window {
-                    let w = b.items[n as usize].hwnd;
+            if !volume && wheel == 3 { // up shows the window under the mouse, down minimizes it
+                if let Some((_, w)) = over.filter(|o| rest / NOTCH != 0 && o.0 == Kind::Window) {
                     if rest > 0 { if g_lastActive.v() != w || IsIconic(w).as_bool() { activateWindow(w); } } else if !IsIconic(w).as_bool() { let _ = ShowWindowAsync(w, SW_MINIMIZE); }
                 }
                 s_rest.set(s_rest.v() % NOTCH);
                 return DONE;
             }
-            if rest / NOTCH != 0 { if volume { turnVolume(rest / NOTCH * if b.d.volumeStep == 2 { 5 } else { b.d.volumeStep + 1 }); } else { nextWindow(b, -rest / NOTCH); } }
+            if rest / NOTCH != 0 { if volume { turnVolume(rest / NOTCH * if step == 2 { 5 } else { step + 1 }); } else { nextWindow(&bar, -rest / NOTCH); } }
             s_rest.set(s_rest.v() % NOTCH);
             return DONE;
         }
         WM_DROPPED => {
             let Some(x) = g_dropped.take(wp) else { return DONE };
-            dropped(b, &x);
+            let (mon, id) = { let b = bar.get(); (b.mon, b.id.clone()) };
+            dropped(mon, &id, &x);
             refreshWindows();
             barsRepaint();
             return DONE;
@@ -652,10 +647,11 @@ struct Spec {
 // The program whose window is in use on that monitor, for designs of single apps.
 fn exeOn(m: HMONITOR) -> WString {
     if g_designs.get().all.appDesigns.empty() { return WString::new(); }
-    if g_lastOn.get().len() > 20 { g_lastOn.get().clear(); }
+    { let mut l = g_lastOn.get(); if l.len() > 20 { l.clear(); } }
     let monitor = |h: HWND| unsafe { MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) };
     if findWin(g_lastActive.v()).is_some() { g_lastOn.get().insert(monitor(g_lastActive.v()).0 as isize, g_lastActive.v()); }
-    let w = g_lastOn.get().get(&(m.0 as isize)).copied().and_then(findWin);
+    let last = g_lastOn.get().get(&(m.0 as isize)).copied();
+    let w = last.and_then(findWin);
     match w {
         Some(w) if !unsafe { IsIconic(w.hwnd).as_bool() } && monitor(w.hwnd) == m => lower(baseName(&w.app.target)),
         _ => WString::new(),
@@ -708,14 +704,14 @@ fn wanted() -> Vec<Spec> {
     v
 }
 
-fn reserve(b: *mut Bar) {
-    let b = unsafe { &*b };
+fn reserve(bar: &BarRef) {
     const edges: [u32; 4] = [ABE_BOTTOM, ABE_TOP, ABE_LEFT, ABE_RIGHT];
     let mut d = APPBARDATA::default();
     d.cbSize = size_of::<APPBARDATA>() as u32;
-    d.hWnd = b.wnd;
+    d.hWnd = bar.wnd();
     d.uCallbackMessage = WM_APPBAR;
     unsafe { SHAppBarMessage(ABM_NEW, &mut d); }
+    let b = bar.get();
     d.uEdge = edges[b.d.edge as usize];
     let mut want = b.strip; // up to the very edge, whatever Explorer suggests
     let gap = b.px(b.d.away);
@@ -724,6 +720,7 @@ fn reserve(b: *mut Bar) {
     if b.d.edge == 2 { want.right += gap; want.left = b.monRc.left; }
     if b.d.edge == 3 { want.left -= gap; want.right = b.monRc.right; }
     d.rc = want;
+    drop(b);
     unsafe { SHAppBarMessage(ABM_QUERYPOS, &mut d); }
     d.rc = want;
     unsafe { SHAppBarMessage(ABM_SETPOS, &mut d); }
@@ -731,8 +728,8 @@ fn reserve(b: *mut Bar) {
 
 // Blur has no official switch for windows like this one. If Windows ever drops it, the
 // bar is simply see-through.
-fn blurBehind(b: &Bar) {
-    if !blurs(&b.d) { return; }
+fn blurBehind(wnd: HWND, d: &Design) {
+    if !blurs(d) { return; }
     #[repr(C)] struct Policy { state: i32, flags: i32, colour: u32, animation: i32 }
     #[repr(C)] struct Data { what: i32, data: *mut c_void, size: usize }
     type Fn = unsafe extern "system" fn(HWND, *mut Data) -> BOOL;
@@ -742,13 +739,13 @@ fn blurBehind(b: &Bar) {
     let mut p = Policy { state: 4 /* acrylic */, flags: 0, colour: 0x01000000, animation: 0 };
     let mut a = Data { what: 19 /* accent policy */, data: &raw mut p as *mut c_void, size: size_of::<Policy>() };
     unsafe {
-        if let Some(set) = *s_set.get() { let _ = set(b.wnd, &mut a); }
+        if let Some(set) = *s_set.get() { let _ = set(wnd, &mut a); }
         // Windows rounds blurred windows only a little, and draws a line around them. So the
         // window is cut to the shape of the design instead.
         let square: u32 = 1 /* DWMWCP_DONOTROUND */;
         let none: u32 = 0xFFFFFFFE /* DWMWA_COLOR_NONE */;
-        let _ = DwmSetWindowAttribute(b.wnd, DWMWINDOWATTRIBUTE(33) /* DWMWA_WINDOW_CORNER_PREFERENCE */, &raw const square as *const c_void, 4);
-        let _ = DwmSetWindowAttribute(b.wnd, DWMWINDOWATTRIBUTE(34) /* DWMWA_BORDER_COLOR */, &raw const none as *const c_void, 4);
+        let _ = DwmSetWindowAttribute(wnd, DWMWINDOWATTRIBUTE(33) /* DWMWA_WINDOW_CORNER_PREFERENCE */, &raw const square as *const c_void, 4);
+        let _ = DwmSetWindowAttribute(wnd, DWMWINDOWATTRIBUTE(34) /* DWMWA_BORDER_COLOR */, &raw const none as *const c_void, 4);
     }
 }
 pub(super) fn cutToShape(b: &mut Bar, z: SIZE) {
@@ -759,7 +756,7 @@ pub(super) fn cutToShape(b: &mut Bar, z: SIZE) {
 }
 
 fn create(s: &Spec) {
-    let mut b = Box::new(Bar::default());
+    let mut b = Bar::default();
     b.mon = s.mon;
     b.device = s.device.clone();
     b.id = s.id.clone();
@@ -771,24 +768,24 @@ fn create(s: &Spec) {
     b.space_ = s.space;
     b.d = s.d.clone();
     b.theme = themeOf(&s.d);
-    g_bars.get().push(b);
-    let last = g_bars.get().len() - 1;
-    let p: *mut Bar = &mut *g_bars.get()[last];
-    let p = unsafe { &mut *p };
-    p.wnd = unsafe { CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED, windows::core::w!("RustyBar.Bar"), &HSTRING::from(APP_NAME), WS_POPUP,
+    if s.d.none != 0 { b.out = 0.0; b.outTo = 0.0; b.away = true; }
+    else { b.out = if moves(&b.d) { 0.05 } else { 1.0 }; } // it slides in
+    b.wnd = unsafe { CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED, windows::core::w!("RustyBar.Bar"), &HSTRING::from(APP_NAME), WS_POPUP,
         s.strip.left, s.strip.top, s.strip.right - s.strip.left, s.strip.bottom - s.strip.top, None, None, Some(g_inst.v()), None).unwrap_or_default() };
-    if s.space == Space::AppBar { reserve(p); }
-    acceptDrops(p.wnd, &g_drops);
-    blurBehind(p);
-    if s.d.none != 0 { p.out = 0.0; p.outTo = 0.0; p.away = true; }
-    else {
-        p.out = if moves(&p.d) { 0.05 } else { 1.0 }; // it slides in
-        frame(p, seconds(), false);
-        unsafe { let _ = ShowWindow(p.wnd, SW_SHOWNA); }
+    let bar = BarRef::new(b);
+    barAdd(bar.clone());
+    paceNew();
+    if s.space == Space::AppBar { reserve(&bar); }
+    acceptDrops(bar.wnd(), &g_drops);
+    blurBehind(bar.wnd(), &s.d);
+    if s.d.none == 0 {
+        frame(&bar, seconds(), false);
+        unsafe { let _ = ShowWindow(bar.wnd(), SW_SHOWNA); }
         wake();
     }
+    let r = bar.get().rc;
     const how: [&str; 3] = ["in place of the Windows taskbar", "own space", "space set by us"];
-    logf!("bar on {}: {},{}-{},{} dpi {}{} ({}{})", s.device, p.rc.left, p.rc.top, p.rc.right, p.rc.bottom, s.dpi,
+    logf!("bar on {}: {},{}-{},{} dpi {}{} ({}{})", s.device, r.left, r.top, r.right, r.bottom, s.dpi,
         if s.primary { " main" } else { "" }, how[s.space as usize], if s.d.none != 0 { ", not shown" } else if s.d.autoHide != 0 { ", hides itself" } else { "" });
 }
 
@@ -800,16 +797,17 @@ pub fn barsDestroy() {
     previewClose();
     trayPopupClose();
     panelClose();
-    let old = std::mem::take(g_bars.get());
+    let old = barsTake(); // they stay whole until the last function that uses one is done
+    g_covered.set(false);
     for b in &old {
-        if b.space_ == Space::AppBar {
+        if { let b = b.get(); b.space_ == Space::AppBar } {
             let mut d = APPBARDATA::default();
             d.cbSize = size_of::<APPBARDATA>() as u32;
-            d.hWnd = b.wnd;
+            d.hWnd = b.wnd();
             unsafe { SHAppBarMessage(ABM_REMOVE, &mut d); }
         }
-        refuseDrops(b.wnd);
-        unsafe { let _ = DestroyWindow(b.wnd); }
+        refuseDrops(b.wnd());
+        unsafe { let _ = DestroyWindow(b.wnd()); }
     }
 }
 
@@ -817,32 +815,38 @@ fn onlyOpacity(a: &Design, b: &Design) -> bool { let both = blurs(a) && blurs(b)
 pub fn barsSync() {
     keysSync();
     let v = wanted();
-    let sameSize = v.len() == g_bars.get().len();
-    let still = sameSize && g_bars.get().iter().zip(&v).all(|(b, s)|
+    let all = bars();
+    let every = |is: &dyn Fn(&Bar, &Spec) -> bool| v.len() == all.len() && all.iter().zip(&v).all(|(b, s)| is(&b.get(), s));
+    let still = every(&|b, s|
         b.mon == s.mon && b.device == s.device && b.dpi == s.dpi && b.primary == s.primary &&
         b.space_ == s.space && sameRect(&b.monRc, &s.monRc) && sameRect(&b.strip, &s.strip) && same(&b.d, &s.d));
     if still || v.is_empty() { return; }
     // Not in the middle of a click, which would be lost with the windows of the bars. A little later is soon enough.
-    if g_bars.get().iter().any(|b| b.down >= 0) && unsafe { (GetAsyncKeyState(VK_LBUTTON.0 as i32) | GetAsyncKeyState(VK_RBUTTON.0 as i32)) as u16 & 0x8000 != 0 } { // the right one is the left one for some people
+    if anyBar(|b| b.down >= 0) && unsafe { (GetAsyncKeyState(VK_LBUTTON.0 as i32) | GetAsyncKeyState(VK_RBUTTON.0 as i32)) as u16 & 0x8000 != 0 } { // the right one is the left one for some people
         unsafe { SetTimer(Some(g_mainWnd.v()), 3, 100, None); }
         return;
     }
     // Only another design or another place on the same monitors: the windows stay, and everything moves over.
-    let keep = sameSize && g_bars.get().iter().zip(&v).all(|(b, s)|
+    let keep = every(&|b, s|
         b.mon == s.mon && b.device == s.device && b.dpi == s.dpi && b.primary == s.primary && (b.space_ == s.space || (b.space_ != Space::AppBar && s.space != Space::AppBar)) &&
         sameRect(&b.monRc, &s.monRc) && ((!blurs(&b.d) && !blurs(&s.d)) || onlyOpacity(&b.d, &s.d)) && b.d.edge == s.d.edge && b.d.autoHide == s.d.autoHide && b.d.none == s.d.none && b.down < 0);
     if keep {
         for (i, s) in v.iter().enumerate() {
-            let Some(b) = barNo(i) else { break };
-            let moved = !sameRect(&b.strip, &s.strip) || b.d.away != s.d.away;
-            b.strip = s.strip;
-            b.space_ = s.space;
-            b.d = s.d.clone();
-            b.theme = themeOf(&b.d);
-            b.gives = 0;
-            if moved && b.space_ == Space::AppBar { reserve(b); }
-            repaint(b);
+            let Some(bar) = barNo(i) else { break };
+            let moved = {
+                let b = &mut *bar.get();
+                let moved = !sameRect(&b.strip, &s.strip) || b.d.away != s.d.away;
+                b.strip = s.strip;
+                b.space_ = s.space;
+                b.d = s.d.clone();
+                b.theme = themeOf(&b.d);
+                b.gives = 0;
+                moved
+            };
+            if moved && s.space == Space::AppBar { reserve(&bar); }
+            repaint(&mut bar.get());
         }
+        paceNew();
         logf!("another design");
         return;
     }
@@ -874,7 +878,7 @@ pub fn barsRebuild() {
 
 // A video or game that fills a monitor must cover that monitor's bar, and only that one.
 // On which bars' monitors the front window fills the screen. One look at all windows does for all bars.
-struct Below { b: *const Bar, mon: HMONITOR, monRc: RECT, full: bool, done: bool } // Look in C++; with the place of the bar, so that the pointer is only compared
+struct Below { wnd: HWND, mon: HMONITOR, monRc: RECT, full: bool, done: bool } // wnd: the bar's
 struct Ctx { all: Vec<Below>, left: usize }
 unsafe extern "system" fn lookBelow(h: HWND, p: LPARAM) -> BOOL { // front to back
     let c = &mut *(p.0 as *mut Ctx);
@@ -905,18 +909,20 @@ unsafe extern "system" fn lookBelow(h: HWND, p: LPARAM) -> BOOL { // front to ba
 }
 fn barsBelow(start: HMONITOR) {
     let mut c = Ctx { all: vec![], left: 0 };
-    for b in g_bars.get().iter() { if b.mon != start { c.all.push(Below { b: &**b, mon: b.mon, monRc: b.monRc, full: false, done: false }); } } // the bar comes back while Start is open over a game
+    for b in bars() { let b = b.get(); if b.mon != start { c.all.push(Below { wnd: b.wnd, mon: b.mon, monRc: b.monRc, full: false, done: false }); } } // the bar comes back while Start is open over a game
     c.left = c.all.len();
     if c.left != 0 { unsafe { let _ = EnumWindows(Some(lookBelow), LPARAM(&raw mut c as isize)); } }
     let mut i = 0;
     while let Some(b) = barNo(i) {
         i += 1;
-        let full = c.all.iter().any(|l| std::ptr::eq(l.b, &*b) && l.full);
-        if full == b.lowered { continue; }
-        b.lowered = full;
+        let full = c.all.iter().any(|l| l.wnd == b.wnd() && l.full);
+        let (was, mon) = { let b = b.get(); (b.lowered, b.mon) };
+        if full == was { continue; }
+        b.get().lowered = full;
+        g_covered.set(anyBar(|b| b.lowered));
         wake(); // what moves behind the buttons may go on
-        logf!("the bar on the {} {}", monitorLabel(b.mon, true), if full { "makes room for a full screen" } else { "is back in front" });
-        unsafe { let _ = SetWindowPos(b.wnd, Some(if full { HWND_BOTTOM } else { HWND_TOPMOST }), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); }
+        logf!("the bar on the {} {}", monitorLabel(mon, true), if full { "makes room for a full screen" } else { "is back in front" });
+        unsafe { let _ = SetWindowPos(b.wnd(), Some(if full { HWND_BOTTOM } else { HWND_TOPMOST }), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); }
     }
 }
 // Another program's window over the bar takes its clicks. One that is only a thin strip, such as a hidden one along the
@@ -927,28 +933,32 @@ pub fn barsCovered(pressed: bool) {
     let mut p = POINT::default();
     unsafe {
         let _ = GetCursorPos(&mut p);
-        let Some(b) = g_bars.get().iter_mut().find(|b| ptIn(&b.rc, p) && !b.lowered && !b.away && !b.peeking && b.out >= 1.0 && b.down < 0) else { return };
+        let Some(bar) = bars().into_iter().find(|b| { let b = b.get(); ptIn(&b.rc, p) && !b.lowered && !b.away && !b.peeking && b.out >= 1.0 && b.down < 0 }) else { return };
         let h = GetAncestor(WindowFromPoint(p), GA_ROOT);
         let (mut pid, mut r) = (0u32, RECT::default());
         GetWindowThreadProcessId(h, Some(&mut pid));
         if h.0.is_null() || pid == GetCurrentProcessId() || GetWindowRect(h, &mut r).is_err() { return; }
-        let n = hitItem(b, onBar(b, p));
-        let thin = min(r.right - r.left, r.bottom - r.top) <= b.px(12);
+        let (it, thin, mon, on) = {
+            let b = bar.get();
+            (itemAt(&b, onBar(&b, p)).map(|n| b.items[n].clone()), min(r.right - r.left, r.bottom - r.top) <= b.px(12), b.mon, b.monRc)
+        };
         let what = className(h) + " of " + baseName(&appOf(h).target);
-        if told.get().len() < 40 && told.get().insert(what.clone()) {
-            logf!("over the bar on the {} at {},{}: {}, {}x{}", monitorLabel(b.mon, true), p.x - b.monRc.right, p.y - b.monRc.bottom, what, r.right - r.left, r.bottom - r.top);
+        let new = { let mut t = told.get(); t.len() < 40 && t.insert(what.clone()) };
+        if new {
+            logf!("over the bar on the {} at {},{}: {}, {}x{}", monitorLabel(mon, true), p.x - on.right, p.y - on.bottom, what, r.right - r.left, r.bottom - r.top);
         }
         if !thin { return; }
-        let _ = SetWindowPos(b.wnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-        if pressed && n >= 0 && b.items[n as usize].kind == Kind::Desktop { let it = b.items[n as usize].clone(); clickItem(b, &it); }
+        let _ = SetWindowPos(bar.wnd(), Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        if let Some(it) = it.filter(|i| pressed && i.kind == Kind::Desktop) { clickItem(&bar, &it); }
     }
 }
 pub fn barsFullscreen() { barsBelow(startMenuMonitor()); }
 
 // What windows may use when the bar is not where Windows keeps space. Space that other
 // docked programs took stays theirs.
-fn keepSpace(b: *mut Bar, now: &RECT) {
-    let b = unsafe { &mut *b };
+fn keepSpace(bar: &BarRef, now: &RECT) {
+    let mut lent = bar.get();
+    let b = &mut *lent;
     let mut want = b.monRc;
     let last = g_given.get().get(&b.device).copied();
     if last.is_none_or(|l| now.left != l.left) { want.left = now.left; }
@@ -966,7 +976,8 @@ fn keepSpace(b: *mut Bar, now: &RECT) {
     b.gives += 1;
     b.gaveAt = t;
     g_given.get().insert(b.device.clone(), want);
-    setWorkArea(&want);
+    drop(lent);
+    setWorkArea(&want); // every window hears of it
 }
 
 pub fn barsTick() {
@@ -974,7 +985,8 @@ pub fn barsTick() {
         let mut p = POINT::default();
         unsafe { let _ = GetCursorPos(&mut p); }
         let now = unsafe { GetTickCount64() };
-        for b in g_bars.get().iter() {
+        for b in bars() {
+            let b = b.get();
             if b.peeking && p.y >= b.rc.top - b.px(300) && ptIn(&b.monRc, p) { g_peekIdle.set(now + 3000); }
         }
         if now > g_peekIdle.v() { peek(false); }
@@ -987,18 +999,16 @@ pub fn barsTick() {
     let mut i = 0;
     while let Some(b) = barNo(i) {
         i += 1;
+        let (mon, space, device, r) = { let b = b.get(); (b.mon, b.space_, b.device.clone(), rc(b.monRc.left, b.monRc.top, b.monRc.right, b.strip.top)) };
         let mut mi = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
-        unsafe { let _ = GetMonitorInfoW(b.mon, &mut mi); }
-        if b.space_ == Space::Ours { keepSpace(b, &mi.rcWork); }
-        else if g_given.get().contains_key(&b.device) { // back to the usual place: so is the space
-            g_given.get().remove(&b.device);
-            let mut r = b.monRc;
-            r.bottom = b.strip.top;
-            if b.space_ == Space::InPlace { setWorkArea(&r); }
-        } else if b.space_ == Space::InPlace && mi.rcWork.bottom > b.strip.top {
+        unsafe { let _ = GetMonitorInfoW(mon, &mut mi); }
+        if space == Space::Ours { keepSpace(&b, &mi.rcWork); }
+        else if g_given.get().remove(&device).is_some() { // back to the usual place: so is the space
+            if space == Space::InPlace { setWorkArea(&r); }
+        } else if space == Space::InPlace && mi.rcWork.bottom > r.bottom {
             // Hiding the Windows taskbar should leave its space reserved. If not, reserve our own.
             miss = true;
-            if s_misses.v() >= 3 { g_needAppbar.get().push(b.device.clone()); }
+            if s_misses.v() >= 3 { g_needAppbar.get().push(device); }
         }
     }
     s_misses.set(if miss { s_misses.v() + 1 } else { 0 });
@@ -1021,9 +1031,10 @@ pub fn barsReport() {
     let mut t = WString::new();
     let place = |r: &RECT| ws!("{}\t{}\t{}\t{}", r.left, r.top, r.right, r.bottom);
     let mut n = 0;
-    while let Some(b) = barNo(n) {
+    while let Some(bar) = barNo(n) {
         n += 1;
-        if b.stale { layout(b); }
+        if { let b = bar.get(); b.stale } { layout(&bar); }
+        let b = bar.get();
         t += "bar\t";
         t += place(&b.rc);
         t += ws!("\t{}", b.dpi) + if b.away { "\taway\n" } else { "\tshown\n" };
@@ -1032,7 +1043,7 @@ pub fn barsReport() {
             let r = rc(i.rc.left + b.rc.left, i.rc.top + b.rc.top, i.rc.right + b.rc.left, i.rc.bottom + b.rc.top);
             t += "item\t";
             t += place(&r);
-            t += ws!("\t{}\t", i.kind as i32) + baseName(match w { Some(w) => &w.app.target, None => &i.app.target }) + ws!("\t{}\n", i.all.len());
+            t += ws!("\t{}\t", i.kind as i32) + baseName(match &w { Some(w) => &w.app.target, None => &i.app.target }) + ws!("\t{}\n", i.all.len());
         }
     }
     writeText(dataDir() + "\\report.txt", t);

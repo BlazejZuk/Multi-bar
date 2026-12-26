@@ -15,7 +15,7 @@ use windows::Win32::System::SystemInformation::{GetTickCount64, GlobalMemoryStat
 use windows::Win32::System::Threading::{CreateEventW, GetSystemTimes, SetEvent, WaitForSingleObject};
 
 static g_now: Mutex<QuickStatus> = Mutex::new(QuickStatus { net: Net::Unknown, known: false, internet: false, muted: false, charging: false, bars: 0, volume: -1, battery: -1 }); // with g_lock
-static g_wake: G<HANDLE> = G::new(HANDLE(std::ptr::null_mut()));
+static g_wake: AllThreads<HANDLE> = AllThreads::none();
 static g_rests: AtomicBool = AtomicBool::new(false);
 static g_turn: AtomicI32 = AtomicI32::new(0); // volume steps asked for with the mouse wheel
 
@@ -209,7 +209,8 @@ fn readSound(q: &mut QuickStatus, all: Option<&IMMDeviceEnumerator>, turn: i32) 
             tells.set(vol.get().as_ref().is_some_and(|v| v.RegisterControlChangeNotify(volumeTells).is_ok()));
             g_soundTells.set(tells.v() && speakers);
         }
-        if let Some(o) = vol.get().clone() {
+        let now = vol.copy();
+        if let Some(o) = now {
             let level = o.GetMasterVolumeLevelScalar();
             let there = level.is_ok();
             if let Ok(mut v) = level {
@@ -239,7 +240,7 @@ pub fn readQuickStatus(turn: i32) -> QuickStatus {
         // After a change it takes some seconds until Windows knows whether there is internet.
         if asked.v() == 0 || now.wrapping_sub(asked.v()) > (if netTells() && now.wrapping_sub(changed) > 30000 { 14000 } else { 2900 }) {
             net.set(QuickStatus::default());
-            readNetwork(net.get());
+            readNetwork(&mut net.get());
             asked.set(now);
         }
         q.net = net.get().net;
@@ -328,13 +329,14 @@ pub fn loadTick() -> bool {
         if GetSystemTimes(Some(&mut i), Some(&mut k), Some(&mut u)).is_err() { return false; }
         let n = |f: &FILETIME| (f.dwHighDateTime as u64) << 32 | f.dwLowDateTime as u64;
         let (idle, all) = (n(&i), n(&k).wrapping_add(n(&u))); // the kernel's time includes the idle time
-        let g = g_load.get();
+        let mut g = g_load.get();
         if allWas.v() != 0 && all > allWas.v() { g.cpu = max(0i64, min(100i64, 100i64.wrapping_sub((idle.wrapping_sub(idleWas.v()).wrapping_mul(100) / (all - allWas.v())) as i64))) as i32; }
         idleWas.set(idle);
         allWas.set(all);
         let mut m = MEMORYSTATUSEX { dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() };
         if GlobalMemoryStatusEx(&mut m).is_ok() { g.memory = m.dwMemoryLoad as i32; }
-        g.past.push_back(g.cpu);
+        let cpu = g.cpu;
+        g.past.push_back(cpu);
         while g.past.len() > 30 { g.past.pop_front(); }
         true
     }

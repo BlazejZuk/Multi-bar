@@ -156,7 +156,8 @@ pub fn sayAsIs(t: impl Ws, r: &RECT, c: Color, align: i32, size: f64, bold: bool
         }
         kept.get().insert(key.clone(), n);
     }
-    let Some(n) = kept.get().get(&key) else { return };
+    let words = kept.get();
+    let Some(n) = words.get(&key) else { return };
     let x = if align == 1 { r.left + (room - n.w) / 2 } else if align == 2 { r.right - n.w } else { r.left };
     let q = rect(x, if wrap { r.top } else { (r.top + r.bottom - capitals(size, bold, n.h)) / 2 }, n.w, n.h);
     putPixels(&q, n.px.as_ptr(), n.w, true);
@@ -173,8 +174,9 @@ pub fn stir(r: &RECT) {
 // Moves towards a value over the next pictures. Every control is known by its place on the page.
 pub fn eased(r: &RECT, to: f32) -> f32 {
     static kept: G<BTreeMap<(i32, i32), f32>> = G::new(BTreeMap::new());
-    if kept.get().len() > 2000 { kept.get().clear(); }
-    let v = kept.get().entry((r.left, r.top + g_scrollAt.v() as i32)).or_insert(to);
+    let mut all = kept.get();
+    if all.len() > 2000 { all.clear(); }
+    let v = all.entry((r.left, r.top + g_scrollAt.v() as i32)).or_insert(to);
     if *v == to { return *v; }
     *v += (to - *v) * (1.0 - (-g_dt.v() / 0.04f32).exp());
     if (to - *v).abs() < 0.01 { *v = to; } else { stir(r); }
@@ -254,8 +256,7 @@ pub fn textBox(id: impl Ws, r: &RECT, value: &mut WString, live: bool, hint: imp
         mine = false;
     }
     if mine {
-        let typed = g_typed.get();
-        let caret = g_caret.get();
+        let (mut typed, mut caret) = (g_typed.get(), g_caret.get());
         let was = typed.clone();
         for &c in g_in.get().chars.iter() {
             if c < 32 { continue; }
@@ -357,15 +358,15 @@ pub(super) fn apply(quiet: bool) {
     let saved = g_saved.get();
     let other = saved.all.daily != 0 || !saved.all.nightDesign.empty();
     if !quiet {
-        note(if w && other && !same(&saved.now(g_target.get(), &WString::new()), saved.of(g_target.get())) { "Saved. Your bars show the design of the day or night now, see Behaviour." }
+        note(if w && other && !same(&saved.now(&g_target.get(), &WString::new()), saved.of(&g_target.get())) { "Saved. Your bars show the design of the day or night now, see Behaviour." }
              else if w { "Your bars now look like this." } else { "Saved. RustyBar uses it the next time it starts." });
     }
 }
-pub(super) fn take() { let d = if g_target.get().empty() { g_edit.get().all.clone() } else { g_edit.get().of(g_target.get()).clone() }; g_d.set(d); }
+pub(super) fn take() { let d = if g_target.get().empty() { g_edit.get().all.clone() } else { g_edit.get().of(&g_target.get()).clone() }; g_d.set(d); }
 pub(super) fn putDesign() { // a monitor gets a design of its own with its first change
-    let e = g_edit.get();
+    let mut e = g_edit.get();
     if g_target.get().empty() { e.all = g_d.get().clone(); }
-    else if e.own.contains_key(g_target.get()) || !same(g_d.get(), &e.all) { e.own.insert(g_target.get().clone(), g_d.get().clone()); }
+    else if e.own.contains_key(&g_target.get()) || !same(&g_d.get(), &e.all) { e.own.insert(g_target.get().clone(), g_d.get().clone()); }
 }
 // The preview: the bars show what is being designed, and nothing is saved. Switched off, or without this window, they go back.
 fn sendPreview() {
@@ -395,13 +396,14 @@ pub(super) fn takeChanges() {
     if !now.load() { return; }
     if g_unread.v() { // everything up to here was a change of the defaults, and becomes one of the real designs
         g_unread.set(false);
-        for s in g_undo.get().iter_mut().chain(g_redo.get().iter_mut()) { s.d = brought(g_saved.get(), &now, &s.d); }
+        for s in g_undo.get().iter_mut().chain(g_redo.get().iter_mut()) { s.d = brought(&g_saved.get(), &now, &s.d); }
     }
-    if sameAll(&now, g_saved.get()) { return; }
+    if sameAll(&now, &g_saved.get()) { return; }
     putDesign();
-    let was = g_saved.get().clone();
-    g_edit.set(brought(&was, &now, g_edit.get()));
-    g_done.set(brought(&was, &now, g_done.get()));
+    let was = g_saved.copy();
+    let (edit, done) = (brought(&was, &now, &g_edit.get()), brought(&was, &now, &g_done.get()));
+    g_edit.set(edit);
+    g_done.set(done);
     g_saved.set(now);
     take();
     if g_live.v() { sendPreview(); }
@@ -409,8 +411,8 @@ pub(super) fn takeChanges() {
 // Outside the designer a change counts at once, but only that change: a design somebody is still trying out
 // stays where it is. What differs between the first two is brought over to what is saved.
 fn carry(from: &Designs, to: &Designs) {
-    let next = brought(from, to, g_saved.get());
-    if sameAll(&next, g_saved.get()) { return; }
+    let next = brought(from, to, &g_saved.get());
+    if sameAll(&next, &g_saved.get()) { return; }
     if !next.save() { notSaved("The settings could not be saved."); return; }
     g_saved.set(next);
     tellBars();
@@ -454,11 +456,11 @@ pub fn commit() { commitChange(true, None); }
 fn commitChange(follow: bool, files: Option<Files>) { // one undo step per finished change
     catchUp();
     putDesign();
-    if files.is_none() && sameAll(g_edit.get(), g_done.get()) { return; }
+    if files.is_none() && sameAll(&g_edit.get(), &g_done.get()) { return; }
     let design = g_section.v() == Section::Designer;
     if follow && g_target.get().empty() { // a setting for all monitors counts for those with a design of their own too
-        let Designs { all, own } = g_edit.get();
-        let done = &g_done.get().all;
+        let (mut edit, done) = (g_edit.get(), g_done.get());
+        let (Designs { all, own }, done) = (&mut *edit, &done.all);
         for (id, m) in own.iter_mut() {
             let here = isHere(id);
             for f in designFields() {
@@ -469,7 +471,7 @@ fn commitChange(follow: bool, files: Option<Files>) { // one undo step per finis
             }
         }
     }
-    if !design { carry(g_done.get(), g_edit.get()); }
+    if !design { carry(&g_done.get(), &g_edit.get()); }
     g_again.set(true); // what the page says about it was drawn before
     g_undo.get().push(Step { d: g_done.get().clone(), files });
     if g_undo.get().len() > 200 { g_undo.get().remove(0); }
@@ -492,7 +494,7 @@ static g_tried: G<Vec<Designs>> = G::new(Vec::new()); // those: undo brings them
 pub fn loadDesigns(d: &Designs, files: Option<Files>) -> bool {
     catchUp();
     putDesign();
-    if !sameAll(g_edit.get(), g_saved.get()) { // that one gets an undo step of its own, below what the bars have
+    if !sameAll(&g_edit.get(), &g_saved.get()) { // that one gets an undo step of its own, below what the bars have
         g_undo.get().push(Step { d: g_edit.get().clone(), files: None });
         g_tried.get().push(g_edit.get().clone());
         g_done.set(g_saved.get().clone());
@@ -504,21 +506,21 @@ pub fn loadDesigns(d: &Designs, files: Option<Files>) -> bool {
     tellBars();
     true
 }
-pub(super) fn step(from: &mut Vec<Step>, to: &mut Vec<Step>) {
+pub(super) fn step(from: &G<Vec<Step>>, to: &G<Vec<Step>>) {
     catchUp();
-    let Some(Step { d: back, files }) = from.pop() else { return };
+    let Some(Step { d: back, files }) = from.get().pop() else { return };
     let mut now = None;
     if let Some(files) = &files { // these count at once, wherever undo is pressed
         now = filesNow(files.iter().map(|f| f.0.clone()));
         if now.is_none() || !filesPut(files) {
             if let Some(now) = &now { filesPut(now); }
-            from.push(Step { d: back, files: Some(files.clone()) });
+            from.get().push(Step { d: back, files: Some(files.clone()) });
             notSaved("The settings could not be saved.");
             return;
         }
     }
-    to.push(Step { d: g_edit.get().clone(), files: now });
-    if files.is_some() || (g_section.v() != Section::Designer && !g_tried.get().iter().any(|t| sameAll(t, &back))) { carry(g_edit.get(), &back); }
+    to.get().push(Step { d: g_edit.get().clone(), files: now });
+    if files.is_some() || (g_section.v() != Section::Designer && !g_tried.get().iter().any(|t| sameAll(t, &back))) { carry(&g_edit.get(), &back); }
     g_done.set(back.clone());
     g_edit.set(back);
     if files.is_some() { settingsReplaced(); }
@@ -545,7 +547,7 @@ pub(super) fn partLabel(k: Kind) -> WString {
     WString::new()
 }
 pub(super) fn holdPart(k: Kind, zone: i32, at: i32, grab: POINT, size: SIZE) { // it leaves its place at once
-    let h = g_held.get();
+    let mut h = g_held.get();
     h.kind = k;
     h.fromZone = zone;
     h.fromAt = at;
@@ -554,18 +556,18 @@ pub(super) fn holdPart(k: Kind, zone: i32, at: i32, grab: POINT, size: SIZE) { /
     h.size = size;
     g_active.set(w("part"));
     if zone < 0 { return; }
-    let mut v = partsOf(zoneOf(g_d.get(), zone));
+    let mut v = partsOf(zoneOf(&mut g_d.get(), zone));
     if at < v.len() as i32 { v.remove(at as usize); }
-    *zoneOf(g_d.get(), zone) = zoneText(&v);
+    *zoneOf(&mut g_d.get(), zone) = zoneText(&v);
 }
 fn dropPart(zone: i32, at: i32) {
-    let mut v = partsOf(zoneOf(g_d.get(), zone));
+    let mut v = partsOf(zoneOf(&mut g_d.get(), zone));
     let n = v.len() as i32;
     v.insert(max(0, min(at, n)) as usize, g_held.get().kind);
-    *zoneOf(g_d.get(), zone) = zoneText(&v);
+    *zoneOf(&mut g_d.get(), zone) = zoneText(&v);
 }
 pub(super) fn heldPart() { // after everything else, so that it lies on top
-    let h = g_held.get();
+    let h = g_held.copy();
     if h.kind == Kind::None { return; }
     if !g_in.get().down {
         if h.zone >= 0 { dropPart(h.zone, h.at); }
@@ -658,50 +660,45 @@ pub(super) fn loadApps() {
     for i in 0..min(5, g_apps.get().len() as i32) { g_pins.get().push(i); }
 }
 fn newId() -> HWND { static n: G<usize> = G::new(1000); n.set(n.v() + 1); HWND(n.v() as *mut c_void) }
-pub(super) fn openWindow(app: i32, title: impl Ws, x: f64, y: f64, w: f64, h: f64) -> &'static mut FakeWindow {
-    g_wins.get().push(FakeWindow { id: newId(), app, title: title.ws(), x, y, w, h, ..Default::default() });
-    g_wins.get().last_mut().unwrap()
+pub(super) fn openWindow(app: i32, title: impl Ws, x: f64, y: f64, w: f64, h: f64) -> HWND {
+    let id = newId();
+    g_wins.push(FakeWindow { id, app, title: title.ws(), x, y, w, h, ..Default::default() });
+    id
 }
+fn openSmall(app: i32, title: impl Ws, x: f64, y: f64, w: f64, h: f64) -> HWND { let id = openWindow(app, title, x, y, w, h); changeFake(id, |w| w.min = true); id }
 pub(super) fn fillDesktop() {
-    g_wins.get().clear();
+    g_wins.clear();
     let n = g_apps.get().len() as i32;
     let name = |i: i32| -> WString { g_apps.get()[(i % n) as usize].app.name.clone() };
     if g_crowd.v() >= 1 {
         openWindow(1 % n, name(1), 0.06, 0.10, 0.42, 0.58);
         openWindow(0, tr("Documents"), 0.52, 0.08, 0.36, 0.48);
-        openWindow(n - 1, name(n - 1), 0.34, 0.26, 0.40, 0.50).badge = if g_extras.v() { 3 } else { 0 };
+        let id = openWindow(n - 1, name(n - 1), 0.34, 0.26, 0.40, 0.50);
+        if g_extras.v() { changeFake(id, |w| w.badge = 3); }
     }
     if g_crowd.v() >= 2 {
-        openWindow(1 % n, tr1("%1 - second window", name(1)), 0.12, 0.2, 0.4, 0.5).min = true;
-        openWindow(1 % n, tr1("%1 - third window", name(1)), 0.2, 0.15, 0.4, 0.5).min = true;
-        openWindow(0, tr("Downloads"), 0.5, 0.3, 0.36, 0.4).min = true;
-        for i in 2..n - 1 { openWindow(i, name(i), 0.1 + i as f64 * 0.05, 0.12 + i as f64 * 0.03, 0.38, 0.5).min = i % 2 != 0; }
+        openSmall(1 % n, tr1("%1 - second window", name(1)), 0.12, 0.2, 0.4, 0.5);
+        openSmall(1 % n, tr1("%1 - third window", name(1)), 0.2, 0.15, 0.4, 0.5);
+        openSmall(0, tr("Downloads"), 0.5, 0.3, 0.36, 0.4);
+        for i in 2..n - 1 { let id = openWindow(i, name(i), 0.1 + i as f64 * 0.05, 0.12 + i as f64 * 0.03, 0.38, 0.5); changeFake(id, |w| w.min = i % 2 != 0); }
     }
     if g_crowd.v() >= 1 && g_extras.v() {
-        g_wins.get()[1].progress = 40000;
-        let last = openWindow(3 % n, name(3), 0.2, 0.3, 0.3, 0.4);
-        last.min = true;
-        last.flash = true;
+        g_wins.changeAt(1, |w| w.progress = 40000);
+        let last = openSmall(3 % n, name(3), 0.2, 0.3, 0.3, 0.4);
+        changeFake(last, |w| w.flash = true);
     }
-    let far_ = openWindow(2 % n, tr1("%1 (other monitor)", name(2)), 0.2, 0.2, 0.4, 0.5);
-    far_.min = true;
-    far_.other = true;
+    let far_ = openSmall(2 % n, tr1("%1 (other monitor)", name(2)), 0.2, 0.2, 0.4, 0.5);
+    changeFake(far_, |w| w.other = true);
     g_front.set(HWND::default());
-    for w in g_wins.get().iter() { if !w.min { g_front.set(w.id); } }
+    for w in g_wins.all() { if !w.min { g_front.set(w.id); } }
 }
-fn fake(h: HWND) -> Option<&'static mut FakeWindow> { g_wins.get().iter_mut().find(|w| w.id == h) }
+fn fake(h: HWND) -> Option<Rc<FakeWindow>> { g_wins.find(|w| w.id == h) }
+fn changeFake(h: HWND, how: impl FnOnce(&mut FakeWindow)) { g_wins.change(|w| w.id == h, how); }
 fn toFront(h: HWND) {
-    let wins = g_wins.get();
-    for i in 0..wins.len() {
-        if wins[i].id == h {
-            wins[i].min = false;
-            wins[i].flash = false;
-            wins[i..].rotate_left(1);
-        }
-    }
+    if let Some(w) = g_wins.placeOf(|w| w.id == h).and_then(|i| g_wins.remove(i)) { g_wins.push(FakeWindow { min: false, flash: false, ..(*w).clone() }); }
     g_front.set(h);
 }
-fn nextFront() { g_front.set(HWND::default()); for w in g_wins.get().iter() { if !w.min && !w.other { g_front.set(w.id); } } }
+fn nextFront() { g_front.set(HWND::default()); for w in g_wins.all() { if !w.min && !w.other { g_front.set(w.id); } } }
 fn sameTarget(a: &App, b: &App) -> bool { a.target == b.target && a.aumid == b.aumid }
 
 pub(super) fn fakeLook(it: &Item, _size: i32) -> ItemLook {
@@ -752,7 +749,7 @@ pub fn fakeScene(d: &Design) -> Scene {
     for i in 0..30 { s.load.past.push_back(18 + (i * 37 % 29) + (if i > 11 && i < 17 { 40 } else { 0 })); }
     s.now = unsafe { GetLocalTime() };
     let mut order: Vec<i32> = g_pins.get().clone();
-    let mut wins: Vec<&FakeWindow> = g_wins.get().iter().collect();
+    let mut wins = g_wins.all();
     wins.sort_by_key(|w| w.id.0 as usize); // buttons keep their order
     for w in &wins { if !order.contains(&w.app) { order.push(w.app); } }
     for &a in &order {
@@ -822,7 +819,7 @@ fn drawWall(g: &Graphics, r: &RECT) { // drawn once per size, then copied
     static kind: G<i32> = G::new(-1);
     let (w, h) = (r.right - r.left, r.bottom - r.top);
     if w <= 0 || h <= 0 { return; }
-    let good = match kept.get() { Some(b) => kind.v() == g_wall.v() && b.GetWidth() == w && b.GetHeight() == h, None => false };
+    let good = match &*kept.get() { Some(b) => kind.v() == g_wall.v() && b.GetWidth() == w && b.GetHeight() == h, None => false };
     if !good {
         let b = Bitmap::new(w, h, PixelFormat32bppPARGB);
         kind.set(g_wall.v());
@@ -834,7 +831,8 @@ fn drawWall(g: &Graphics, r: &RECT) { // drawn once per size, then copied
         }
         kept.set(Some(b));
     }
-    let Some(b) = kept.get() else { return };
+    let wall = kept.get();
+    let Some(b) = &*wall else { return };
     let st = g.Save();
     g.SetInterpolationMode(InterpolationModeNearestNeighbor);
     g.SetCompositingMode(CompositingModeSourceCopy);
@@ -860,10 +858,9 @@ pub(super) fn drawWallNow(g: &Graphics, r: &RECT) {
     }
 }
 
-fn workArea(desk: &RECT, strip: &RECT, d: &Design) -> RECT {
+fn workArea(desk: &RECT, strip: &RECT, d: &Design, gap: i32) -> RECT {
     let mut r = *desk;
     if d.reserve == 0 || d.autoHide != 0 || d.none != 0 { return r; }
-    let gap = g_bar.get().px(d.away);
     if d.edge == 0 { r.bottom = strip.top - gap; }
     if d.edge == 1 { r.top = strip.bottom + gap; }
     if d.edge == 2 { r.left = strip.right + gap; }
@@ -878,9 +875,9 @@ fn windowRect(w: &FakeWindow, work: &RECT) -> RECT {
 
 fn drawWindows(g: &Graphics, work: &RECT, u: f32) {
     let c = Color::rgb;
-    for w in g_wins.get().iter() {
+    for w in g_wins.all() {
         if w.min || w.other { continue; }
-        let r = windowRect(w, work);
+        let r = windowRect(&w, work);
         let front = w.id == g_front.v();
         if !w.max { let mut s = r; inflate(&mut s, (3.0 * u) as i32, (3.0 * u) as i32); offset(&mut s, 0, (2.0 * u) as i32); fillRound(g, &s, 9.0 * u, Color::argb(if front { 70 } else { 36 }, 0, 0, 0)); }
         fillRound(g, &r, if w.max { 0.0 } else { 7.0 * u }, if front { c(250, 251, 253) } else { c(233, 235, 240) });
@@ -924,18 +921,22 @@ fn openPanel(kind: &'static PanelKind, it: &Item, about: &str) {
 }
 
 pub(super) fn preview(area: &RECT) -> bool { // true when the mouse is over it
-    let area = *area;
-    let mut d: &Design = g_d.get(); // taken again where something may have changed it
-    let b = g_bar.get();
+    let mut b = g_bar.take(); // a click can do anything, so nobody else finds the bar half changed
+    let over = previewOf(*area, &mut b);
+    g_bar.set(b);
+    over
+}
+fn previewOf(area: RECT, b: &mut BarView) -> bool {
+    let mut d = g_d.copy(); // taken again where something may have changed it
     let (W, H) = (area.right - area.left, area.bottom - area.top);
     // Actual size: a piece of screen as large as this area. Whole screen: all of the monitor, scaled down.
-    let mut m: Option<&Monitor> = None;
-    for o in g_monitors.get().iter() { if o.id == *g_target.get() || m.is_none() { m = Some(o); } }
+    let mut m: Option<Monitor> = None;
+    for o in g_monitors.get().iter() { if o.id == *g_target.get() || m.is_none() { m = Some(o.clone()); } }
     let mut shrink = 1.0f64;
     let dpi = g_dpi.v() as f64;
     g_desk.set(area);
     if g_zoom.v() != 0 {
-        if let Some(m) = m {
+        if let Some(m) = &m {
             let (mw, mh) = ((m.rc.right - m.rc.left) as f64 * 96.0 / m.dpi as f64, (m.rc.bottom - m.rc.top) as f64 * 96.0 / m.dpi as f64);
             shrink = min(W as f64 / mw, H as f64 / mh) * 96.0 / dpi;
             let (w, h) = ((mw * shrink * dpi / 96.0) as i32, (mh * shrink * dpi / 96.0) as i32);
@@ -945,16 +946,16 @@ pub(super) fn preview(area: &RECT) -> bool { // true when the mouse is over it
     let k = g_desk.v();
     let side = d.edge >= 2;
     if g_opening.v() >= 0 && g_now.v() > g_opensAt.v() { // an app takes a moment to start, so that its icon can show it
-        let o = (g_wins.get().len() % 6) as f64 * 0.05;
+        let o = (g_wins.len() % 6) as f64 * 0.05;
         let app = g_opening.v();
         g_opening.set(-1);
-        let id = openWindow(app, &g_apps.get()[app as usize].app.name, 0.14 + o, 0.08 + o, 0.42, 0.52).id;
+        let id = openWindow(app, &g_apps.get()[app as usize].app.name, 0.14 + o, 0.08 + o, 0.42, 0.52);
         toFront(id);
     }
     if b.d.edge != d.edge { b.acts.clear(); b.bodyLen = 0.0; }
     b.d = d.clone();
-    b.theme = themeOf(d);
-    g_scene.set(fakeScene(d));
+    b.theme = themeOf(&d);
+    g_scene.set(fakeScene(&d));
     let dpiWas = b.dpi;
     let room = if side { k.bottom - k.top } else { k.right - k.left };
     let (mut thick, mut gap);
@@ -969,7 +970,7 @@ pub(super) fn preview(area: &RECT) -> bool { // true when the mouse is over it
         if d.edge == 2 { strip.left += gap; strip.right = strip.left + thick; }
         if d.edge == 3 { strip.right -= gap; strip.left = strip.right - thick; }
         b.size = sz(strip.right - strip.left, strip.bottom - strip.top);
-        layoutBar(b, g_scene.get(), room);
+        layoutBar(b, &g_scene.get(), room);
         let mut squeezed = false;
         for i in b.items.iter() { squeezed |= (i.kind == Kind::Pin || i.kind == Kind::Window) && i.rc.bottom - i.rc.top < b.px(d.button); }
         if !side || g_zoom.v() != 0 || !squeezed || shrink < 0.35 { break; }
@@ -979,19 +980,19 @@ pub(super) fn preview(area: &RECT) -> bool { // true when the mouse is over it
     if dpiWas != b.dpi || b.space != room { b.acts.clear(); b.bodyLen = 0.0; }
     b.space = room;
     b.realLength = 0;
-    if let Some(m) = m {
+    if let Some(m) = &m {
         if g_zoom.v() == 0 && d.fit == 0 { // this piece of screen is shorter than the monitor
             let all = mulDiv(if side { m.rc.bottom - m.rc.top } else { m.rc.right - m.rc.left }, b.dpi as i32, m.dpi as i32);
             if all > room { b.realLength = (if side { b.size.cy } else { b.size.cx }) + (all - room) * d.length / 100; }
         }
     }
     b.from = (room - (if side { b.size.cy } else { b.size.cx })) / 2;
-    settleBar(b, g_scene.get());
+    settleBar(b, &g_scene.get());
     let mut barRc = strip;
     if side { barRc.top += (room - b.size.cy) / 2; barRc.bottom = barRc.top + b.size.cy; }
     else { barRc.left += (room - b.size.cx) / 2; barRc.right = barRc.left + b.size.cx; }
     g_barRc.set(barRc);
-    let work = workArea(&k, &strip, d);
+    let work = workArea(&k, &strip, &d, gap);
 
     // --- the mouse on the pretend desktop
     let here = inside(&k);
@@ -1020,7 +1021,7 @@ pub(super) fn preview(area: &RECT) -> bool { // true when the mouse is over it
     let goal: f32 = if wantBar || (!g_full.v() && d.none == 0 && now.wrapping_sub(g_leftBar.v()) < d.hideDelay as u64) { 1.0 } else { 0.0 };
     g_barMoves.set(false);
     if g_shown.v() != goal {
-        let step = if moves(d) { dt / 0.18f32 } else { 1.0 };
+        let step = if moves(&d) { dt / 0.18f32 } else { 1.0 };
         g_shown.set(if goal > g_shown.v() { min(goal, g_shown.v() + step) } else { max(goal, g_shown.v() - step) });
         g_barMoves.set(true);
     }
@@ -1031,16 +1032,15 @@ pub(super) fn preview(area: &RECT) -> bool { // true when the mouse is over it
     if pressed && here && !overBar {
         let inMenu = g_startOpen.v();
         g_startOpen.set(false);
-        for i in (0..g_wins.get().len()).rev() {
+        for w in g_wins.all().into_iter().rev() {
             if inMenu || g_full.v() { break; }
-            let w = &mut g_wins.get()[i];
-            let r = windowRect(w, &work);
+            let r = windowRect(&w, &work);
             if w.min || w.other || !ptIn(&r, mouseAt) { continue; }
             let x = rc(r.right - (32.0 * u) as i32, r.top, r.right, r.top + (30.0 * u) as i32);
             let big = rc(x.left - (28.0 * u) as i32, x.top, x.left, x.bottom);
             let id = w.id;
-            if ptIn(&x, mouseAt) { g_wins.get().remove(i); nextFront(); break; }
-            if ptIn(&big, mouseAt) { w.max = !w.max; }
+            if ptIn(&x, mouseAt) { g_wins.keep(|o| o.id != id); nextFront(); break; }
+            if ptIn(&big, mouseAt) { changeFake(id, |w| w.max = !w.max); }
             else if (mouseAt.y as f32) < r.top as f32 + 30.0 * u && !w.max {
                 g_active.set(crate::base::w("window"));
                 g_dragX.set(w.x - mouseAt.x as f64 / (work.right - work.left) as f64);
@@ -1053,10 +1053,10 @@ pub(super) fn preview(area: &RECT) -> bool { // true when the mouse is over it
         g_again.set(true);
     }
     if g_dragWin.v() >= 0 {
-        if let Some(w) = fake(g_front.v()) {
+        changeFake(g_front.v(), |w| {
             w.x = min(0.95, max(-0.3, g_dragX.v() + mouseAt.x as f64 / (work.right - work.left) as f64));
             w.y = min(0.95, max(0.0, g_dragY.v() + mouseAt.y as f64 / (work.bottom - work.top) as f64));
-        }
+        });
         if !down { g_dragWin.set(-1); }
     }
     if pressed { g_panelWas.set(if !panelMonitor().0.is_null() { g_panel.v() } else { None }); panelClose(); }
@@ -1080,7 +1080,7 @@ pub(super) fn preview(area: &RECT) -> bool { // true when the mouse is over it
         let kind = if it.kind == Kind::Pin || it.kind == Kind::Window { Kind::Apps } else if it.kind == Kind::Icon { Kind::Tray } else { it.kind };
         let z = sz(widthOf(partLabel(kind), 12.0, false) + px(22), px(34));
         holdPart(kind, it.zone, it.part, pt(z.cx / 2, z.cy / 2), z);
-        d = g_d.get(); // the part is no longer in it
+        d = g_d.copy(); // the part is no longer in it
         g_press.set(-1);
         g_startOpen.set(false);
         g_again.set(true);
@@ -1134,7 +1134,7 @@ pub(super) fn preview(area: &RECT) -> bool { // true when the mouse is over it
                 for (i, a) in g_apps.get().iter().enumerate() {
                     if sameTarget(&a.app, &it.app) {
                         g_opening.set(i as i32);
-                        g_opensAt.set(g_now.v() + if moves(d) && d.starting != 3 { 1.2 } else { 0.0 });
+                        g_opensAt.set(g_now.v() + if moves(&d) && d.starting != 3 { 1.2 } else { 0.0 });
                         break;
                     }
                 }
@@ -1142,13 +1142,12 @@ pub(super) fn preview(area: &RECT) -> bool { // true when the mouse is over it
             Kind::Window => {
                 let in_ = it.all.iter().position(|&h| h == g_front.v());
                 if it.all.len() > 1 { toFront(match in_ { Some(n) if n + 1 < it.all.len() => it.all[n + 1], _ => it.all[0] }); }
-                else if in_.is_some() { if d.click == 0 { if let Some(w) = fake(g_front.v()) { w.min = true; } nextFront(); } }
+                else if in_.is_some() { if d.click == 0 { changeFake(g_front.v(), |w| w.min = true); nextFront(); } }
                 else { toFront(it.hwnd); }
             }
             Kind::Desktop => {
-                let mut any = false;
-                for w in g_wins.get().iter() { any |= !w.min && !w.other; }
-                for w in g_wins.get().iter_mut() { if !w.other { w.min = any; } }
+                let any = g_wins.find(|w| !w.min && !w.other).is_some();
+                g_wins.changeAll(|w| if !w.other { w.min = any; });
                 nextFront();
             }
             Kind::Music => if it.id == 1 { g_playing.set(!g_playing.v()); },
@@ -1187,18 +1186,18 @@ pub(super) fn preview(area: &RECT) -> bool { // true when the mouse is over it
                 _ => pageOf("Layout"),
             };
         }
-        if page >= 0 { openPage(page); d = g_d.get(); }
+        if page >= 0 { openPage(page); d = g_d.copy(); }
     }
 
     if stepBar(b, dt as f64) { g_barMoves.set(true); }
-    if b.fxLive || answers(d) { if stepEffects(b, true) < 1e8 { g_barMoves.set(true); } }
+    if b.fxLive || answers(&d) { if stepEffects(b, true) < 1e8 { g_barMoves.set(true); } }
     if g_opening.v() >= 0 { g_barMoves.set(true); }
 
     // --- drawing it
     if !drawn(&area) { return here; }
     static g_deskPx: G<Vec<u32>> = G::new(Vec::new()); // the pretend desktop without the bar, drawn when something on it changes
     static deskIs: G<String> = G::new(String::new());
-    let desk = g_deskPx.get();
+    let mut desk = g_deskPx.get();
     let (kw, kh) = (k.right - k.left, k.bottom - k.top);
     if kw <= 0 || kh <= 0 { return here; }
     let mut start = RECT::default();
@@ -1206,7 +1205,7 @@ pub(super) fn preview(area: &RECT) -> bool { // true when the mouse is over it
     let mut is = format!("{} {} {} {:.6} {} {} {} {}{}", kw, kh, g_wall.v(), u, work.left - k.left, work.top - k.top,
                          work.right - k.left, work.bottom - k.top, if g_full.v() { " full" } else { "" });
     if g_startOpen.v() { is += &format!(" start {} {} {}{}", barRc.left + start.left, barRc.top + start.top, d.edge, if b.theme.light { "l" } else { "d" }); }
-    for w in g_wins.get().iter() {
+    for w in g_wins.all() {
         if !w.min && !w.other { is += &format!("|{} {:.6} {:.6}{}{}", w.id.0 as usize, w.x, w.y, if w.max { "m" } else { "" }, if w.id == g_front.v() { "f" } else { "" }); }
     }
     let newDesk = is != *deskIs.get() || desk.len() != kw as usize * kh as usize;
@@ -1249,13 +1248,13 @@ pub(super) fn preview(area: &RECT) -> bool { // true when the mouse is over it
     }
 
     // The bar as it is now, and where it lies while it slides in or out
-    let canvas = g_canvas.get();
+    let mut canvas = g_canvas.get();
     let shown = g_shown.v();
-    let alive = movesBehind(d) && shown > 0.01;
-    let show = alive && g_now.v() - g_showed.v() >= showPause(d, b.stirred()) - 0.002;
+    let alive = movesBehind(&d) && shown > 0.01;
+    let show = alive && g_now.v() - g_showed.v() >= showPause(&d, b.stirred()) - 0.002;
     if show { g_showed.set(g_now.v()); }
     let mut part = RECT::default();
-    if shown > 0.01 { part = canvas.paint(b, g_scene.get(), show); }
+    if shown > 0.01 { part = canvas.paint(b, &g_scene.get(), show); }
     let z = canvas.size();
     let out = shown * shown * (3.0 - 2.0 * shown);
     let travel = ((1.0 - out) * (thick + gap) as f32) as i32;
@@ -1285,7 +1284,7 @@ pub(super) fn preview(area: &RECT) -> bool { // true when the mouse is over it
     if isEmpty(&g_paint.v()) { g_paint.set(was); return here; }
     g_clip.set(k);
     putPixels(&k, desk.as_ptr(), kw, false);
-    if shown > 0.01 && blurs(d) { // a rough stand-in for the blur Windows does
+    if shown > 0.01 && blurs(&d) { // a rough stand-in for the blur Windows does
         if let Some(g) = gg() {
             let mut r = inPic;
             offset(&mut r, pic.left, pic.top);
@@ -1320,7 +1319,7 @@ pub(super) fn preview(area: &RECT) -> bool { // true when the mouse is over it
     }
     if shown > 0.01 && strength < 100 {
         static g_weak: G<Vec<u32>> = G::new(Vec::new());
-        let weak = g_weak.get();
+        let mut weak = g_weak.get();
         weak.clear();
         if !canvas.pixels().is_null() { weak.extend_from_slice(unsafe { std::slice::from_raw_parts(canvas.pixels(), z.cx as usize * z.cy as usize) }); }
         let by = (strength * 256 / 100) as u32;

@@ -634,18 +634,19 @@ pub fn appLooks(t: &WString) -> Vec<(WString, WString)> {
     v
 }
 // The look with that name, or none. Files are read again now and then: this is asked for every two seconds.
-// What it returns holds until the next call, as in C++.
 static g_namedAt: G<u64> = G::new(0);
-fn lookNamed(name: &WString) -> Option<&'static Design> {
-    static all: G<BTreeMap<WString, Design>> = G::new(BTreeMap::new());
+fn lookNamed(name: &WString) -> Option<Rc<Design>> {
+    static all: G<BTreeMap<WString, Rc<Design>>> = G::new(BTreeMap::new());
     let tick = || unsafe { GetTickCount64() };
     if all.get().is_empty() || tick() - g_namedAt.v() > 30000 {
         g_namedAt.set(tick());
-        all.get().clear();
-        for d in savedDesigns() { all.get().insert(d.name, d.d); }
-        for d in readyDesigns() { all.get().insert(d.name.clone(), d.d.clone()); }
+        let mut now = BTreeMap::new();
+        for d in savedDesigns() { now.insert(d.name, Rc::new(d.d)); }
+        for d in readyDesigns() { now.insert(d.name.clone(), Rc::new(d.d.clone())); }
+        all.set(now);
     }
-    all.get().get(name)
+    let look = all.get().get(name).cloned();
+    look
 }
 // ---- another design each time the PC starts
 // It is remembered in a part of the registry that Windows forgets when somebody signs out or shuts down, but not in sleep. The time
@@ -653,7 +654,7 @@ fn lookNamed(name: &WString) -> Option<&'static Design> {
 fn sessionKey() -> WString { w("Software\\") + APP_NAME + if unsafe { GetEnvironmentVariableW(windows::core::w!("RUSTYBAR_HOME"), None) } != 0 { ".TestSession" } else { ".Session" } }
 static g_random: G<(i32, WString)> = G::new((0, WString::new())); // which kind of designs, and the one that was picked
 pub fn looksForget() { g_random.set((0, WString::new())); g_namedAt.set(0); } // look them up again: the settings can have picked another, or saved one
-fn randomDesign(kind: i32) -> Option<&'static Design> {
+fn randomDesign(kind: i32) -> Option<Rc<Design>> {
     if g_random.get().0 != kind {
         let mut buf = [0u16; 200];
         let mut size = std::mem::size_of_val(&buf) as u32;
@@ -661,8 +662,9 @@ fn randomDesign(kind: i32) -> Option<&'static Design> {
         let t = WString::upTo0(&buf); // "1=Neon grid"
         if had && t.starts(&ws!("{}=", kind)) { g_random.set((kind, t.substr(2))); }
     }
-    if g_random.get().0 != kind || lookNamed(&g_random.get().1).is_none() { randomPick(kind); }
-    lookNamed(&g_random.get().1)
+    let (of, name) = g_random.copy();
+    if of == kind { if let Some(look) = lookNamed(&name) { return Some(look); } }
+    lookNamed(&randomPick(kind))
 }
 pub fn randomPick(kind: i32) -> WString { // returns its name; empty when there is none of that kind
     use std::hash::{BuildHasher, Hasher};
@@ -700,7 +702,7 @@ impl Designs {
     pub fn now(&self, monitor: &WString, exe: &WString) -> Design { // exe: of the window in use there, or empty
         let day = self.of(monitor);
         let all = &self.all;
-        let mut look: Option<&Design> = None;
+        let mut look: Option<Rc<Design>> = None;
         let mut app = false;
         if !exe.empty() && !all.appDesigns.empty() {
             for a in appLooks(&all.appDesigns) { if a.0 == *exe { look = lookNamed(&a.1); if look.is_some() { app = true; break; } } }
@@ -716,16 +718,16 @@ impl Designs {
             let tick = || unsafe { GetTickCount64() };
             if at.v() == 0 || tick() - at.v() > 30000 { at.set(tick()); own.set(savedDesigns()); }
             let ready = readyDesigns();
-            let mine: &'static [NamedDesign] = own.get();
+            let mine = own.get();
             let first = if all.daily == 2 { 0 } else { ready.len() };
             let n = first + if all.daily == 1 { 0 } else { mine.len() };
             if n != 0 {
                 let i = daysBetween(&SYSTEMTIME { wYear: 2020, wMonth: 1, wDay: 1, ..Default::default() }, &SYSTEMTIME { wYear: t.wYear, wMonth: t.wMonth, wDay: t.wDay, ..Default::default() }) as usize % n;
-                look = Some(if i < first { &ready[i].d } else { &mine[i - first].d });
+                look = Some(Rc::new(if i < first { ready[i].d.clone() } else { mine[i - first].d.clone() }));
             }
         }
         let Some(look) = look else { return day.clone() };
-        let mut d = dressed(look, day);
+        let mut d = dressed(&look, day);
         d.edge = day.edge; // windows should not have to move twice a day
         d.autoHide = day.autoHide;
         d.reserve = day.reserve;

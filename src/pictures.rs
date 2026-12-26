@@ -278,7 +278,8 @@ pub fn pictureTitle(n: &WString) -> WString {
 pub fn openPicture(name: &WString) -> Option<Arc<Picture>> {
     static OPEN: G<BTreeMap<WString, (Weak<Picture>, u64)>> = G::new(BTreeMap::new()); // second: when it was found missing
     if !isKept(name) { return None; }
-    let o = OPEN.get().entry(name.clone()).or_default();
+    let mut open = OPEN.get();
+    let o = open.entry(name.clone()).or_default();
     if let Some(p) = o.0.upgrade() { return Some(p); }
     if o.1 != 0 && unsafe { GetTickCount64() } - o.1 < 3000 { return None; }
     let p = readPicture(&pathOf(name));
@@ -1132,7 +1133,7 @@ fn blurred(px: &mut [u32], w: i32, h: i32, r: i32, around: bool) {
             let (n, rows, step) = if down { (h, w, w) } else { (w, h, 1) };
             let R = min(r, (n - 1) / 2);
             if R < 1 { continue; }
-            let line = LINE.get();
+            let mut line = LINE.get();
             line.resize(n as usize, 0);
             let line = line.as_mut_ptr();
             let part = _mm_set1_ps(1.0f32 / (2 * R + 1) as f32);
@@ -1168,11 +1169,11 @@ fn scaled(p: &Picture, frame: i32, x: f64, y: f64, sw: f64, sh: f64, w: i32, h: 
     static SRC: G<Vec<u32>> = G::new(Vec::new());
     static MID: G<Vec<u32>> = G::new(Vec::new());
     static SUM: G<Vec<u16>> = G::new(Vec::new());
-    let (src, mid, sum) = (SRC.get(), MID.get(), SUM.get());
+    let (mut src, mut mid, mut sum) = (SRC.get(), MID.get(), SUM.get());
     let (down, across) = (mixes(y, sh, h, p.h), mixes(x, sw, w, p.w));
     let last = &down[h as usize - 1];
     let (top, end) = (down[0].from, last.from + last.part.len() as i32);
-    if !p.rows(frame, top, end, src) { return false; }
+    if !p.rows(frame, top, end, &mut src) { return false; }
     let wide = w as usize;
     unsafe {
         let zero = _mm_setzero_si128();
@@ -1362,8 +1363,9 @@ impl PictureLayer {
             if ch > h && (!side || !slides) { let k = h as f64 / ch as f64; sy = (ph - ph * k) * at; sh = ph * k; ch = h; }
         }
         static ONCE: G<Vec<u32>> = G::new(Vec::new());
+        let mut once = ONCE.get();
         let keep = (pic.frames() > 1 || self.drift_ != 0.0) && cw as usize * ch as usize * 4 * pic.frames() as usize <= self.most;
-        let now: &mut Vec<u32> = if keep { &mut self.frames_[n as usize] } else { ONCE.get() };
+        let now: &mut Vec<u32> = if keep { &mut self.frames_[n as usize] } else { &mut once };
         if !keep || now.is_empty() {
             if !scaled(&pic, n, sx, sy, sw, sh, cw, ch, now) { return false; }
             if lay.blur != 0 { blurred(now, cw, ch, max(1, mulDiv(lay.blur, scale96, 96)), repeat); }
@@ -1372,7 +1374,7 @@ impl PictureLayer {
         self.shown_ = n;
         self.every_ = if side { ch } else { cw };
         self.off_ = self.offset(t);
-        let now: &[u32] = if keep { &self.frames_[n as usize] } else { ONCE.get() };
+        let now: &[u32] = if keep { &self.frames_[n as usize] } else { &once };
         let out = &mut self.out_;
         let off = self.off_;
         out.clear();

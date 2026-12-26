@@ -4,8 +4,7 @@ Win32 taskbar replacement for Windows 11 in Rust, one bar per monitor. No framew
 A 1:1 port of [MultiBar 0.14](https://github.com/BlazejZuk/RustyBar/tree/v0.14) (C++17), its name until December 2026; names, files and comments are those of the original.
 Windows is the only target. Linux is just where Claude compiles and tests it.
 
-- Build: `cargo build --release` (MSVC toolchain, `+crt-static`). `src/base.rs` stands for std::wstring and globals (`G<T>`: never keep a reference
-  into a global across a call that pumps messages), `src/gdip.rs` for the GDI+ classes, `common.rs`, `design_h.rs` and `ui_h.rs` for the headers.
+- Build: `cargo build --release` (MSVC toolchain, `+crt-static`). `src/base.rs` stands for std::wstring and globals, `src/gdip.rs` for the GDI+ classes, `common.rs`, `design_h.rs` and `ui_h.rs` for the headers.
 - GitHub (`.github/workflows/checks.yml`) builds every pull request on Windows and runs Clippy, `cargo test` and `test/texts.py`; strangers can send one, so it stays without
   secrets and with read-only rights. `rust-toolchain.toml` fixes the version of Rust. Quick tests go into `tests/`; one that touches settings sets `RUSTYBAR_HOME` first, as `tests/quick.rs` does.
   On Linux: `cargo clippy --target x86_64-pc-windows-gnu --all-targets -- -D warnings`; `cargo test --target x86_64-pc-windows-gnu --no-run` and start the exe it names under Wine.
@@ -22,6 +21,12 @@ Windows is the only target. Linux is just where Claude compiles and tests it.
   through `readText` and `writeText`. A new settings file also belongs in `src/copies.rs` ("Keep a copy"), which decides as well what a copy or design from somebody else may bring.
 - One `Design` struct and one `Field` table (`src/design_h.rs`) drive storage, limits, the real bar, the preview and
   the designer's pages. A new setting is one line in the struct and one in the table, plus its use in `render.rs`.
+- What the whole program shares is a `G<T>` (`L<T>` when code has to make it) and belongs to the thread that uses it first; for several threads there are
+  `AllThreads`, atomics and Mutex. `get()` lends it until the end of the block or statement, and a call to Windows can run any of our window procedures
+  meanwhile, so copy out what you need first (`copy()`, `v()`), above all in `if let`, `match` and `for`, which keep what they look into for their whole
+  body. Lists that change while others read them (windows, tray icons, rows, tiles) are a `List<T>`, whose readers get the entries as they were; a bar is a
+  `BarRef`: pass that, and `get()` only for a moment. Lending one twice for a change, or in another thread, stops a test version (`tests/shared.rs`) and
+  writes "shared data" with both places into the log of the finished one; `finish` in `test/helpers.sh` fails over such a line.
 - What moves: `frames.rs` ticks with the monitor (WM_FRAME, only when somebody calls `frameNext`), `motion.rs` keeps the state
   of every button (`Act`), `canvas.rs` redraws only the buttons whose fingerprint (`pictureOf` in `render.rs`) changed, `show.rs`
   draws moving backgrounds, `popup.rs` fades and glides our small windows. Something new that a button shows has to be part

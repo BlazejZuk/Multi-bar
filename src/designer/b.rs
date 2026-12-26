@@ -231,7 +231,7 @@ fn listPop(r: &RECT) {
     }
     gfx().SetClipRegion(&old);
     // taken out, because it may open the next list; openList puts in a new one every time
-    if hit >= 0 { g_pop.set(Pop::None); if let Some(pick) = g_popPick.get().take() { pick(hit); } g_again.set(true); }
+    if hit >= 0 { g_pop.set(Pop::None); let pick = g_popPick.take(); if let Some(pick) = pick { pick(hit); } g_again.set(true); }
 }
 pub(super) fn popFrame() {
     let r = g_popRc.v();
@@ -320,9 +320,11 @@ unsafe extern "system" fn oneFont(l: *const LOGFONTW, _: *const TEXTMETRICW, kin
     if face[0] != b'@' as u16 && kind & TRUETYPE_FONTTYPE != 0 { (*(p.0 as *mut Vec<WString>)).push(WString::upTo0(face)); }
     1
 }
-fn fontNames() -> &'static mut Vec<WString> {
-    static v: G<Vec<WString>> = G::new(Vec::new());
-    if !v.get().is_empty() { return v.get(); }
+fn fontNames() -> &'static [WString] {
+    static v: std::sync::OnceLock<Vec<WString>> = std::sync::OnceLock::new();
+    v.get_or_init(fontsNow)
+}
+fn fontsNow() -> Vec<WString> {
     let mut all: Vec<WString> = Vec::new();
     unsafe {
         let dc = GetDC(None);
@@ -334,8 +336,7 @@ fn fontNames() -> &'static mut Vec<WString> {
     all.sort();
     all.dedup();
     if all.is_empty() { all.push(w("Segoe UI")); }
-    v.set(all);
-    v.get()
+    all
 }
 pub fn pickFile(owner: HWND, save: bool, filter: &str, ext: &str, path: &mut WString) -> bool {
     let mut f = [0u16; 1024];
@@ -407,18 +408,15 @@ pub fn card(r: &RECT, t: impl Ws, about: impl Ws, icon: BitmapPtr) -> RECT { // 
     right
 }
 
-fn worksNow(f: &Field) -> bool { f.when.map_or(true, |when| when(g_d.get())) } // !f.when || f.when(g_d)
+fn worksNow(f: &Field) -> bool { f.when.map_or(true, |when| when(&g_d.get())) } // !f.when || f.when(g_d)
 // With one monitor some settings have nothing to do. They stay visible in grey and keep what was chosen, for when another one is connected.
 pub fn alone() -> bool { g_monitors.get().len() < 2 }
 fn needsTwo(f: &Field) -> bool { [num!(allMonitors), num!(desktopOne), num!(startOn), num!(bring), num!(comeback), num!(none)].iter().any(|n| is(f, *n)) }
 pub fn resting(r: &RECT, draw: impl FnOnce()) { // drawn as always, but out of reach
-    let real = g_in.get().clone();
-    let i = g_in.get();
-    i.p = pt(-1000, -1000);
-    i.pressed = false; i.right = false;
+    let real = g_in.copy();
+    { let mut i = g_in.get(); i.p = pt(-1000, -1000); i.pressed = false; i.right = false; }
     draw();
-    let i = g_in.get();
-    i.p = real.p; i.pressed = real.pressed; i.right = real.right;
+    { let mut i = g_in.get(); i.p = real.p; i.pressed = real.pressed; i.right = real.right; }
     let bg = g_look.v().bg;
     box_(r, 8.0, Color::argb(125, bg.GetR(), bg.GetG(), bg.GetB()));
     if clicked(r) { note("This needs a second monitor. What you chose stays as it is."); }
@@ -451,7 +449,7 @@ fn fieldRowNow(f: &'static Field, r: &RECT) {
             return;
         }
     }
-    if g_find.get().empty() && is(f, num!(blur)) && g_d.get().blur != 0 && !blurs(g_d.get()) {
+    if g_find.get().empty() && is(f, num!(blur)) && g_d.get().blur != 0 && !blurs(&g_d.get()) {
         say(f.label, &rc(label.left, label.top + px(4), label.right, mid + px(4)), g_look.get().text, 0, 13.0, false, false);
         say("\u{201C}Transparency effects\u{201D} are off in Windows, so nothing blurs", &rc(label.left, mid, label.right, r.bottom - px(3)), g_look.get().dim, 0, 11.0, false, false);
     } else if g_find.get().empty() && alone() && needsTwo(f) {
@@ -471,7 +469,7 @@ fn fieldRowNow(f: &'static Field, r: &RECT) {
     match f.type_ {
         FieldType::Toggle => {
             let Some(num) = f.num else { return };
-            if toggle(&rc(r.left + px(16), r.top, r.right - pad, r.bottom), g_d.get().num(num) != 0) { let v = g_d.get().numMut(num); *v = (*v == 0) as i32; }
+            if toggle(&rc(r.left + px(16), r.top, r.right - pad, r.bottom), g_d.get().num(num) != 0) { let mut d = g_d.get(); let v = d.numMut(num); *v = (*v == 0) as i32; }
         }
         FieldType::Number => {
             let Some(num) = f.num else { return };
@@ -537,8 +535,8 @@ fn fieldRowNow(f: &'static Field, r: &RECT) {
                 s.right = x.left - px(6);
                 if button("\u{D7}", &x, false, true) { g_d.get().txtMut(str).clear(); return; }
             }
-            let v = g_d.get().txt(str);
-            if button(if v.empty() { w("Choose\u{2026}") } else { pictureTitle(v) }, &s, false, true) { choosePicture(str); }
+            let v = g_d.get().txt(str).clone();
+            if button(if v.empty() { w("Choose\u{2026}") } else { pictureTitle(&v) }, &s, false, true) { choosePicture(str); }
         }
         FieldType::FontName => {
             let Some(str) = f.str else { return };
@@ -549,7 +547,7 @@ fn fieldRowNow(f: &'static Field, r: &RECT) {
             if clicked(&c) {
                 let all = fontNames();
                 let at = all.iter().position(|n| n == g_d.get().txt(str)).unwrap_or(all.len()) as i32;
-                openList(&c, all.clone(), at, Box::new(|i| g_d.get().font = fontNames()[i as usize].clone()));
+                openList(&c, all.to_vec(), at, Box::new(|i| g_d.get().font = fontNames()[i as usize].clone()));
             }
         }
         FieldType::Parts => {}
@@ -610,7 +608,7 @@ pub fn fieldsPage(r: &RECT, y: i32, left: i32) -> i32 { // the page of the desig
 fn ownEmpty(n: i32) -> bool { let o = ownPart(n); let d = g_d.get(); d.txt(o.text).empty() && d.txt(o.picture).empty() && d.txt(o.open).empty() }
 fn showOwn(n: i32) { // on the bar, unless it is there
     let k = if n == 0 { Kind::Own1 } else if n == 1 { Kind::Own2 } else { Kind::Own3 };
-    if hasPart(g_d.get(), k) { return; }
+    if hasPart(&g_d.get(), k) { return; }
     let mut v = partsOf(&g_d.get().right);
     let mut at = 0; // behind the own parts that are there already
     for i in 0..v.len() { if ownIndex(v[i]) >= 0 { at = i + 1; } }
@@ -650,7 +648,8 @@ pub(super) fn ownPage(r: &RECT, y: i32) -> i32 {
 static g_iconRound: G<i32> = G::new(0);
 pub fn iconsChanged() {
     *g_iconRound.get() += 1;
-    for n in 0..g_apps.get().len() {
+    let count = g_apps.get().len();
+    for n in 0..count {
         let app = g_apps.get()[n].app.clone();
         if !app.target.isAt(0, 8, "pretend\\") { let i = appIcon(&app, 96); if i.is_some() { g_apps.get()[n].icon = i; } }
     }
@@ -658,14 +657,14 @@ pub fn iconsChanged() {
 }
 
 fn cardScene(d: &Design) -> Scene {
-    let wins = std::mem::take(g_wins.get());
+    let wins = g_wins.put(Vec::new());
     let front = g_front.v();
     let extras = g_extras.v();
     g_extras.set(false);
     let n = g_apps.get().len() as i32;
     let name = |i: i32| g_apps.get()[i as usize].app.name.clone();
     openWindow(1 % n, name(1 % n), 0.0, 0.0, 1.0, 1.0);
-    let id = openWindow(2 % n, name(2 % n), 0.0, 0.0, 1.0, 1.0).id;
+    let id = openWindow(2 % n, name(2 % n), 0.0, 0.0, 1.0, 1.0);
     g_front.set(id);
     let mut s = fakeScene(d);
     let most = if d.labels != 0 { 3 } else { 5 };
@@ -676,7 +675,7 @@ fn cardScene(d: &Design) -> Scene {
     let mut byWindow: BTreeMap<usize, ItemLook> = BTreeMap::new();
     for (i, k) in s.apps.iter().zip(looks) { if !i.hwnd.0.is_null() { byWindow.insert(i.hwnd.0 as usize, k); } }
     s.look = Some(Rc::new(move |i: &Item, size: i32| match byWindow.get(&(i.hwnd.0 as usize)) { Some(k) if !i.hwnd.0.is_null() => k.clone(), _ => fakeLook(i, size) }));
-    g_wins.set(wins);
+    g_wins.put(wins);
     g_front.set(front);
     g_extras.set(extras);
     s
@@ -735,8 +734,9 @@ pub fn drawCard(d: &Design, r: &RECT) {
     let size = ws!("{}x{} {} {}", w, h, g_wall.v(), g_iconRound.v());
     let key = designText(d) + &size;
     if walls.get().len() > 8 && !walls.get().contains_key(&size) { walls.get().clear(); cache.get().clear(); g_alive.get().clear(); }
-    let wall = match walls.get().get(&size) {
-        Some(k) => k.clone(),
+    let kept = walls.get().get(&size).cloned();
+    let wall = match kept {
+        Some(k) => k,
         None => {
             let mut px = vec![0u32; w as usize * h as usize];
             {
@@ -754,8 +754,8 @@ pub fn drawCard(d: &Design, r: &RECT) {
     if cache.get().len() > 120 { cache.get().clear(); }
     let kept = cache.get().get(&key).cloned();
     let c = kept.unwrap_or_else(|| {
-        let card = Rc::new(G::new(Card::default()));
-        let c = card.get();
+        let mut card = Card::default();
+        let c = &mut card;
         let v = &mut c.v;
         v.d = d.clone();
         v.theme = themeOf(d);
@@ -787,6 +787,7 @@ pub fn drawCard(d: &Design, r: &RECT) {
         let bar = c.canvas.bar();
         c.x = if side { (if d.edge == 2 { gap } else { w - gap - thick }) - bar.left } else { 0 };
         c.y = if side { 0 } else { (if d.edge == 1 { gap } else { h - gap - thick }) - bar.top };
+        let card = Rc::new(G::new(card));
         cache.get().insert(key, card.clone());
         card
     });
@@ -804,7 +805,7 @@ pub fn drawCard(d: &Design, r: &RECT) {
     };
     lay();
     let (card, clip) = (c.clone(), g_clip.v());
-    lives(&r, Rc::new(move |due| { if !stepCard(card.get(), &r, due) { return false; } lay(); true }),
+    lives(&r, Rc::new(move |due| { if !stepCard(&mut card.get(), &r, due) { return false; } lay(); true }),
           Some(Rc::new(move || c.get().busy || (ptIn(&r, g_in.get().p) && ptIn(&clip, g_in.get().p)))));
 }
 /// std::mt19937
@@ -906,9 +907,9 @@ pub fn coloursFrom(picture: &Bitmap, mode: bool) { // mode: also a light or dark
     for k in 1..36 { if weight[k] > weight[best] { best = k; } }
     let hue = (best as f64 + 0.5) / 36.0;
     let strong = if weight[best] > n * 0.004 { sat[best] / weight[best] } else { 0.0 }; // a grey picture stays grey
-    let d = g_d.get();
+    let mut d = g_d.get();
     if mode { d.mode = if light > 0.6 * n { 2 } else { 1 }; }
-    let pale = themeOf(d).light;
+    let pale = themeOf(&d).light;
     d.back = argb(if pale { fromHsv(hue, 0.10 * strong, 0.96, 255) } else { fromHsv(hue, 0.55 * strong, 0.17, 255) });
     d.back2 = argb(if pale { fromHsv(hue, 0.22 * strong, 0.93, 255) } else { fromHsv(hue, 0.6 * strong, 0.30, 255) });
     d.accent = argb(if pale { fromHsv(hue, max(0.0, 0.85 * strong), 0.7, 255) } else { fromHsv(hue, 0.6 * strong, 1.0, 255) });
@@ -925,11 +926,11 @@ pub(super) fn fromWallpaper() -> bool {
 pub fn useDesign(n: &Design) {
     let was = g_d.get().clone();
     g_d.set(n.clone());
-    keepWhole(g_d.get(), &was);
+    keepWhole(&mut g_d.get(), &was);
     g_startOpen.set(false);
     if g_target.get().empty() {
         putDesign();
-        if toEvery(g_edit.get(), &was) { note("This design is for every monitor. Ctrl + Z brings their own ones back."); }
+        if toEvery(&mut g_edit.get(), &was) { note("This design is for every monitor. Ctrl + Z brings their own ones back."); }
     }
 }
 // For the bars at once, also when something else is still being tried out in the designer.
@@ -946,7 +947,7 @@ pub fn useNow(n: &Design) {
         g_edit.get().own.insert(g_target.get().clone(), g_d.get().clone());
         next.own.insert(g_target.get().clone(), g_d.get().clone());
     }
-    if sameAll(&next, g_saved.get()) { return; }
+    if sameAll(&next, &g_saved.get()) { return; }
     if !next.save() { notSaved("The settings could not be saved."); return; }
     g_saved.set(next);
     tellBars();

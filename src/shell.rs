@@ -222,7 +222,7 @@ pub fn showDesktop() {
 static g_desktopAsked: G<(u64, Vec<HWND>)> = G::new((0, Vec::new()));
 fn desktopNow() -> Vec<HWND> { // the window in front, and all that can be seen
     let mut v = vec![unsafe { GetForegroundWindow() }];
-    v.extend(g_windows.get().iter().map(|w| w.hwnd).filter(|&h| !unsafe { IsIconic(h) }.as_bool()));
+    v.extend(g_windows.all().iter().map(|w| w.hwnd).filter(|&h| !unsafe { IsIconic(h) }.as_bool()));
     v
 }
 pub fn desktopTick() {

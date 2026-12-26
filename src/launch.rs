@@ -191,11 +191,12 @@ pub fn launchApp(a: &App, mon: HMONITOR, owner: Option<&App>, files: Option<&[WS
 }
 pub fn launchStarted(wp: WPARAM) {
     let Some(mut r) = g_became.take(wp) else { return };
-    if let Some(i) = g_launches.get().iter().position(|x| x.id == r.id) {
-        logf!("launch {}: {} (error {})", g_launches.get()[i].app.name, if r.ok { "ok" } else { "FAILED" }, r.error);
-        if !r.ok { g_launches.get().remove(i); barsRepaint(); }
+    let mut all = g_launches.get();
+    if let Some(i) = all.iter().position(|x| x.id == r.id) {
+        logf!("launch {}: {} (error {})", all[i].app.name, if r.ok { "ok" } else { "FAILED" }, r.error);
+        if !r.ok { all.remove(i); drop(all); barsRepaint(); }
         else if !r.proc.0.is_null() {
-            let it = &mut g_launches.get()[i];
+            let it = &mut all[i];
             it.pid = unsafe { GetProcessId(r.proc) };
             it.proc = r.proc;
             r.proc = NO_HANDLE;
@@ -295,7 +296,7 @@ pub fn launchTaskManager(mon: HMONITOR) {
     a.name = w("Task Manager");
     a.target = systemDir() + "\\Taskmgr.exe";
     let mut running = false;
-    for w in g_windows.get().iter() { running |= sameApp(&a, &w.app); }
+    for w in g_windows.all() { running |= sameApp(&a, &w.app); }
     if !running && g_rules.v().bar == 0 { placeTaskManager(mon); }
     launchApp(&a, mon, None, None);
 }
@@ -379,7 +380,7 @@ fn mainMonitor() -> HMONITOR { unsafe { MonitorFromPoint(pt(0, 0), MONITOR_DEFAU
 fn withOthers(a: &App, h: HWND) -> HMONITOR { // where its window is that was used last
     let mut m = NO_MONITOR;
     let mut used = 0u64;
-    for w in g_windows.get().iter() {
+    for w in g_windows.all() {
         if w.hwnd != h && unsafe { IsWindow(Some(w.hwnd)).as_bool() } && (m.0.is_null() || w.used > used) && sameApp(a, &w.app) { m = monitorOf(w.hwnd); used = w.used; }
     }
     m
@@ -413,8 +414,10 @@ pub fn launchOnShown(h: HWND) {
     let a = appOf(h);
     let mut pid = 0u32;
     unsafe { GetWindowThreadProcessId(h, Some(&mut pid)); }
-    for i in (0..g_launches.get().len()).rev() {
-        let Some(l) = g_launches.get().get_mut(i) else { continue };
+    let waiting = g_launches.get().len();
+    for i in (0..waiting).rev() {
+        let mut all = g_launches.get();
+        let Some(l) = all.get_mut(i) else { continue };
         if now > l.deadline || l.before.contains(&key(h)) { continue; }
         // Once it is here, another copy of the same app that somebody else starts is not ours.
         let ours = if l.owner != 0 { pid == l.owner || startedBy(pid, l.owner) } else { sameApp(&l.app, &a) };
@@ -426,6 +429,7 @@ pub fn launchOnShown(h: HWND) {
         l.before.insert(key(h));
         let (m, size) = (l.mon, l.size);
         let (front, fg) = (l.front, unsafe { GetForegroundWindow() });
+        drop(all); // moving a window can start anything
         place(h, m, "started from taskbar", size);
         // Over a full-screen game the new window can end up behind it.
         if !fg.0.is_null() && fg != h && (fg == front || isStartHost(fg)) && isAppWindow(h, true) { activateWindow(h); }
@@ -473,7 +477,7 @@ fn openedFromDesktop(h: HWND) -> bool {
 
 pub fn launchOnForeground(h: HWND) {
     let now = ticks();
-    if h != g_fronts.v()[0] && isAppWindow(h, false) { let f = g_fronts.get(); f[1] = f[0]; f[0] = h; }
+    if h != g_fronts.v()[0] && isAppWindow(h, false) { let mut f = g_fronts.get(); f[1] = f[0]; f[0] = h; }
     if isStartHost(h) {
         if now < g_startIgnored.v() { return; }
         g_startMon.set(unsafe { MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) });
@@ -488,20 +492,17 @@ pub fn launchOnForeground(h: HWND) {
     } else if !g_startMon.v().0.is_null() {
         g_startUntil.set(min(g_startUntil.v(), now + 8000));
     }
-    for i in 0..g_launches.get().len() {
-        let Some(l) = g_launches.get().get(i) else { break };
-        if !l.placed && l.existing.0.is_null() && now < l.started + 5000 && l.before.contains(&key(h)) {
-            let app = l.app.clone(); // appOf may call other programs, and what comes meanwhile may change the list
-            if sameApp(&app, &appOf(h)) {
-                if let Some(l) = g_launches.get().get_mut(i) {
-                    l.existing = h;
-                    l.existingAt = now;
-                }
-            }
-        }
-    }
+    // appOf may call other programs, and what comes meanwhile may change the list
+    let asked: Vec<_> = g_launches.get().iter().filter(|l| !l.placed && l.existing.0.is_null() && now < l.started + 5000 && l.before.contains(&key(h))).map(|l| (l.id, l.app.clone())).collect();
+    for (id, app) in &asked { if sameApp(app, &appOf(h)) { isThere(*id, h, now); } }
 }
 
+fn isThere(id: u32, h: HWND, now: u64) { // what was started then had a window already
+    if let Some(l) = g_launches.get().iter_mut().find(|l| l.id == id) {
+        l.existing = h;
+        l.existingAt = now;
+    }
+}
 pub fn launchStartOpens() { g_startIgnored.set(0); }
 pub fn launchStartClosed() {
     g_startMon.set(NO_MONITOR);
@@ -575,31 +576,25 @@ pub fn launchTick() {
         unsafe { let _ = EnumWindows(Some(one), LPARAM(0)); } // cloaked ones too
     }
     let fg = unsafe { GetForegroundWindow() };
-    for i in 0..g_launches.get().len() {
-        let Some(l) = g_launches.get().get_mut(i) else { break };
+    let (mut asked, mut bring) = (Vec::new(), Vec::new());
+    for l in g_launches.get().iter_mut() {
         // Its window may have had the focus all along, which raises no event.
         // The started copy ending soon means it handed over to the one already running.
         if !l.proc.0.is_null() && l.exitedAt == 0 && unsafe { WaitForSingleObject(l.proc, 0) } == WAIT_OBJECT_0 { l.exitedAt = now; }
         let settled = (l.exitedAt != 0 && now > l.exitedAt + 1000) || now > l.started + 4000;
         if !l.placed && l.existing.0.is_null() && settled && now < l.started + 6000 && l.before.contains(&key(fg)) {
-            let app = l.app.clone(); // as in launchOnForeground
-            if sameApp(&app, &appOf(fg)) {
-                if let Some(l) = g_launches.get().get_mut(i) {
-                    l.existing = fg;
-                    l.existingAt = now;
-                }
-            }
+            asked.push((l.id, l.app.clone())); // as in launchOnForeground
         }
         // Apps that allow one window only just bring it forward. Bring it over here too.
-        let Some(l) = g_launches.get().get_mut(i) else { break };
         if !l.existing.0.is_null() && !l.placed && now > l.existingAt + 700 {
             l.placed = true;
             l.deadline = now;
-            let (existing, mon) = (l.existing, l.mon);
-            if !mon.0.is_null() && unsafe { IsWindow(Some(existing)).as_bool() } && monitorOf(existing) != mon {
-                place(existing, mon, "already open", -1);
-            }
+            bring.push((l.existing, l.mon));
         }
+    }
+    for (id, app) in &asked { if sameApp(app, &appOf(fg)) { isThere(*id, fg, now); } }
+    for (existing, mon) in bring {
+        if !mon.0.is_null() && unsafe { IsWindow(Some(existing)).as_bool() } && monitorOf(existing) != mon { place(existing, mon, "already open", -1); }
     }
     g_launches.get().retain(|l| {
         if now < l.deadline { return true; }

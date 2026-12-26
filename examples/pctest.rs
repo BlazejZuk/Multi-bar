@@ -18,7 +18,7 @@ const Start_: i32 = 1; const Search_: i32 = 2; const TaskView_: i32 = 3; const W
 const Clock_: i32 = 10; const Bell_: i32 = 11; const Desktop_: i32 = 12; const Icon_: i32 = 13; const Space_: i32 = 14; const Line_: i32 = 15; const Music_: i32 = 16; const Load_: i32 = 17;
 #[derive(Clone, Default)] struct Item { rc: RECT, kind: i32, exe: S, windows: i32 }
 #[derive(Clone, Default)] struct Bar { rc: RECT, dpi: i32, away: bool, items: Vec<Item> }
-struct Mon { h: HMONITOR, rc: RECT, work: RECT, dpi: u32 }
+#[derive(Clone)] struct Mon { h: HMONITOR, rc: RECT, work: RECT, dpi: u32 }
 static exe: G<S> = G::new(S::new());
 static app: G<S> = G::new(S::new());
 static home: G<S> = G::new(S::new());
@@ -254,7 +254,7 @@ fn startBars() {
         SetEnvironmentVariableW(&w("RUSTYBAR_HOME").h(), &home.get().h());
         let si = STARTUPINFOW { cb: size_of::<STARTUPINFOW>() as u32, ..Default::default() };
         let mut c = (w("\"") + exe.get() + "\" --quiet").z();
-        CreateProcessW(&exe.get().h(), Some(PWSTR(c.as_mut_ptr())), None, None, false, PROCESS_CREATION_FLAGS(0), None, None, &si, bars.get());
+        CreateProcessW(&exe.get().h(), Some(PWSTR(c.as_mut_ptr())), None, None, false, PROCESS_CREATION_FLAGS(0), None, None, &si, &mut *bars.get());
     }
     until(8000, || on(barsMain()) && look()[0].dpi != 0);
     sleep(1500);
@@ -494,7 +494,7 @@ fn tTray() {
         for m in 0..nMons() {
             let before = fg();
             let mut mainDpi = 96;
-            for x in mons.get() { if x.h == mainMonitor() { mainDpi = x.dpi; } }
+            for x in mons.copy() { if x.h == mainMonitor() { mainDpi = x.dpi; } }
             if !clickItem(m, kind, "", false) { continue; }
             if mons.get()[m as usize].dpi != mainDpi {   // Windows' own would be cut off here, so it is our panel
                 let mut h = HWND::default();
@@ -733,7 +733,7 @@ fn tDesigns() {
     }
     design("");
     sleep(1000);
-    for m in mons.get() {
+    for m in mons.copy() {
         let i = monitorInfo(m.h);
         check("afterwards the space for windows is as before", unsafe { EqualRect(&i.rcWork, &m.work) }.as_bool(), ws!("{} was {}", i.rcWork.bottom, m.work.bottom));
     }
@@ -889,7 +889,7 @@ fn wmain(v: Vec<S>) -> i32 {
         let mut s = w("labels=1\nseen=1\n");
         let (x, y) = (r0.left + 300, r0.top + 300);
         // Pins are stored per monitor; without a block the program would take over the pins of Windows.
-        for m in mons.get() {
+        for m in mons.copy() {
             let mut mi = MONITORINFOEXW::default(); mi.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32; GetMonitorInfoW(m.h, &mut mi as *mut _ as *mut MONITORINFO);
             let mut d = DISPLAY_DEVICEW { cb: size_of::<DISPLAY_DEVICEW>() as u32, ..Default::default() };
             EnumDisplayDevicesW(PCWSTR(mi.szDevice.as_ptr()), 0, &mut d, EDD_GET_DEVICE_INTERFACE_NAME);
@@ -902,7 +902,7 @@ fn wmain(v: Vec<S>) -> i32 {
         startBars();
         if c > 5 { showGame(false); }
         for m in 0..mons.get().len() { let d = look()[m].dpi as u32; mons.get()[m].dpi = d; }
-        for m in mons.get() { m.work = monitorInfo(m.h).rcWork; }
+        for m in mons.get().iter_mut() { m.work = monitorInfo(m.h).rcWork; }
         if !on(barsMain()) { out("RustyBar did not start\n"); cleanUp(); return 1; }
         let parts: [(&str, fn()); 15] = [("bars", tBars), ("launch", tLaunch), ("windows", tWindows), ("start", tStart), ("numbers", tNumbers), ("full", tFull),
             ("tray", tTray), ("desktop", tDesktop), ("home", tHome), ("comeback", tComeback), ("menu", tMenu), ("designs", tDesigns), ("designer", tDesigner), ("soak", tSoak), ("crash", tCrash)];

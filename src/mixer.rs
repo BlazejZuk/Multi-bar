@@ -15,7 +15,7 @@ use windows::Win32::System::Variant::VT_LPWSTR;
 
 struct Shared { now: SoundState, orders: Vec<SoundOrder> } // g_now and g_orders, with g_lock
 static g_lock: Mutex<Shared> = Mutex::new(Shared { now: SoundState { volume: -1, muted: false, apps: Vec::new(), outs: Vec::new() }, orders: Vec::new() });
-static g_wake: G<HANDLE> = G::new(HANDLE(std::ptr::null_mut()));
+static g_wake: AllThreads<HANDLE> = AllThreads::none();
 static g_tell: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
 
 fn locked() -> MutexGuard<'static, Shared> { g_lock.lock().unwrap_or_else(|e| e.into_inner()) }
@@ -29,7 +29,7 @@ pub fn readSound(s: &mut SoundState, orders: &[SoundOrder]) -> bool {
         apps: vec![SoundApp { exe: w("C:\\t\\left.exe"), volume: 80, muted: false, active: true }, SoundApp { exe: w("C:\\t\\solo.exe"), volume: 35, muted: false, active: false }],
         outs: vec![SoundOut { id: w("a"), name: w("Speakers"), on: true }, SoundOut { id: w("b"), name: w("Headphones"), on: false }],
     });
-    let f = fake.get();
+    let mut f = fake.get();
     for o in orders {
         logf!("pretend sound: order {}, value {}", o.what as i32, o.value);
         if o.what == SoundWhat::Volume { f.volume = o.value; }
@@ -127,8 +127,8 @@ pub fn readSound(s: &mut SoundState, orders: &[SoundOrder]) -> bool {
     static g_all: G<Option<IMMDeviceEnumerator>> = G::new(None); // only ever used from one thread
     unsafe {
         if g_all.get().is_none() { g_all.set(CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok()); }
-        let Some(all) = g_all.get().as_ref() else { return false };
-        for o in orders { if o.what == SoundWhat::Output { useOutput(all, &o.target); } }
+        let Some(all) = g_all.copy() else { return false };
+        for o in orders { if o.what == SoundWhat::Output { useOutput(&all, &o.target); } }
         let mut now = WString::new();
         if let Ok(dev) = all.GetDefaultAudioEndpoint(eRender, eMultimedia) {
             now = idOf(&dev);

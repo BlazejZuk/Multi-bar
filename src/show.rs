@@ -310,7 +310,7 @@ fn lava(s: &Stage) {
     let (t, L, T) = (s.t * 0.55, s.length() as f32 / s.u, s.thick() as f32 / s.u);
     static BALLS: G<Vec<(f32, f32, f32)>> = G::new(Vec::new()); // bx, by, br
     let n = max(3, int(L / 62.0));
-    let balls = BALLS.get();
+    let mut balls = BALLS.get();
     balls.resize(n as usize, (0.0, 0.0, 0.0));
     for i in 0..n {
         let I = i as f32;
@@ -346,15 +346,15 @@ fn grid(s: &Stage) { // a floor of light that runs towards you, under a glowing 
     let W = int(L);
     static LINE: G<Vec<u8>> = G::new(Vec::new());
     static GLOW: G<Vec<u8>> = G::new(Vec::new());
-    let (line, glow) = (LINE.get(), GLOW.get());
+    let (mut line, mut glow) = (LINE.get(), GLOW.get());
     line.resize(W as usize, 0);
     glow.resize(W as usize, 0);
     for x in 0..W { let mid = 1.0 - (x as f32 - L / 2.0).abs() / (L * 0.5); glow[x as usize] = int(255.0 * min(1.0, 0.4 + 0.6 * mid * mid + 0.6 * s.touch(x as f32 / u, 170.0))) as u8; }
-    let glow: &[u8] = glow;
+    let glow: &[u8] = &glow;
     let mut lay = |up: i32, c: Tone, a: f32| {
         let k = int(clamp01(a) * 256.0);
         for (l, g) in line.iter_mut().zip(glow) { *l = (*g as i32 * k >> 8) as u8; }
-        row(s, up, line, c);
+        row(s, up, &line, c);
     };
     for up in 0..int(T) {
         let U = up as f32;
@@ -388,7 +388,7 @@ fn code(s: &Stage) { // falling signs
     static SIZE_: G<i32> = G::new(0);
     static text: &[u8; 32] = b"0123456789ABCDEFHKLNPRTXYZ+*<>=#";
     const kinds: i32 = 32;
-    let signs = SIGNS.get();
+    let mut signs = SIGNS.get();
     let z = max(6, int(10.0 * s.u));
     if SIZE_.v() != z { // drawn once
         SIZE_.set(z);
@@ -596,7 +596,7 @@ pub fn clipToBarPart(b: &BarView, px: *mut u32, stride: i32, w: i32, h: i32, par
 unsafe fn keep(a: &ShowArea, q: &RECT, line: i32, r: i32, band: i32, back: bool) {
     static KEPT: G<Vec<u32>> = G::new(Vec::new());
     if band == 0 { return; }
-    let old = KEPT.get();
+    let mut old = KEPT.get();
     if !back { old.clear(); }
     let mut n = 0;
     let mut rows = |from: i32, to: i32, ends: bool| {

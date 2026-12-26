@@ -234,7 +234,7 @@ pub fn paint(&mut self, b: &mut BarView, s: &Scene, show: bool) -> RECT {
         let (l, r) = (max(x0, fxAt.left), min(x1, fxAt.right));
         if l >= r || y < fxAt.top || y >= fxAt.bottom { blendOver(out.offset(x0 as isize), under.offset(x0 as isize), front.offset(x0 as isize), x1 - x0); return; }
         if x0 < l { blendOver(out.offset(x0 as isize), under.offset(x0 as isize), front.offset(x0 as isize), l - x0); }
-        let line_ = line.get();
+        let mut line_ = line.get();
         if line_.len() < (r - l) as usize { line_.resize((r - l) as usize, 0); }
         blendOver(line_.as_mut_ptr(), under.offset(l as isize), fx.offset((y - fxAt.top) as isize * (fxAt.right - fxAt.left) as isize + (l - fxAt.left) as isize), r - l);
         blendOver(out.offset(l as isize), line_.as_ptr(), front.offset(l as isize), r - l);

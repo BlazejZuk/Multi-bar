@@ -29,7 +29,7 @@ fn cards(r: &RECT, y: &mut i32, gap: i32, v: &[NamedDesign], own: bool) {   // t
         n += 1;
         if q.bottom < g_clip.v().top || q.top > g_clip.v().bottom { continue; }
         let look = g_look.v();
-        let on = if own { same(&k.d, g_d.get()) } else { same(&dressed(&k.d, g_d.get()), g_d.get()) };
+        let on = if own { same(&k.d, &g_d.get()) } else { same(&dressed(&k.d, &g_d.get()), &g_d.get()) };
         box_(&q, 8.0, if inside(&q) { look.cardHot } else { look.card });
         drawCard(&k.d, &rect(q.left + px(4), q.top + px(4), w - px(8), px(72)));
         outline(&q, 8.0, if on { look.accent } else { look.line }, if on { 2.0 } else { 1.0 });
@@ -50,7 +50,7 @@ fn cards(r: &RECT, y: &mut i32, gap: i32, v: &[NamedDesign], own: bool) {   // t
                 continue;
             }
         }
-        if clicked(&q) { if own { useDesign(&k.d); } else { useDesign(&dressed(&k.d, g_d.get())); } }
+        if clicked(&q) { let d = if own { k.d.clone() } else { dressed(&k.d, &g_d.get()) }; useDesign(&d); }
     }
     *y += (n + cols - 1) / cols * (h + gap);
 }
@@ -59,7 +59,7 @@ fn designsPage(r: &RECT, mut y: i32) -> i32 {
     const kinds: &str = "RustyBar designs\0*.rustybar;*.multibar\0All files\0*.*\0";
     let (gap, top, mut x) = (px(10), y, r.left);
     let box__ = rect(x, y, px(190), px(32));
-    textBox("name", &box__, name.get(), true, "Name for this design", 0);
+    textBox("name", &box__, &mut name.get(), true, "Name for this design", 0);
     x += px(196);
     let mut place = |t: &str| {   // the next button in the row, or the first of a new row
         let w = widthOf(t, 13.0, false) + px(28);
@@ -73,7 +73,7 @@ fn designsPage(r: &RECT, mut y: i32) -> i32 {
             let n = name.get().clone();
             if !goodDesignName(&n) { note("That name does not work for a file."); return; }
             if designSaved(&n) && unsafe { MessageBoxW(Some(g_wnd.v()), &tr1("You already have a design called \u{201C}%1\u{201D}. Replace it?", &n).h(), &APP_TITLE.ws().h(), MB_OKCANCEL | MB_ICONQUESTION | MB_DEFBUTTON2) } != IDOK { return; }
-            if saveDesign(&n, g_d.get()) { note(tr1("Saved as \u{201C}%1\u{201D}.", &n)); name.get().clear(); g_focus.get().clear(); }
+            if saveDesign(&n, &g_d.get()) { note(tr1("Saved as \u{201C}%1\u{201D}.", &n)); name.get().clear(); g_focus.get().clear(); }
             else { note("The design could not be saved."); }
             g_own.set(savedDesigns());
         })));
@@ -83,7 +83,7 @@ fn designsPage(r: &RECT, mut y: i32) -> i32 {
         if !fromWallpaper() { note("There is no wallpaper picture to take colours from."); }
     }
     if button("Copy", &place("Copy"), false, true) {
-        let t = designText(g_d.get());
+        let t = designText(&g_d.get());
         unsafe {
             if OpenClipboard(Some(g_wnd.v())).is_ok() {
                 let _ = EmptyClipboard();
@@ -124,13 +124,13 @@ fn designsPage(r: &RECT, mut y: i32) -> i32 {
     if button("Save file\u{2026}", &place("Save file\u{2026}"), false, true) {
         g_later.set(Some(Box::new(|| {
             let mut p = tr("My design.rustybar");
-            if pickFile(g_wnd.v(), true, kinds, "rustybar", &mut p) { note(if savePackage(&p, &narrow(&designText(g_d.get())), &picturesOf(g_d.get())) { "Saved." } else { "The file could not be saved." }); }
+            if pickFile(g_wnd.v(), true, kinds, "rustybar", &mut p) { note(if savePackage(&p, &narrow(&designText(&g_d.get())), &picturesOf(&g_d.get())) { "Saved." } else { "The file could not be saved." }); }
         })));
     }
     y += px(46);
 
     if !g_own.get().is_empty() {
-        cards(r, &mut y, gap, &g_own.get()[..], true);
+        cards(r, &mut y, gap, &g_own.copy(), true); // a copy: a click on one can change the list
         y += px(6);
     }
     cards(r, &mut y, gap, readyDesigns(), false);
@@ -147,7 +147,7 @@ fn followTiles(r: &RECT, y: i32) -> i32 {
     let (gap, h, n) = (px(8), px(76), names.len() as i32);
     let cols = max(2, (r.right - r.left + gap) / px(168));
     let w = (r.right - r.left - gap * (cols - 1)) / cols;
-    let are = ws!("{} {}", w, g_dpi.v()) + designText(g_d.get());
+    let are = ws!("{} {}", w, g_dpi.v()) + designText(&g_d.get());
     if are != *tilesAre.get() { tilesAre.set(are); tiles.set(vec![Tile::default(); n as usize]); }
     for i in 0..n {
         let q = rect(r.left + i % cols * (w + gap), y + i / cols * (h + gap), w, h);
@@ -232,7 +232,7 @@ fn boxesPage(r: &RECT, mut y: i32) -> i32 {
         let (mut d, mut mine) = (now.get().clone(), g_d.get().clone());
         useBoxes(&mut d, &one.d);
         useBoxes(&mut mine, &one.d);
-        let on = same(&mine, g_d.get()) || (i == 0 && g_d.get().appBox == 0);
+        let on = same(&mine, &g_d.get()) || (i == 0 && g_d.get().appBox == 0);
         if d.edge >= 2 { d.edge = 0; }   // these pictures are wide
         d.left = "apps".ws(); d.centre = WString::new(); d.right = WString::new(); d.length = 100; d.fit = 0;   // only what this page is about
         box_(&q, 8.0, if inside(&q) { look.cardHot } else { look.card });
@@ -253,7 +253,7 @@ fn clickTiles(r: &RECT, y: i32) -> i32 {
     let (gap, h, n) = (px(8), px(76), names.len() as i32);
     let cols = max(2, (r.right - r.left + gap) / px(168));
     let w = (r.right - r.left - gap * (cols - 1)) / cols;
-    let are = ws!("{} {}", w, g_dpi.v()) + designText(g_d.get());
+    let are = ws!("{} {}", w, g_dpi.v()) + designText(&g_d.get());
     if are != *tilesAre.get() { tilesAre.set(are); tiles.set(vec![Tile::default(); n as usize]); }
     for i in 0..n {
         let q = rect(r.left + i % cols * (w + gap), y + i / cols * (h + gap), w, h);
@@ -333,7 +333,7 @@ fn showsPage(r: &RECT, mut y: i32) -> i32 {
     let (gap, h, top, n) = (px(8), px(76), y, names.len() as i32);
     let cols = max(2, (r.right - r.left + gap) / px(168));
     let w = (r.right - r.left - gap * (cols - 1)) / cols;
-    let are = ws!("{} {}", w, g_dpi.v()) + designText(g_d.get());
+    let are = ws!("{} {}", w, g_dpi.v()) + designText(&g_d.get());
     if are != *tilesAre.get() { tilesAre.set(are); tiles.set(vec![Tile::default(); n as usize]); g_alive.get().clear(); }
     // The page is long, so its parts are named at the top
     static parts: G<[i32; 4]> = G::new([0; 4]);
@@ -417,13 +417,13 @@ fn layoutPage(r: &RECT, mut y: i32) -> i32 {
     let quick = rect(r.left, y, min(px(420), r.right - r.left), px(42));
     box_(&quick, 8.0, look.card);
     say("Start and apps", &rc(quick.left + px(14), quick.top, quick.right, quick.bottom), look.text, 0, 13.0, false, false);
-    let centred = appsCentred(g_d.get()) as i32;
+    let centred = appsCentred(&g_d.get()) as i32;
     let pick = segments(&[names[side][0].ws(), "In the middle".ws()], &rc(quick.right - px(240), quick.top + px(7), quick.right - px(10), quick.bottom - px(7)), centred);
-    if pick >= 0 && pick != centred { centreApps(g_d.get()); }
+    if pick >= 0 && pick != centred { centreApps(&mut g_d.get()); }
     let normal = "Everything back to normal";
     if button(normal, &rect(quick.right + gap, y + px(5), widthOf(normal, 13.0, false) + px(28), px(32)), false, true) {
         let n = Design::default();
-        let d = g_d.get();
+        let mut d = g_d.get();
         d.left = n.left; d.centre = n.centre; d.right = n.right;
     }
     y += px(50);
@@ -443,7 +443,8 @@ fn layoutPage(r: &RECT, mut y: i32) -> i32 {
     let (zw, mut most) = ((r.right - r.left - 2 * gap) / 3, 1);
     for z in 0..3 {   // how tall the areas must be for their parts
         let (mut x, mut rows) = (px(8), 1);
-        for k in partsOf(zoneOf(g_d.get(), z)) { let w = widthOf(partLabel(k), 12.0, false) + px(22); if x + w > zw - px(8) { x = px(8); rows += 1; } x += w + px(6); }
+        let parts = partsOf(zoneOf(&mut g_d.get(), z));
+        for k in parts { let w = widthOf(partLabel(k), 12.0, false) + px(22); if x + w > zw - px(8) { x = px(8); rows += 1; } x += w + px(6); }
         most = max(most, rows);
     }
     let zh = px(30) + most * (h + px(6)) + px(8);
@@ -455,7 +456,8 @@ fn layoutPage(r: &RECT, mut y: i32) -> i32 {
         say(names[side][z as usize], &rc(a.left + px(12), a.top + px(4), a.right, a.top + px(26)), look.dim, 0, 12.0, true, false);
         let mut chips: Vec<RECT> = Vec::new();
         let (mut x, mut cy) = (a.left + px(8), a.top + px(30));
-        for k in partsOf(zoneOf(g_d.get(), z)) {
+        let parts = partsOf(zoneOf(&mut g_d.get(), z));
+        for k in parts {
             let w = min(widthOf(partLabel(k), 12.0, false) + px(22), zw - px(16));
             if x + w > a.right - px(8) { x = a.left + px(8); cy += h + px(6); }
             let q = rect(x, cy, w, h);
@@ -485,7 +487,7 @@ fn layoutPage(r: &RECT, mut y: i32) -> i32 {
     let (mut x, mut cy) = (r.left + px(8), y + px(30));
     for p in parts() {
         let many = p.kind == Kind::Space || p.kind == Kind::Line;   // as many as you like
-        if !many && (hasPart(g_d.get(), p.kind) || p.kind == g_held.get().kind) { continue; }
+        if !many && (hasPart(&g_d.get(), p.kind) || p.kind == g_held.get().kind) { continue; }
         let w = widthOf(partLabel(p.kind), 12.0, false) + px(22);
         if x + w > r.right - px(8) { x = r.left + px(8); cy += h + px(6); }
         store.push((p.kind, rect(x, cy, w, h)));
@@ -510,7 +512,7 @@ fn findBox(q: &RECT) {
     let x = rc(q.right - px(26), q.top, q.right, q.bottom);
     let escape = *g_focus.get() == "find" && g_in.get().key == VK_ESCAPE.0 as i32;
     if escape || (!g_find.get().empty() && clicked(&x)) { g_find.get().clear(); g_focus.get().clear(); g_in.get().pressed = false; g_in.get().key = 0; }
-    textBox("find", q, g_find.get(), true, "Find a setting", 0);
+    textBox("find", q, &mut g_find.get(), true, "Find a setting", 0);
     if !g_find.get().empty() { say("\u{00D7}", &x, if inside(&x) { g_look.v().text } else { g_look.v().dim }, 1, 14.0, false, false); }
     if was != *g_find.get() { g_scroll.set(0); g_again.set(true); }
 }
@@ -537,8 +539,8 @@ fn sections() {
 }
 fn undoButtons(x: i32, y: i32) -> i32 {   // returns where they end
     let h = px(32);
-    if button("Undo", &rect(x, y, px(64), h), false, !g_undo.get().is_empty()) { step(g_undo.get(), g_redo.get()); }
-    if button("Redo", &rect(x + px(70), y, px(64), h), false, !g_redo.get().is_empty()) { step(g_redo.get(), g_undo.get()); }
+    if button("Undo", &rect(x, y, px(64), h), false, !g_undo.get().is_empty()) { step(&g_undo, &g_redo); }
+    if button("Redo", &rect(x + px(70), y, px(64), h), false, !g_redo.get().is_empty()) { step(&g_redo, &g_undo); }
     x + px(140)
 }
 fn monitorPicker(t: &str, mut x: i32, y: i32) -> i32 {   // whose design it is, and undo; returns where it ends
@@ -645,8 +647,8 @@ fn previewButton(q: &RECT) {   // on: the bars show the design; off: what they h
     if on { outline(q, 6.0, g_look.v().accent, 2.0); }
 }
 // The preview shows the new design, or what the bars had before it. The switch lies on the picture, away from the bar, once there are two.
-fn shownDesign() -> &'static Design { if g_before.v() { g_saved.get().of(g_target.get()) } else { g_d.get() } }
-fn differs() -> bool { !same(g_d.get(), g_saved.get().of(g_target.get())) }
+fn shownDesign() -> Design { if g_before.v() { g_saved.get().of(&g_target.get()).clone() } else { g_d.copy() } }
+fn differs() -> bool { !same(&g_d.get(), g_saved.get().of(&g_target.get())) }
 fn picture(area: &RECT) {
     if g_before.v() && (!differs() || g_held.get().kind != Kind::None) { g_before.set(false); }
     let (names, edge) = (["Before".ws(), "New design".ws()], g_d.get().edge);
@@ -658,17 +660,17 @@ fn picture(area: &RECT) {
     g_quiet.set(true);
     let away = g_before.v() || (both && ptIn(&q, real.p));
     if away {   // that picture is only to look at, and a click on the switch is not one on the desktop
-        let i = g_in.get();
+        let mut i = g_in.get();
         i.p = pt(-1000, -1000);
         i.pressed = false; i.right = false;
     }
     if g_before.v() {
         let now = g_d.get().clone();
-        g_d.set(shownDesign().clone());
+        g_d.set(shownDesign());
         preview(area);
         g_d.set(now);
     } else { preview(area); }
-    if away { let i = g_in.get(); i.p = real.p; i.pressed = real.pressed; i.right = real.right; }
+    if away { let mut i = g_in.get(); i.p = real.p; i.pressed = real.pressed; i.right = real.right; }
     if !both { g_quiet.set(quiet); return; }
     let paint = g_paint.v();
     if g_only.v() { g_paint.set(g_changed.v()); }
@@ -704,7 +706,7 @@ pub(super) fn frame() {
     box_(&all, 0.0, look.bg);
     let real = g_in.get().clone();
     if g_pop.v() != Pop::None {   // what is under an open pop-up gets no mouse
-        let i = g_in.get();
+        let mut i = g_in.get();
         if i.pressed && !g_popNew.v() && !ptIn(&g_popRc.v(), i.p) { g_pop.set(Pop::None); }
         i.p = pt(-1000, -1000);
         i.pressed = false; i.right = false;
@@ -719,7 +721,7 @@ pub(super) fn frame() {
     let (pad, mut y, h) = (px(14), px(kStrip) + px(8), px(32));
     monitorPicker("Design for", pad, y);
     let mut x = g_clientW.v() - pad;
-    let (running, changed) = (!barsWindow().0.is_null(), !sameAll(g_edit.get(), g_saved.get()));
+    let (running, changed) = (!barsWindow().0.is_null(), !sameAll(&g_edit.get(), &g_saved.get()));
     let go = if running { "Use on my bars" } else { "Save design" };
     let mut w = widthOf(go, 13.0, true) + px(32);
     if button(go, &rect(x - w, y, w, h), true, changed || g_live.v()) { putDesign(); apply(false); }
@@ -729,7 +731,7 @@ pub(super) fn frame() {
         w = widthOf(t, 13.0, false) + px(26);
         if button(t, &rect(x - w, y, w, h), false, true) {
             g_later.set(Some(Box::new(|| {
-                if !sameAll(g_edit.get(), g_saved.get()) { apply(true); }
+                if !sameAll(&g_edit.get(), &g_saved.get()) { apply(true); }
                 unsafe { ShellExecuteW(None, PCWSTR::null(), &exePath().h(), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL); }
             })));
         }
@@ -767,7 +769,7 @@ pub(super) fn frame() {
         let q = rect(x, y, wide_, px(28));
         say(t, &q, look.dim, 0, 12.0, false, false);
         x += wide_ + px(16);
-        if toggle(&q, *v.get()) { *v.get() = !*v.get(); return true; }
+        if toggle(&q, v.v()) { v.set(!v.v()); return true; }
         false
     };
     if flip("Badges and progress", &g_extras) { fillDesktop(); }
@@ -872,7 +874,7 @@ pub(super) fn draw(only: Option<&RECT>, preview_: bool) {
             g_only.set(false);
             g_quiet.set(false);
             g_paint.set(g_changed.v());
-            if g_again.v() || !same(&now, g_d.get()) { g_wantAll.set(true); }
+            if g_again.v() || !same(&now, &g_d.get()) { g_wantAll.set(true); }
         } else {
             g_paint.set(only.copied().unwrap_or(all));
             if let Some(o) = only { if intersect(o, &g_area.v()).is_some() { g_paint.set(union(o, &g_area.v())); } }   // the preview is always drawn whole
@@ -880,14 +882,17 @@ pub(super) fn draw(only: Option<&RECT>, preview_: bool) {
             for _ in 0..3 {   // again after a change, so the picture is never one step behind
                 frame();
                 g_dt.set(0.0);
-                let i = g_in.get();
-                let (released, wasDown) = (i.released, i.down);
-                i.pressed = false; i.released = false; i.right = false;
-                i.wheel = 0; i.key = 0;
-                i.chars.clear();
+                let (released, wasDown);
+                {
+                    let mut i = g_in.get();
+                    (released, wasDown) = (i.released, i.down);
+                    i.pressed = false; i.released = false; i.right = false;
+                    i.wheel = 0; i.key = 0;
+                    i.chars.clear();
+                }
                 if released { g_active.get().clear(); }
                 if !wasDown && g_active.get().empty() { commit(); }
-                if !g_again.v() && same(&before, g_d.get()) { break; }
+                if !g_again.v() && same(&before, &g_d.get()) { break; }
                 before = g_d.get().clone();
                 g_paint.set(all);
             }
@@ -901,7 +906,8 @@ pub(super) fn draw(only: Option<&RECT>, preview_: bool) {
         pageMoved.set(g_moving.v());
         if g_moving.v() { g_movingRc.set(union(&g_movingRc.v(), &g_wantPart.v())); g_wantPart.set(g_movingRc.v()); }
     }
-    if let Some(f) = g_later.get().take() {
+    let later = g_later.take();
+    if let Some(f) = later {
         f();
         g_in.set(Input::new());
         g_wantAll.set(true);
@@ -934,7 +940,8 @@ fn plan() {
     // What moves all the time needs fewer pictures, and none while nobody can see the window.
     if !seen() { return; }
     let (mut pause, now) = (1e9f64, seconds());
-    if g_section.v() == Section::Designer && movesBehind(shownDesign()) { pause = g_showed.v() + showPause(shownDesign(), g_bar.get().stirred()) - 0.002 - now; }
+    let d = shownDesign();
+    if g_section.v() == Section::Designer && movesBehind(&d) { pause = g_showed.v() + showPause(&d, g_bar.get().stirred()) - 0.002 - now; }
     if !g_alive.get().is_empty() && g_pop.v() == Pop::None && g_held.get().kind == Kind::None { pause = min(pause, g_aliveAt.v() + kAlivePause - now); }
     if pause < 1e8 { frameNext(max(0.0, pause)); }
 }
@@ -950,7 +957,8 @@ fn tick(preview_: bool) {   // time for another picture
     let seen = seen();
     g_follows.set(seen && playAlive());
     if g_section.v() != Section::Designer { g_barMoves.set(false); plan(); return; }
-    if !preview_ && !g_barMoves.v() && !(movesBehind(shownDesign()) && seen && seconds() >= g_showed.v() + showPause(shownDesign(), g_bar.get().stirred()) - 0.003) { plan(); return; }
+    let d = shownDesign();
+    if !preview_ && !g_barMoves.v() && !(movesBehind(&d) && seen && seconds() >= g_showed.v() + showPause(&d, g_bar.get().stirred()) - 0.003) { plan(); return; }
     let over = unsafe { GetTickCount64() } < g_noteUntil.v() || g_pop.v() != Pop::None || g_held.get().kind != Kind::None;   // something lies on the preview
     if over { let area = g_area.v(); draw(Some(&area), false); }
     else { draw(None, true); }
@@ -1099,19 +1107,13 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
         WM_MOUSELEAVE => { if !g_in.get().down { moveMouse(pt(-1000, -1000)); } return ZERO; }
         WM_LBUTTONDOWN => {
             SetCapture(h);
-            let i = g_in.get();
-            i.p = at;
-            i.pressed = true;
-            i.down = true;
+            { let mut i = g_in.get(); i.p = at; i.pressed = true; i.down = true; }
             draw(None, false);
             return ZERO;
         }
         WM_LBUTTONUP => {
             if !g_in.get().down { return ZERO; }
-            let i = g_in.get();
-            i.p = at;
-            i.down = false;
-            i.released = true;
+            { let mut i = g_in.get(); i.p = at; i.down = false; i.released = true; }
             let _ = ReleaseCapture();
             draw(None, false);
             return ZERO;
@@ -1127,8 +1129,8 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
             let key = |c: char| wp.0 == c as usize;
             if GetKeyState(VK_CONTROL.0 as i32) as u16 & 0x8000 != 0 {
                 let text = !g_focus.get().empty();
-                if key('Z') && !text { step(g_undo.get(), g_redo.get()); }
-                if key('Y') && !text { step(g_redo.get(), g_undo.get()); }
+                if key('Z') && !text { step(&g_undo, &g_redo); }
+                if key('Y') && !text { step(&g_redo, &g_undo); }
                 if key('F') { g_focus.set("find".ws()); g_typed.set(g_find.get().clone()); g_caret.set(g_find.get().size()); }
                 if key('S') { putDesign(); apply(false); }
                 if key('V') && text && OpenClipboard(Some(h)).is_ok() {
@@ -1145,10 +1147,10 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
         }
         WM_CLOSE => {
             putDesign();
-            if !sameAll(g_edit.get(), g_saved.get()) {
+            if !sameAll(&g_edit.get(), &g_saved.get()) {
                 let r = MessageBoxW(Some(h), &tr(if g_live.v() { "Your bars only show a preview of this design. Use it on them from now on?\n\nNo: the previous design comes back." } else { "Keep the changes to your bars?" }).h(), &APP_TITLE.ws().h(), MB_YESNOCANCEL | MB_ICONQUESTION);
                 if r == IDCANCEL { return ZERO; }
-                if r == IDYES { apply(true); if !sameAll(g_edit.get(), g_saved.get()) { return ZERO; } }   // it could not be saved
+                if r == IDYES { apply(true); if !sameAll(&g_edit.get(), &g_saved.get()) { return ZERO; } }   // it could not be saved
             }
             if g_live.v() { g_live.set(false); endPreview(); tellBars(); }
             let _ = DestroyWindow(h);

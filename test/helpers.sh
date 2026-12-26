@@ -11,5 +11,5 @@ bars() { p list | grep -ac 'RustyBar.Bar'; }
 closeall() { for i in 1 2 3 4; do for e in left jumpy solo; do w taskkill /f /im $e.exe >/dev/null; done; sleep .5; p list | grep -aq 'TestApp|' || break; done; sleep .5; }
 key() { env DISPLAY=$DISPLAY xdotool "$@"; sleep 1; }
 monitor() { echo "monitor=\\\\?\\DISPLAY#Default_Monitor#000$1&0000#{E6F07B5F-EE97-4A90-B076-33F57BF4EAA7}"; }
-finish() { w taskkill /f /im RustyBar.exe >/dev/null; w taskkill /f /im RustyBar-test.exe >/dev/null; w taskkill /f /im testapp.exe >/dev/null
+finish() { check "no value that the program shares is used by two at once" "$(cat "$CFG/log.txt" 2>/dev/null | grep -ac 'shared data')" 0; w taskkill /f /im RustyBar.exe >/dev/null; w taskkill /f /im RustyBar-test.exe >/dev/null; w taskkill /f /im testapp.exe >/dev/null
 echo "$pass passed, $fail failed"; cat "$CFG/log.txt"; }

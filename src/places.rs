@@ -31,7 +31,7 @@ fn monitorInfo(m: HMONITOR) -> Option<MONITORINFOEXW> {
 
 fn remember() -> BTreeMap<usize, Place> {
     let mut now = BTreeMap::new();
-    for w in g_windows.get().iter() {
+    for w in g_windows.all() {
         let mut p = Place::default();
         p.wp.length = std::mem::size_of::<WINDOWPLACEMENT>() as u32;
         let Some(mi) = monitorInfo(monitorOf(w.hwnd)) else { continue };
@@ -81,7 +81,7 @@ fn putBack(places: &BTreeMap<usize, Place>, stayed: &[RECT]) {
                     wp.showCmd = SW_SHOWMINIMIZED.0 as u32;
                     let _ = SetWindowPlacement(h, &wp);
                 }
-                if let Some(w) = findWin(h) { w.moved = GetTickCount64(); }
+                changeWin(h, |w| w.moved = GetTickCount64());
             } else {
                 ok = moveToMonitor(h, to);
                 if ok && !IsZoomed(h).as_bool() && p.wp.showCmd == SW_SHOWNORMAL.0 as u32 {
@@ -102,7 +102,7 @@ pub fn placesTick() {
     static stayed: G<Vec<RECT>> = G::new(Vec::new());
     let tick = || unsafe { GetTickCount64() };
     let now = monitorsNow();
-    if !same(&now, last.get()) {
+    if !same(&now, &last.get()) {
         if changed.v() == 0 { stayed.set(last.get().clone()); }
         if !last.get().is_empty() { changed.set(tick()); logf!("monitors: {} now, {} before", now.len() as i32, last.get().len() as i32); }
         stayed.get().retain(|m| now.iter().any(|n| sameRect(m, n)));
@@ -112,7 +112,7 @@ pub fn placesTick() {
     if now.is_empty() || (changed.v() != 0 && tick().wrapping_sub(changed.v()) < 4000) { return; }
     let find = || g_arrangements.get().iter().position(|x| same(&x.monitors, &now));
     if let Some(a) = find() {
-        if changed.v() != 0 { let places = g_arrangements.get()[a].places.clone(); putBack(&places, stayed.get()); } // a copy: windows move meanwhile
+        if changed.v() != 0 { let places = g_arrangements.get()[a].places.clone(); putBack(&places, &stayed.copy()); } // a copy: windows move meanwhile
     } else {
         if g_arrangements.get().len() > 7 { g_arrangements.get().remove(0); }
         g_arrangements.get().push(Arrangement { monitors: now.clone(), places: BTreeMap::new() });

@@ -20,8 +20,8 @@ impl AtomicF64 {
 }
 
 // Both are set once, before the clock's thread starts.
-static g_asked: G<HANDLE> = G::new(HANDLE(std::ptr::null_mut()));
-static g_sleep: G<HANDLE> = G::new(HANDLE(std::ptr::null_mut()));
+static g_asked: AllThreads<HANDLE> = AllThreads::none();
+static g_sleep: AllThreads<HANDLE> = AllThreads::none();
 static g_tell: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
 static g_pause: AtomicF64 = AtomicF64::new();
 static g_due: AtomicF64 = AtomicF64::new(); // for the tests: when the next tick was wanted, and when the clock sent it

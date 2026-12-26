@@ -85,7 +85,7 @@ pub fn monitorNamed(id: &WString) -> HMONITOR { // null when it is not there
 
 pub fn rulesTick() {
     if g_rules.get().other != 5 && !anyHome("last") { return; }
-    let mut v: Vec<&Win> = g_windows.get().iter().filter(|w| !w.mon.0.is_null() && !w.app.target.empty()).collect();
+    let mut v: Vec<Rc<Win>> = g_windows.all().into_iter().filter(|w| !w.mon.0.is_null() && !w.app.target.empty()).collect();
     v.sort_by(|a, b| b.used.cmp(&a.used));
     for i in 0..v.len() { // of every app, the window that was used last
         if v[..i].iter().any(|o| sameApp(&o.app, &v[i].app)) { continue; }

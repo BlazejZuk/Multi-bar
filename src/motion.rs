@@ -11,7 +11,9 @@ fn windowsAnimates() -> bool {
     unsafe {
         if looked.v() == 0 || GetTickCount64() - looked.v() > 2000 {
             looked.set(GetTickCount64());
-            let _ = SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, Some(on.get() as *mut BOOL as *mut _), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0));
+            let mut now = on.v();
+            let _ = SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, Some(&mut now as *mut BOOL as *mut _), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0));
+            on.set(now);
         }
     }
     on.v().as_bool()

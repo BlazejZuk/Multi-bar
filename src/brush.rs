@@ -247,7 +247,7 @@ impl Net {
     pub fn new(s: &Stage, cellSize: f32) -> Net {
         let cell = max(2, int(cellSize * s.u + 0.5));
         let (w, h) = (s.w / cell + 2, s.h / cell + 2);
-        let points = kept.get();
+        let mut points = kept.get();
         points.resize(w as usize * h as usize * 4, 0);
         Net { cell, w, h, points: points.as_mut_ptr() }
     }
@@ -262,7 +262,7 @@ pub fn spread(s: &Stage, net: &Net) {
     static WIDE: G<[Vec<i16>; 2]> = G::new([Vec::new(), Vec::new()]);
     static STEP: G<Vec<i16>> = G::new(Vec::new());
     static ANY: G<Vec<bool>> = G::new(Vec::new());
-    let (wide, step, any) = (WIDE.get(), STEP.get(), ANY.get());
+    let (mut wide, mut step, mut any) = (WIDE.get(), STEP.get(), ANY.get());
     any.clear();
     any.resize(gh as usize, false);
     unsafe {
@@ -350,7 +350,7 @@ pub fn hills(s: &Stage, c: Tone, a: f32, crest: f32, mut height: impl FnMut(f32)
     let (L, mut T) = (s.length(), s.thick());
     static H: G<Vec<f32>> = G::new(Vec::new());
     static LINE: G<Vec<u8>> = G::new(Vec::new());
-    let (h, line) = (H.get(), LINE.get());
+    let (mut h, mut line) = (H.get(), LINE.get());
     h.resize(L as usize + 4, 0.0);
     line.resize(L as usize + 4, 0);
     let (hp, lp) = (h.as_mut_ptr(), line.as_mut_ptr());
@@ -381,7 +381,7 @@ pub fn hills(s: &Stage, c: Tone, a: f32, crest: f32, mut height: impl FnMut(f32)
                 (lp.offset(i as isize) as *mut i32).write_unaligned(_mm_cvtsi128_si32(_mm_packus_epi16(_mm_packs_epi32(w, w), w)));
                 i += 4;
             }
-            row(s, up, line, c);
+            row(s, up, &line, c);
         }
     }
 }
@@ -403,7 +403,7 @@ pub fn contour(s: &Stage, cellSize: f32, from: f32, to: f32, mut f: impl FnMut(f
     let cell = max(2, int(cellSize * s.u + 0.5));
     let (gw, gh) = (s.w / cell + 2, s.h / cell + 2);
     static GRID: G<Vec<f32>> = G::new(Vec::new());
-    let grid = GRID.get();
+    let mut grid = GRID.get();
     grid.resize(gw as usize * gh as usize, 0.0);
     let grid = grid.as_mut_ptr();
     unsafe {
@@ -419,7 +419,7 @@ pub fn contour(s: &Stage, cellSize: f32, from: f32, to: f32, mut f: impl FnMut(f
         // First every line of points is stretched along x, as in field()
         static OUT: G<Vec<u32>> = G::new(Vec::new());
         static WIDE: G<[Vec<f32>; 2]> = G::new([Vec::new(), Vec::new()]);
-        let (out, wide) = (OUT.get(), WIDE.get());
+        let (mut out, mut wide) = (OUT.get(), WIDE.get());
         let most = ((gw * cell + 7) / 8 * 8) as usize;
         out.resize(most, 0);
         for v in wide.iter_mut() { v.resize(most, 0.0); }

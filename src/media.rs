@@ -14,7 +14,7 @@ use windows::Win32::System::WinRT::RoGetActivationFactory;
 struct Shared { now: Vec<MediaState>, presses: Vec<(WString, i32)> } // g_now, g_presses
 static g_lock: Mutex<Shared> = Mutex::new(Shared { now: Vec::new(), presses: Vec::new() });
 fn lock() -> MutexGuard<'static, Shared> { g_lock.lock().unwrap_or_else(|e| e.into_inner()) }
-static g_wake: G<HANDLE> = G::new(HANDLE(std::ptr::null_mut()));
+static g_wake: AllThreads<HANDLE> = AllThreads::none();
 
 // The factory is asked for directly: RequestAsync() of the crate would go on to look for DLLs when Windows has no such class.
 fn manager() -> Option<GlobalSystemMediaTransportControlsSessionManager> {
@@ -47,7 +47,7 @@ pub fn readMedia(out: &mut Vec<MediaState>, presses: &[(WString, i32)]) -> bool 
     let mut id = [0u16; MAX_PATH as usize];
     unsafe { windows::Win32::System::Environment::GetEnvironmentVariableW(windows::core::w!("RUSTYBAR_FAKE_MEDIA"), Some(&mut id)); }
     if id[0] == 0 { return true; }
-    let fake = g_fake.get();
+    let mut fake = g_fake.get();
     fake.id = WString::upTo0(&id);
     for p in presses { logf!("pretend player: button {}", p.1); if p.1 == 0 { fake.playing = !fake.playing; } }
     out.push(fake.clone());
@@ -57,7 +57,7 @@ pub fn readMedia(out: &mut Vec<MediaState>, presses: &[(WString, i32)]) -> bool 
 pub fn readMedia(out: &mut Vec<MediaState>, presses: &[(WString, i32)]) -> bool {
     static m: G<Option<GlobalSystemMediaTransportControlsSessionManager>> = G::new(None); // only ever used from one thread
     if m.get().is_none() { m.set(manager()); }
-    let Some(now) = m.get().as_ref() else { return false };
+    let Some(now) = m.copy() else { return false };
     let Ok(all) = now.GetSessions() else { m.set(None); return false };
     let n = all.Size().unwrap_or(0);
     for i in 0..n {

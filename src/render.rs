@@ -22,14 +22,14 @@ extern "system" {
 // ---- text ----------------------------------------------------------------------
 // Fonts and widths are kept, because looking a font up takes longer than drawing with it.
 // Never freed: they would outlive GDI+ at exit.
-fn fontOf(name: &WString, px: f32, bold: bool) -> &'static Font {
-    static KEPT: G<BTreeMap<(WString, i32), Box<Font>>> = G::new(BTreeMap::new());
-    let kept = KEPT.get();
+fn fontOf(name: &WString, px: f32, bold: bool) -> Rc<Font> {
+    static KEPT: G<BTreeMap<(WString, i32), Rc<Font>>> = G::new(BTreeMap::new());
+    let mut kept = KEPT.get();
     let size = (max(px, 1.0f32) * 16.0 + 0.5) as i32;
     if kept.len() > 300 { kept.clear(); } // a slider can ask for very many sizes
     kept.entry((name.clone(), size * 2 + bold as i32)).or_insert_with(|| {
         let (wanted, segoe) = (FontFamily::new(name), FontFamily::new(&w("Segoe UI")));
-        let make = |family: &FontFamily| Box::new(Font::new(family, size as f32 / 16.0, if bold { FontStyleBold } else { FontStyleRegular }, UnitPixel));
+        let make = |family: &FontFamily| Rc::new(Font::new(family, size as f32 / 16.0, if bold { FontStyleBold } else { FontStyleRegular }, UnitPixel));
         if wanted.IsAvailable() { make(&wanted) } else if segoe.IsAvailable() { make(&segoe) } else {
             // FontFamily::GenericSansSerif(), which belongs to GDI+ and is never deleted
             let mut p: P = std::ptr::null_mut();
@@ -37,13 +37,13 @@ fn fontOf(name: &WString, px: f32, bold: bool) -> &'static Font {
             let sans = ManuallyDrop::new(FontFamily { p });
             make(&sans)
         }
-    })
+    }).clone()
 }
 pub fn measure(t: impl Ws, font: impl Ws, px: f32, bold: bool) -> SizeF { measureOf(&t.ws(), &font.ws(), px, bold) }
 fn measureOf(t: &WString, font: &WString, px: f32, bold: bool) -> SizeF {
     static KEPT: G<BTreeMap<(WString, i32), SizeF>> = G::new(BTreeMap::new());
     static GR: L<Graphics> = L::new(|| Graphics::fromImage(&ManuallyDrop::new(Bitmap::new(1, 1, PixelFormat32bppPARGB))));
-    let kept = KEPT.get();
+    let mut kept = KEPT.get();
     let mut name = WString(Vec::with_capacity(font.len() + 1 + t.len()));
     name.0.extend_from_slice(font);
     name.push(b'|' as u16);
@@ -86,7 +86,7 @@ fn textWith(g: &Graphics, t: &WString, r: &RECT, font: &WString, px: f32, bold: 
         high = line + 1.0;
     }
     let n = t.iter().position(|&c| c == 0).unwrap_or(t.len()); // C++ gives -1: up to the first 0
-    g.DrawString(&t[..n], z, RectF::new(r.left as f32, top, (r.right - r.left) as f32, high), &f, &b);
+    g.DrawString(&t[..n], &z, RectF::new(r.left as f32, top, (r.right - r.left) as f32, high), &f, &b);
 }
 
 struct Print { h: u64 } // a fingerprint of everything put into it
@@ -194,13 +194,8 @@ fn tint(d: &mut u32, c: Color, a: u32) {
 
 // Windows 11 calls its icon font Segoe Fluent Icons, Windows 10 Segoe MDL2 Assets.
 pub fn glyphFont() -> &'static WString {
-    static NAME: G<WString> = G::new(WString::new());
-    static LOOKED: G<bool> = G::new(false);
-    if !LOOKED.v() {
-        LOOKED.set(true);
-        for n in ["Segoe MDL2 Assets", "Segoe Fluent Icons"] { if FontFamily::new(&w(n)).IsAvailable() { NAME.set(w(n)); } }
-    }
-    NAME.get()
+    static NAME: std::sync::OnceLock<WString> = std::sync::OnceLock::new();
+    NAME.get_or_init(|| ["Segoe Fluent Icons", "Segoe MDL2 Assets"].iter().map(|n| w(n)).find(|n| FontFamily::new(n).IsAvailable()).unwrap_or_default())
 }
 pub fn haveGlyphs() -> bool { !glyphFont().empty() }
 
@@ -467,7 +462,7 @@ pub fn drawTrayIcon(g: &Graphics, t: &TrayIcon, x: i32, y: i32, size: i32) {
 fn frameNow(name: &WString, t: f64) -> i32 {
     static OPEN: G<BTreeMap<WString, Option<Arc<Picture>>>> = G::new(BTreeMap::new());
     if !pictureMoves(name) { return 0; }
-    let open = OPEN.get();
+    let mut open = OPEN.get();
     if open.len() > 8 { open.clear(); }
     let p = open.entry(name.clone()).or_insert(None);
     if p.is_none() { *p = openPicture(name); }
@@ -478,7 +473,7 @@ fn movingPicture(name: &WString, size: i32, t: f64) -> BitmapPtr {
     static BYTES: G<usize> = G::new(0);
     let (frame, most) = (frameNow(name, t), min(512, max(16, (size + 15) / 16 * 16)));
     let key = ws!("{}|{}", frame, most) + name;
-    let (frames, bytes) = (FRAMES.get(), BYTES.get());
+    let (mut frames, mut bytes) = (FRAMES.get(), BYTES.get());
     if let Some(p) = frames.get(&key) { return p.clone(); }
     let p = firstFrame(name, most, frame);
     let need = p.as_ref().map_or(0, |p| p.GetWidth() as usize * p.GetHeight() as usize * 4);
@@ -495,7 +490,7 @@ fn picture(name: &WString, size: i32, t: f64) -> BitmapPtr { // size: how large 
     while most < size.wrapping_mul(2) && most < 2560 { most *= 2; }
     most = min(most, 2560);
     let file = ws!("{}|", most) + name;
-    let cache = CACHE.get();
+    let mut cache = CACHE.get();
     if let Some(p) = cache.get(&file) { return p.clone(); }
     let out = firstFrame(name, min(most, 512), 0);
     if cache.len() > 20 { cache.clear(); }
@@ -509,7 +504,7 @@ fn pictureOn(g: &Graphics, r: &RECT, round: f32, name: &WString, stretched: i32,
     static OF: G<WString> = G::new(WString::new());
     let (w, h) = (r.right - r.left, r.bottom - r.top);
     if w < 1 || h < 1 { return; }
-    let layers = LAYERS.get();
+    let mut layers = LAYERS.get();
     if *OF.get() != *name || layers.len() > 6 { layers.clear(); OF.set(name.clone()); }
     let l = layers.entry((w, h)).or_default();
     l.most = 4usize << 20;
@@ -529,7 +524,7 @@ fn iconNumber(icon: &Arc<Bitmap>) -> u32 {
     struct Named { is: Weak<Bitmap>, number: u32 }
     static KNOWN: L<HashMap<usize, Named>> = L::new(HashMap::new);
     static LAST: G<u32> = G::new(0);
-    let (known, last) = (KNOWN.get(), LAST.get());
+    let (mut known, mut last) = (KNOWN.get(), LAST.get());
     let at = Arc::as_ptr(icon) as usize;
     if let Some(n) = known.get(&at) { if n.is.upgrade().is_some_and(|i| Arc::ptr_eq(&i, icon)) { return n.number; } }
     *last = last.wrapping_add(1);
@@ -540,7 +535,7 @@ fn iconNumber(icon: &Arc<Bitmap>) -> u32 {
 // How bright it is, 0 to 255; more than that: it has colours of its own and shows on anything
 fn iconLight(icon: &Arc<Bitmap>) -> i32 {
     static KNOWN: L<HashMap<u32, i32>> = L::new(HashMap::new);
-    let known = KNOWN.get();
+    let mut known = KNOWN.get();
     let id = iconNumber(icon);
     if let Some(v) = known.get(&id) { return *v; }
     if known.len() > 500 { known.clear(); }
@@ -753,7 +748,8 @@ fn fillPicture(g: &Graphics, p: &GraphicsPath, name: &WString, lay: &Lay, opacit
     static KEPT: G<[PictureLayer; 4]> = G::new([const { PictureLayer::new() }; 4]); // for a bar that is changing its length, and for the designer's small pictures
     static TURN: G<usize> = G::new(0);
     TURN.set((TURN.v() + 1) % 4);
-    let Some(px) = KEPT.get()[TURN.v()].paint(name, lay, z.cx, z.cy, b.dpi as i32, b.side(), 0.0) else { return };
+    let mut kept = KEPT.get();
+    let Some(px) = kept[TURN.v()].paint(name, lay, z.cx, z.cy, b.dpi as i32, b.side(), 0.0) else { return };
     let mut own = px[..z.cx as usize * z.cy as usize].to_vec();
     fadePixels(&mut own, opacity);
     let picture_ = Bitmap::over(z.cx, z.cy, z.cx * 4, PixelFormat32bppPARGB, own.as_mut_ptr());
@@ -972,13 +968,14 @@ fn writeFading(g: &Graphics, b: &BarView, t: &WString, r: &RECT, font: &WString,
     let k = kept(g, p.h, r.left - more, r.top - more, r.right - r.left + 2 * more, r.bottom - r.top + 2 * more, &mut at, |o| writeNow(o, b, t, r, font, px, bold, c, 0));
     let Some(k) = k else { writeNow(g, b, t, r, font, px, bold, fade(c, light), 0); return };
     static LINE: G<Vec<u32>> = G::new(Vec::new());
-    let line = LINE.get();
+    let mut line = LINE.get();
     let much = (min(light, 1.0f32) * 256.0 + 0.5) as u32;
     overKept(k, at, |to, from, n, _, _| unsafe {
-        line.resize(max(line.len(), n as usize), 0);
+        let n = n as usize;
+        if line.len() < n { line.resize(n, 0); }
         let l = line.as_mut_ptr();
-        for i in 0..n as usize { let from = *from.add(i); *l.add(i) = ((from & 0xFF00FF).wrapping_mul(much) >> 8 & 0xFF00FF) | ((from >> 8 & 0xFF00FF).wrapping_mul(much) & 0xFF00FF00); }
-        blendOver(to, to, l, n);
+        for i in 0..n { let from = *from.add(i); *l.add(i) = ((from & 0xFF00FF).wrapping_mul(much) >> 8 & 0xFF00FF) | ((from >> 8 & 0xFF00FF).wrapping_mul(much) & 0xFF00FF00); }
+        blendOver(to, to, l, n as i32);
     });
 }
 fn symbol(g: &Graphics, b: &BarView, k: Kind, cx: f32, cy: f32, u: f32) { // one of our own drawings, with the same edge

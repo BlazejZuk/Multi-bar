@@ -12,7 +12,7 @@ use windows::Win32::UI::Controls::{InitCommonControlsEx, ICC_BAR_CLASSES, INITCO
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, RegisterHotKey, LASTINPUTINFO, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT};
 use windows::Win32::UI::Shell::CommandLineToArgvW;
 
-pub static g_mainWnd: G<HWND> = G::new(HWND(std::ptr::null_mut()));
+pub static g_mainWnd: AllThreads<HWND> = AllThreads::none();
 static g_msgTaskbarCreated: G<u32> = G::new(0);
 static g_msgShellHook: G<u32> = G::new(0);
 static g_msgReport: G<u32> = G::new(0);
@@ -52,7 +52,7 @@ unsafe extern "system" fn onEvent(_: HWINEVENTHOOK, ev: u32, h: HWND, obj: i32, 
     if ev == EVENT_OBJECT_SHOW || ev == EVENT_OBJECT_UNCLOAKED { launchOnShown(h); }
     if ev == EVENT_OBJECT_SHOW && className(h).isAt(0, 6, "Shell_") { barsTick(); } // Windows taskbar came back
     if ev == EVENT_SYSTEM_FOREGROUND { launchOnForeground(h); setFlash(h, false); barsFullscreen(); if isNotificationCentre(h) { notifySeen(); } panelTick(); }
-    if ev == EVENT_SYSTEM_MOVESIZEEND { launchForget(h); if let Some(w) = findWin(h) { w.moved = GetTickCount64(); } }
+    if ev == EVENT_SYSTEM_MOVESIZEEND { launchForget(h); changeWin(h, |w| w.moved = GetTickCount64()); }
     // Most of these are menus, tooltips and parts of windows, which have no button.
     if ev == EVENT_OBJECT_NAMECHANGE || ev == EVENT_OBJECT_DESTROY || ev == EVENT_OBJECT_HIDE || ev == EVENT_OBJECT_CLOAKED { if findWin(h).is_none() { return; } }
     else if (ev == EVENT_OBJECT_SHOW || ev == EVENT_OBJECT_UNCLOAKED) && findWin(h).is_none() && !isAppWindow(h, false) && !isAppWindow(h, true) { return; }

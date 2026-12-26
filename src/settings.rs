@@ -51,10 +51,10 @@ fn deskPicture(r: &RECT, y: i32, high: i32) -> i32 {
     for m in &monitors {
         let q = rc(left + ((m.rc.left - all.left) as f64 * k) as i32 + px(3), y + px(14) + ((m.rc.top - all.top) as f64 * k) as i32 + px(3),
                    left + ((m.rc.right - all.left) as f64 * k) as i32 - px(3), y + px(14) + ((m.rc.bottom - all.top) as f64 * k) as i32 - px(3));
-        let d = g_saved.get().of(&m.id); // what the bars have, not what somebody tries out in the designer
+        let d = g_saved.get().of(&m.id).clone(); // what the bars have, not what somebody tries out in the designer
         let on = g_section.v() == Section::Monitors && *g_target.get() == m.id;
         if d.none != 0 { box_(&q, 0.0, lk().field); say("No bar", &q, lk().dim, 1, 12.0, false, false); }
-        else { drawCard(d, &q); }
+        else { drawCard(&d, &q); }
         outline(&q, 0.0, if on { lk().accent } else if inside(&q) { lk().dim } else { lk().line }, if on { 3.0 } else { 1.0 });
         let name = if g_edit.get().own.contains_key(&m.id) { tr1("%1, own design", &m.label) } else { m.label.clone() };
         if stacked {
@@ -78,21 +78,22 @@ fn looksRows(r: &RECT, y: i32, from: i32, rows: i32) -> i32 { // designs to clic
         let k = &ready[(from + i) as usize % ready.len()];
         let q = rect(r.left + i % cols * (w + gap), y + i / cols * (px(96) + gap), w, px(96));
         if q.bottom < g_clip.v().top || q.top > g_clip.v().bottom { continue; }
-        let has = g_saved.get().of(g_target.get()); // of("") is the shared one. Looked up each time, since useNow below can replace all of them
-        let on = same(&dressed(&k.d, has), has);
+        let has = g_saved.get().of(&g_target.get()).clone(); // of("") is the shared one. Looked up each time, since useNow below can replace all of them
+        let on = same(&dressed(&k.d, &has), &has);
         box_(&q, 8.0, if inside(&q) { lk().cardHot } else { lk().card });
         drawCard(&k.d, &rect(q.left + px(4), q.top + px(4), w - px(8), px(62)));
         outline(&q, 8.0, if on { lk().accent } else if inside(&q) { lk().dim } else { lk().line }, if on { 2.0 } else { 1.0 });
         say(&k.name, &rc(q.left + px(12), q.top + px(68), q.right - px(8), q.bottom - px(3)), lk().text, 0, 12.0, true, false);
         if !clicked(&q) { continue; }
-        useNow(&dressed(&k.d, g_d.get()));
+        let now = dressed(&k.d, &g_d.get());
+        useNow(&now);
         let mut told = tr1("Your bars use \u{201C}%1\u{201D}. Ctrl + Z takes it back.", tr(&k.name));
         for m in g_monitors.get().iter() { if m.id == *g_target.get() { told = tr2("%1: \u{201C}%2\u{201D}. Ctrl + Z takes it back.", &m.label, tr(&k.name)); } }
         note(told);
     }
     rows * (px(96) + gap)
 }
-fn ownDesigns() -> &'static [NamedDesign] { g_own.get() } // the list of the designer, so that all pages have the same
+fn ownDesigns() -> Lent<'static, Vec<NamedDesign>> { g_own.get() } // the list of the designer, so that all pages have the same
 
 fn startsToggle(c: &RECT) {
     if g_starts.v() < 0 { g_starts.set(startsWithWindows() as i32); }
@@ -164,7 +165,7 @@ pub fn homePage(r: &RECT, y: i32) -> i32 {
     let b = if half == wide { rect(r.left, y + rowH + gap, half, rowH) } else { rect(r.left + half + gap, y, half, rowH) };
     let mut c = card(&a, "Start and apps in the middle", "", None);
     c.left = a.left;
-    if toggle(&c, appsCentred(g_d.get())) { centreApps(g_d.get()); }
+    if toggle(&c, appsCentred(&g_d.get())) { centreApps(&mut g_d.get()); }
     c = card(&b, "Start with Windows", "", None);
     c.left = b.left;
     startsToggle(&c);
@@ -179,7 +180,7 @@ pub fn monitorsPage(r: &RECT, y: i32) -> i32 {
     y += deskPicture(r, y, px(250));
     let mut who = w("All monitors");
     for m in g_monitors.get().iter() { if m.id == *g_target.get() { who = m.label.clone(); } }
-    let own = !g_target.get().empty() && g_edit.get().own.contains_key(g_target.get());
+    let own = !g_target.get().empty() && g_edit.get().own.contains_key(&g_target.get());
     y += heading(r, y, who, if alone() { "Only one monitor is connected. What you chose for others is kept until they are back." } else if g_target.get().empty() { "What you choose here counts for every monitor. Click one above to give it a design and settings of its own." }
                             else if own { "It has a design of its own. \u{201C}Use the shared one again\u{201D} at the top takes that back." } else { "It follows \u{201C}All monitors\u{201D} until you change something here." });
     let every = "Use it on every monitor";
@@ -206,17 +207,17 @@ pub fn monitorsPage(r: &RECT, y: i32) -> i32 {
     let mut names = vec![w(if g_target.get().empty() { "Choose by name" } else if own { "The same as all monitors" } else { "The same as all monitors (now)" })];
     let mut looks = vec![Design::default()];
     let mut at = 0;
-    for (v, mine) in [(readyDesigns(), false), (ownDesigns(), true)] {
+    for (v, mine) in [(readyDesigns(), false), (&ownDesigns()[..], true)] {
         for k in v {
-            looks.push(if mine { k.d.clone() } else { dressed(&k.d, g_d.get()) }); // one's own designs are complete
+            looks.push(if mine { k.d.clone() } else { dressed(&k.d, &g_d.get()) }); // one's own designs are complete
             names.push(k.name.clone());
-            if at == 0 && (own || g_target.get().empty()) && same(&looks[looks.len() - 1], g_saved.get().of(g_target.get())) { at = names.len() as i32 - 1; }
+            if at == 0 && (own || g_target.get().empty()) && same(&looks[looks.len() - 1], g_saved.get().of(&g_target.get())) { at = names.len() as i32 - 1; }
         }
     }
     if own && at == 0 { at = names.len() as i32; names.push(w("One you made for it")); }
     chooser(&card(&rect(r.left, y, r.right - r.left, px(46)), "By name", "", None), &names, at, Box::new(move |i| {
         if i != 0 && i < looks.len() as i32 { useNow(&looks[i as usize]); }
-        else if i == 0 && !g_target.get().empty() { g_edit.get().own.remove(g_target.get()); g_d.set(g_edit.get().all.clone()); }
+        else if i == 0 && !g_target.get().empty() { g_edit.get().own.remove(&g_target.get()); g_d.set(g_edit.get().all.clone()); }
     }));
     y += px(54);
 
@@ -249,7 +250,7 @@ fn findApps(r: &RECT) {
         for p in &appsWithChoices() { addKnown(p); }
     }
     refreshWindows();
-    let open: Vec<App> = g_windows.get().iter().map(|w| w.app.clone()).collect();
+    let open: Vec<App> = g_windows.all().iter().map(|w| w.app.clone()).collect();
     for a in &open { addKnown(a); }
 }
 fn addButton(r: &RECT) {
@@ -348,8 +349,8 @@ fn appLookRows(r: &RECT, y: i32) -> i32 {
     let top = y;
     y += heading(r, y, "A design for single apps", "The bar of a monitor looks like this while that app is in use there. Its height and place stay.");
     let mut names: Vec<WString> = Vec::new();
-    for v in [readyDesigns(), ownDesigns()] { for d in v { if d.name.findc(';', 0) == NPOS { names.push(d.name.clone()); } } }
-    let have = appLooks(if g_target.get().empty() { &g_d.get().appDesigns } else { &g_edit.get().all.appDesigns });
+    for v in [readyDesigns(), &ownDesigns()[..]] { for d in v { if d.name.findc(';', 0) == NPOS { names.push(d.name.clone()); } } }
+    let have = if g_target.get().empty() { appLooks(&g_d.get().appDesigns) } else { appLooks(&g_edit.get().all.appDesigns) };
     let title = |exe: &WString| -> WString { for k in g_known.get().iter() { if lower(baseName(&k.target)) == *exe { return k.name.clone(); } } exe.clone() };
     for i in 0..have.len() {
         let q = rect(r.left, y, r.right - r.left, px(46));
@@ -437,16 +438,16 @@ fn nightRows(r: &RECT, y: i32) -> i32 {
     y += heading(r, y, "A look that changes by itself", "The place of the bar, what clicks do and your own parts stay as they are.");
     let mut names = vec![w("Off")];
     for d in readyDesigns() { names.push(d.name.clone()); }
-    for d in ownDesigns() { names.push(d.name.clone()); }
+    for d in ownDesigns().iter() { names.push(d.name.clone()); }
     let mut at = 0;
     for i in 1..names.len() { if names[i] == g_d.get().nightDesign { at = i as i32; } }
     if at == 0 && !g_d.get().nightDesign.empty() { at = names.len() as i32; names.push(tr1("%1 (deleted)", &g_d.get().nightDesign)); }
     // Two fields, asked the way people think of it: when, and then from which
-    let d = g_d.get();
+    let d = g_d.copy();
     let gap = px(8);
     let c = card(&rect(r.left, y, r.right - r.left, px(46)), "Another design", "", None);
     chooser(&c, &split("Never|Every day|A random one each time the PC starts"), if d.daily == 0 { 0 } else { 1 + d.dailyStart }, Box::new(|i| {
-        let d = g_d.get();
+        let mut d = g_d.get();
         if i == 0 { d.daily = 0; return; }
         if d.daily == 0 { d.daily = 1; }
         d.dailyStart = i - 1;

@@ -67,7 +67,7 @@ pub(super) struct FakeWindow {
     pub badge: i32, pub progress: i32,
 }
 pub(super) static g_apps: G<Vec<FakeApp>> = G::new(Vec::new());
-pub(super) static g_wins: G<Vec<FakeWindow>> = G::new(Vec::new()); // back to front
+pub(super) static g_wins: List<FakeWindow> = List::new(); // back to front
 pub(super) static g_front: G<HWND> = G::new(HWND(std::ptr::null_mut()));
 pub(super) static g_bar: L<BarView> = L::new(BarView::default);
 pub(super) static g_showed: G<f64> = G::new(0.0); // when the moving background was last drawn
@@ -83,6 +83,7 @@ pub(super) static g_full: G<bool> = G::new(false);
 pub(super) static g_startOpen: G<bool> = G::new(false);
 pub(super) static g_playing: G<bool> = G::new(true);
 // A part of the bar that is being dragged, from the preview or from the Layout page
+#[derive(Clone, Copy)]
 pub(super) struct Held {
     pub kind: Kind,
     pub fromZone: i32, pub fromAt: i32, // -1: it was not on the bar

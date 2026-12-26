@@ -44,4 +44,4 @@ w taskkill /f /im RustyBar.exe >/dev/null; sleep .5; w taskkill /f /im RustyBar.
 printf 'rustybar design 1\r\nstartStyle=5\r\nstartSize=40\r\nstartImage=%s\r\nleft=start\r\nright=\r\n' "$A" > $H/design.txt; (w RustyBar.exe --quiet >/dev/null &); sleep 3
 seen=$(for i in 1 2 3 4 5 6 7 8 9 10 11 12; do import -window root -crop 1x1+25+776 -depth 8 txt:- | tail -1 | grep -o '#[0-9A-F]*' | head -1; sleep .07; done | sort -u | tr '\n' ' ')
 check "an animation plays on the Start button" "$seen" "#0000FF #00FF00 #FF0000 "
-finish | head -1
+CFG=$H; finish | head -2

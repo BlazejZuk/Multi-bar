@@ -23,7 +23,7 @@ struct Shared {
 }
 static g_lock: Mutex<Shared> = Mutex::new(Shared { now: NotifyState { known: false, fresh: 0 }, badges: BTreeMap::new(), seen: 0 });
 fn lock() -> MutexGuard<'static, Shared> { g_lock.lock().unwrap_or_else(|e| e.into_inner()) }
-static g_wake: G<HANDLE> = G::new(HANDLE(null_mut()));
+static g_wake: AllThreads<HANDLE> = AllThreads::none();
 
 pub fn notifyState() -> NotifyState { lock().now }
 pub fn storeBadge(a: &App) -> WString {
