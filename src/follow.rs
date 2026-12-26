@@ -69,7 +69,10 @@ fn stepWater(f: &mut Follow, to: f32, moved: f32, dt: f64, thick: f32, in_: bool
     f.pace.fill(0.0);
     false
 }
-fn stepCat(f: &mut Follow, to: f32, dt: f64, in_: bool, size: f32) {
+/// ends: how near to them it may come without being cut off
+fn stepCat(f: &mut Follow, to: f32, dt: f64, in_: bool, size: f32, ends: (f32, f32)) {
+    let within = |x: f32| max(ends.0, min(ends.1, x));
+    let to = within(to);
     let far_ = to - f.x;
     let side = if far_ < 0.0 { -1.0f32 } else { 1.0 };
     let gap = 13.0 * size;
@@ -77,7 +80,7 @@ fn stepCat(f: &mut Follow, to: f32, dt: f64, in_: bool, size: f32) {
     if in_ && far_.abs() > gap { goal = side * min(620.0, 40.0 + (far_.abs() - gap) * 5.0); }
     f.speed += (goal - f.speed) * (1.0 - ((-dt) as f32 / 0.09).exp());
     if goal == 0.0 && f.speed.abs() < 6.0 { f.speed = 0.0; }
-    f.x += f.speed * dt as f32;
+    f.x = within(f.x + f.speed * dt as f32);
     f.way += f.speed.abs() * dt as f32;
     if f.speed.abs() > 12.0 { f.debt = if f.speed < 0.0 { -1.0 } else { 1.0 }; f.still = 0.0; } // debt: the way it looks
 }
@@ -197,7 +200,7 @@ pub fn stepFollow(b: &mut BarView, dt: f64) -> bool {
         if f.fade <= 0.0 { return false; }
         let (mut wait, mut more) = (1e9f32, false);
         if d.follow != kFrog {
-            stepCat(f, x, min(dt, 0.05), here, size);
+            stepCat(f, x, min(dt, 0.05), here, size, (8.0 * square, length - 8.0 * square));
             let beat = f.still % 2.6;
             if f.still < kSleep { wait = if f.speed != 0.0 { 0.0 } else { min(kSleep - f.still, if beat < 2.4 { 2.401 - beat } else { 2.601 - beat }) }; more = true; } // to the next time it blinks
         }
