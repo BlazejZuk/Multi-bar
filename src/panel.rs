@@ -83,7 +83,11 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
         }
         WM_MOUSEWHEEL => {
             let _ = ScreenToClient(h, &mut p);
-            if let Some(f) = g_kind.v().and_then(|k| k.wheel) { f(p, (wp.0 >> 16) as u16 as i16 as i32 / WHEEL_DELTA as i32); }
+            static rest: G<i32> = G::new(0); // touchpads and some mice send small parts of a step
+            rest.set(rest.v() + (wp.0 >> 16) as u16 as i16 as i32);
+            let steps = rest.v() / WHEEL_DELTA as i32;
+            rest.set(rest.v() % WHEEL_DELTA as i32);
+            if steps != 0 { if let Some(f) = g_kind.v().and_then(|k| k.wheel) { f(p, steps); } }
             return LRESULT(0);
         }
         WM_LBUTTONDOWN => { SetCapture(h); if let Some(f) = g_kind.v().and_then(|k| k.down) { f(p); } return LRESULT(0); }

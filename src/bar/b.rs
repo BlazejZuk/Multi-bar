@@ -564,12 +564,16 @@ unsafe extern "system" fn barProc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             let _ = ReleaseCapture();
             if drag { let s = pt(p.x + b.rc.left, p.y + b.rc.top); drop(b, it, s); }
             else if same { clickItem(b, &it); }
+            else if it.kind == Kind::Desktop { logf!("show desktop: the mouse went away before it was let go"); }
             refreshWindows();
             barsRepaint();
             return DONE;
         }
         WM_CAPTURECHANGED => {
-            if HWND(lp.0 as *mut c_void) != h && b.down >= 0 { cancelDrag(b); }
+            if HWND(lp.0 as *mut c_void) != h && b.down >= 0 {
+                if b.items[b.down as usize].kind == Kind::Desktop { logf!("show desktop: something else took the mouse during the click"); }
+                cancelDrag(b);
+            }
             return DONE;
         }
         WM_MBUTTONUP => { // another window of the same app, unless the design says otherwise

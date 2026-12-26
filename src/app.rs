@@ -126,7 +126,7 @@ unsafe extern "system" fn mainProc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                 static front: G<HWND> = G::new(HWND(std::ptr::null_mut())); // not every change of the window in front comes with an event
                 let fg = GetForegroundWindow();
                 if fg != front.v() { front.set(fg); refreshSoon(); }
-                launchDesktopTick(); barsCovered(false); launchTick(); activateTick(); panelTick(); trayKeepFront(); previewTick(); barsTipTick();
+                launchDesktopTick(); barsCovered(false); launchTick(); activateTick(); desktopTick(); panelTick(); trayKeepFront(); previewTick(); barsTipTick();
                 static watch: G<bool> = G::new(false); // the edge of the screen should answer at once, but only bars that hide need that
                 if watch.v() != barsHide() { watch.set(!watch.v()); if watch.v() { SetTimer(Some(h), T_EDGE, 15, None); } else { let _ = KillTimer(Some(h), T_EDGE); } }
                 pace(h);
@@ -225,7 +225,9 @@ pub fn wWinMain(inst: HINSTANCE, _: PWSTR) -> i32 { // main.rs calls it
         g_msgShellHook.set(RegisterWindowMessageW(wz!("SHELLHOOK")));
         g_msgDesign.set(RegisterWindowMessageW(wz!("RustyBar.DesignChanged")));
         g_msgReport.set(RegisterWindowMessageW(wz!("RustyBar.Report")));
-        if !g_cfg.get().firstRun && !fileIsThere(&(dataDir() + "\\design.txt")) { g_designs.get().save(); } // takes over the choices made before 0.8
+        // Takes over the choices made before 0.8 and the design of MultiBar. Otherwise the file stays as it is, also when it could not be read.
+        let file = dataDir() + "\\design.txt";
+        if !g_cfg.get().firstRun && (!fileIsThere(&file) || readText(&file).find(kOldHead, 0) != NPOS) { g_designs.get().save(); }
         let _ = RegisterShellHookWindow(main);
         if RegisterHotKey(Some(main), HOTKEY_EXIT, MOD_CONTROL | MOD_ALT | MOD_SHIFT | MOD_NOREPEAT, b'Q' as u32).is_err() { logf!("exit hotkey is taken"); }
 

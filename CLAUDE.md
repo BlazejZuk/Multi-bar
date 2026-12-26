@@ -26,6 +26,8 @@ Windows is the only target. Linux is just where Claude compiles and tests it.
   The log has "designer pictures" and "bar pictures" with their drawing times.
 - A preview is `preview.txt`: the bars show it (`loadShown`) while the settings window exists, and it is never saved. `test/preview.sh` tries it, `test/pages.sh`
   that all pages show the same state, `test/random.sh` the random design per session (remembered in a volatile registry key, so it ends with the session).
+- `test/small.sh` has checks for single bugs that were found by using the program: a monitor that was off, clicks that slip, texts with words of our files.
+  A window that is minimized tells other programs nothing about its old place in Wine, so what is minimized while its monitor is off needs a real PC.
 - With one monitor, what needs two is drawn by `resting` (`src/designer/b.rs`): greyed, no input, its value kept. A setting that needs two belongs in `needsTwo`; `test/alone.sh` tries it.
 - What is chosen for all monitors goes to every one that is connected, also to those with a design of their own (`toEvery`, `commit` in `src/designer/a.rs`);
   one that is away keeps its own. `test/every.sh` tries it.
