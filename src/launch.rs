@@ -11,6 +11,7 @@ use windows::Win32::System::Com::{CoAllowSetForegroundWindow, CoCreateInstance, 
 use windows::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS};
 use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentProcessId, GetCurrentThreadId, GetProcessId, WaitForSingleObject};
+use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
 use windows::Win32::UI::Controls::LVM_GETSELECTEDCOUNT;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, GetDoubleClickTime, SendInput, INPUT, INPUT_KEYBOARD, INPUT_MOUSE, KEYEVENTF_KEYUP, VIRTUAL_KEY, VK_ESCAPE, VK_LBUTTON, VK_LWIN, VK_MENU, VK_RBUTTON, VK_RWIN};
@@ -405,23 +406,86 @@ fn byItself(a: &App, h: HWND) -> HMONITOR { // a window that nobody opened from 
     NO_MONITOR
 }
 
+/// Which of the started apps this window belongs to
+fn launchOf(h: HWND, a: &App, now: u64) -> Option<u32> {
+    let mut pid = 0u32;
+    unsafe { GetWindowThreadProcessId(h, Some(&mut pid)); }
+    let waiting: Vec<_> = g_launches.get().iter().rev().filter(|l| now <= l.deadline && !l.before.contains(&key(h))).map(|l| (l.id, l.owner, l.pid, l.app.clone())).collect();
+    // Once it is here, another copy of the same app that somebody else starts is not ours.
+    waiting.into_iter().find(|(_, owner, started, app)| (if *owner != 0 { pid == *owner || startedBy(pid, *owner) } else { sameApp(app, a) }) || startedBy(pid, *started)).map(|l| l.0)
+}
+/// Where a window belongs that was not started from a bar, why, and the size its app always gets
+fn homeOf(h: HWND, a: &App, isNew: bool, startOpen: bool) -> (HMONITOR, &'static str, i32) {
+    // A window that comes with the mouse button down is being pulled out of another, like a browser tab.
+    let fresh = isNew && !held(VK_LBUTTON);
+    let rule = if fresh { ruleOf(a) } else { AppRule::default() };
+    let home = if fresh { ruled(a, &rule.monitor) } else { NO_MONITOR };
+    if !home.0.is_null() { return (home, "always opens there", rule.place); }
+    if startOpen && !g_startBefore.get().contains(&key(h)) {
+        let rules = g_rules.v();
+        let how = if g_fromDesktop.v() { rules.desktop + (rules.desktop > 0) as i32 } else { rules.start }; // the desktop has no "with the mouse"
+        let m = match how { 0 => g_startMon.v(), 1 => withMouse(), 2 => mainMonitor(), _ => NO_MONITOR };
+        return (m, if g_fromDesktop.v() { "opened from the desktop" } else { "started from Start" }, rule.place);
+    }
+    if !fresh { return (NO_MONITOR, "", rule.place); }
+    let m = byItself(a, h);
+    (m, if !m.0.is_null() { "opened by itself" } else { "has a place of its own" }, rule.place)
+}
+fn startWasOpen(now: u64) -> bool { !g_startMon.v().0.is_null() && now < g_startUntil.v() }
+
+// Windows' own windows, such as Settings, open where they were last and are ready there a moment before they can be seen:
+// store apps are cloaked until then, those of Explorer hidden but in front already. Moved in that moment, they never show on
+// the wrong monitor. It is a matter of milliseconds, so launchOnShown looks again and does all the rest.
+static g_unseen: G<(HWND, HWINEVENTHOOK, u64)> = G::new((NO_WINDOW, HWINEVENTHOOK(std::ptr::null_mut()), 0)); // a cloaked window whose moves we hear of, and until when
+unsafe extern "system" fn onUnseenMoved(_: HWINEVENTHOOK, _: u32, h: HWND, obj: i32, child: i32, _: u32, _: u32) {
+    if obj == OBJID_WINDOW.0 && child == CHILDID_SELF as i32 && h == g_unseen.v().0 { launchUnseen(h); }
+}
+fn unseenEnds() {
+    let (_, hook, _) = g_unseen.v();
+    g_unseen.set((NO_WINDOW, HWINEVENTHOOK(std::ptr::null_mut()), 0));
+    if !hook.0.is_null() { unsafe { let _ = UnhookWinEvent(hook); } }
+}
+/// It says that it is shown or in front, and may still be invisible
+pub fn launchUnseen(h: HWND) {
+    let now = ticks();
+    let cloaked = isCloaked(h);
+    unsafe {
+        if !cloaked && IsWindowVisible(h).as_bool() { if g_unseen.v().0 == h { unseenEnds(); } return; }
+        // Without a title bar it may be a game, or the helper of a program that has only a tray icon.
+        if GetWindowLongPtrW(h, GWL_STYLE) as u32 & WS_CAPTION.0 != WS_CAPTION.0 { return; }
+    }
+    if !g_knowing.v() || g_known.get().contains(&key(h)) || g_holds.get().contains_key(&key(h)) || !wouldBeAppWindow(h, false) { return; }
+    let a = appOf(h);
+    let started = launchOf(h, &a, now);
+    let m = match started {
+        Some(id) => g_launches.get().iter().find(|l| l.id == id).map_or(NO_MONITOR, |l| l.mon),
+        None => homeOf(h, &a, true, startWasOpen(now)).0,
+    };
+    if m.0.is_null() { return; }
+    if cloaked && g_unseen.v().0 != h { // it gets its place only after it says that it is shown
+        unseenEnds();
+        let mut pid = 0u32;
+        unsafe {
+            let thread = GetWindowThreadProcessId(h, Some(&mut pid));
+            let hook = SetWinEventHook(EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE, None, Some(onUnseenMoved), pid, thread, WINEVENT_OUTOFCONTEXT);
+            g_unseen.set((h, hook, now + 3000));
+        }
+    }
+    if moveUnseen(h, m) { logf!("moved {} before it is shown", baseName(&a.target)); }
+}
+
 pub fn launchOnShown(h: HWND) {
     let now = ticks();
-    let startOpen = !g_startMon.v().0.is_null() && now < g_startUntil.v();
+    let startOpen = startWasOpen(now);
     if g_holds.get().contains_key(&key(h)) || !isAppWindow(h, false) { return; }
     let isNew = g_known.get().insert(key(h)) && g_knowing.v();
     if g_launches.get().is_empty() && !startOpen && !isNew { return; }
     let a = appOf(h);
-    let mut pid = 0u32;
-    unsafe { GetWindowThreadProcessId(h, Some(&mut pid)); }
-    let waiting = g_launches.get().len();
-    for i in (0..waiting).rev() {
+    if let Some(id) = launchOf(h, &a, now) {
+        let mut pid = 0u32;
+        unsafe { GetWindowThreadProcessId(h, Some(&mut pid)); }
         let mut all = g_launches.get();
-        let Some(l) = all.get_mut(i) else { continue };
-        if now > l.deadline || l.before.contains(&key(h)) { continue; }
-        // Once it is here, another copy of the same app that somebody else starts is not ours.
-        let ours = if l.owner != 0 { pid == l.owner || startedBy(pid, l.owner) } else { sameApp(&l.app, &a) };
-        if !ours && !startedBy(pid, l.pid) { continue; }
+        let Some(l) = all.iter_mut().find(|l| l.id == id) else { return };
         l.placed = true;
         if l.owner == 0 { l.owner = pid; }
         // Stay alert a little longer for a main window that follows a splash screen.
@@ -435,24 +499,9 @@ pub fn launchOnShown(h: HWND) {
         if !fg.0.is_null() && fg != h && (fg == front || isStartHost(fg)) && isAppWindow(h, true) { activateWindow(h); }
         return;
     }
-    // A window that comes with the mouse button down is being pulled out of another, like a browser tab.
-    let fresh = isNew && !held(VK_LBUTTON);
-    let rule = if fresh { ruleOf(&a) } else { AppRule::default() };
-    let home = if fresh { ruled(&a, &rule.monitor) } else { NO_MONITOR };
-    let fromStart = startOpen && !g_startBefore.get().contains(&key(h));
-    let mut m = home;
-    let mut why = "always opens there";
-    if m.0.is_null() && fromStart {
-        let rules = g_rules.v();
-        let how = if g_fromDesktop.v() { rules.desktop + (rules.desktop > 0) as i32 } else { rules.start }; // the desktop has no "with the mouse"
-        m = match how { 0 => g_startMon.v(), 1 => withMouse(), 2 => mainMonitor(), _ => NO_MONITOR };
-        why = if g_fromDesktop.v() { "opened from the desktop" } else { "started from Start" };
-    } else if m.0.is_null() && fresh {
-        m = byItself(&a, h);
-        why = if !m.0.is_null() { "opened by itself" } else { "has a place of its own" };
-    }
-    if fromStart { g_startMon.set(NO_MONITOR); }
-    if !m.0.is_null() || rule.place != 0 { place(h, m, why, rule.place); }
+    let (m, why, size) = homeOf(h, &a, isNew, startOpen);
+    if startOpen && !g_startBefore.get().contains(&key(h)) { g_startMon.set(NO_MONITOR); }
+    if !m.0.is_null() || size != 0 { place(h, m, why, size); }
 }
 
 // A file on the desktop can open in a window that is already there, such as a PDF in the browser.
@@ -576,6 +625,7 @@ pub fn launchWaits(a: &App, mon: HMONITOR) -> bool { // it was started from that
 }
 pub fn launchTick() {
     let now = ticks();
+    if !g_unseen.v().0.0.is_null() && now > g_unseen.v().2 { unseenEnds(); }
     if !g_knowing.v() {
         g_knowing.set(true);
         unsafe extern "system" fn one(h: HWND, _: LPARAM) -> BOOL { if IsWindowVisible(h).as_bool() { g_known.get().insert(key(h)); } TRUE }
@@ -644,7 +694,7 @@ pub fn launchTick() {
     }
 }
 
-pub fn launchGone(h: HWND) { g_known.get().remove(&key(h)); }
+pub fn launchGone(h: HWND) { if g_unseen.v().0 == h { unseenEnds(); } g_known.get().remove(&key(h)); }
 
 pub fn launchForget(h: HWND) {
     g_holds.get().remove(&key(h));
