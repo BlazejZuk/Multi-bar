@@ -151,40 +151,79 @@ fn aWindowThatIsNotShownYetMovesUnseen() {
             let r = *(lp.0 as *const RECT);
             let _ = SetWindowPos(h, None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
         }
+        if m == WM_APP { // as Windows does it for a store app that was maximized: first its place, then the size
+            let _ = SetWindowPos(h, None, wp.0 as i32, lp.0 as i32, 900, 700, SWP_NOZORDER | SWP_NOACTIVATE);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            let _ = ShowWindow(h, SW_MAXIMIZE);
+        }
+        if m == WM_DESTROY { PostQuitMessage(0); }
         DefWindowProcW(h, m, wp, lp)
     }
     unsafe extern "system" fn one(m: HMONITOR, _: HDC, _: *mut RECT, l: LPARAM) -> windows::core::BOOL { (*(l.0 as *mut Vec<HMONITOR>)).push(m); true.into() }
+    // A program of its own, as far as Windows can tell: a window in another thread
+    fn open(x: i32, y: i32, cloaked: bool, maximized: bool) -> (HWND, std::thread::JoinHandle<()>) {
+        let (tell, told) = std::sync::mpsc::channel();
+        let thread = std::thread::spawn(move || unsafe {
+            SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+            let h = CreateWindowExW(Default::default(), windows::core::w!("RustyBar.Test.Unseen"), windows::core::w!("unseen"), WS_OVERLAPPEDWINDOW, x, y, 800, 600, None, None, None, None).unwrap();
+            if cloaked {
+                let on = windows::core::BOOL(1);
+                DwmSetWindowAttribute(h, DWMWA_CLOAK, &on as *const _ as *const _, 4).unwrap();
+                let _ = ShowWindow(h, SW_SHOWNOACTIVATE);
+                if maximized { let _ = ShowWindow(h, SW_MAXIMIZE); }
+            }
+            tell.send(h.0 as isize).unwrap();
+            let mut m = MSG::default();
+            while GetMessageW(&mut m, None, 0, 0).as_bool() { DispatchMessageW(&m); }
+        });
+        (HWND(told.recv().unwrap() as *mut _), thread)
+    }
     unsafe {
         SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let mut all: Vec<HMONITOR> = Vec::new();
         let _ = EnumDisplayMonitors(None, None, Some(one), LPARAM(&mut all as *mut _ as isize));
         if all.len() < 2 { return; }
-        let class = windows::core::w!("RustyBar.Test.Unseen");
-        RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(proc), lpszClassName: class, ..Default::default() });
-        for cloaked in [false, true] { for (from, to) in [(all[0], all[1]), (all[1], all[0])] {
-            let mut mi = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
-            assert!(GetMonitorInfoW(from, &mut mi).as_bool());
-            let (x, y) = (mi.rcWork.left + 200, mi.rcWork.top + 150);
-            let h = CreateWindowExW(Default::default(), class, windows::core::w!("unseen"), WS_OVERLAPPEDWINDOW, x, y, 800, 600, None, None, None, None).unwrap();
-            if cloaked {
-                let on = windows::core::BOOL(1);
-                DwmSetWindowAttribute(h, DWMWA_CLOAK, &on as *const _ as *const _, 4).unwrap();
-                let _ = ShowWindow(h, SW_SHOWNOACTIVATE);
-                assert!(isCloaked(h));
-            }
-            assert_eq!(monitorOf(h), from);
+        RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(proc), lpszClassName: windows::core::w!("RustyBar.Test.Unseen"), ..Default::default() });
+        for (cloaked, maximized) in [(false, false), (true, false), (true, true)] { for (from, to) in [(all[0], all[1]), (all[1], all[0])] {
+            let work = |m: HMONITOR| { let mut mi = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() }; assert!(GetMonitorInfoW(m, &mut mi).as_bool()); mi.rcWork };
+            let (a, b) = (work(from), work(to));
+            let (h, thread) = open(a.left + 200, a.top + 150, cloaked, maximized);
+            assert_eq!((monitorOf(h), isCloaked(h), IsZoomed(h).as_bool()), (from, cloaked, maximized));
             assert!(!isAppWindow(h, false));
             assert!(moveUnseen(h, to));
-            let mut m = MSG::default();
-            while PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool() { DispatchMessageW(&m); }
+            std::thread::sleep(std::time::Duration::from_millis(120)); // nothing waits for it
             let mut r = RECT::default();
             GetWindowRect(h, &mut r).unwrap();
-            assert_eq!(monitorOf(h), to);
+            assert_eq!((monitorOf(h), IsZoomed(h).as_bool()), (to, maximized));
+            assert_eq!((IsWindowVisible(h).as_bool(), isCloaked(h)), (cloaked, cloaked));
+            if maximized {
+                assert!(r.left <= b.left && r.top <= b.top && r.right >= b.right && r.bottom >= b.bottom, "it does not fill the monitor");
+                let mut wp = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
+                GetWindowPlacement(h, &mut wp).unwrap();
+                r = wp.rcNormalPosition;
+                assert_eq!(MonitorFromRect(&r, MONITOR_DEFAULTTONEAREST), to);
+            }
             let wide = 800 * dpiOf(to) as i32 / dpiOf(from) as i32;
             assert!((r.right - r.left - wide).abs() <= 2, "{} wide instead of {wide}", r.right - r.left);
             assert!(!moveUnseen(h, to), "it is there already");
-            assert_eq!((IsWindowVisible(h).as_bool(), isCloaked(h)), (cloaked, cloaked));
-            DestroyWindow(h).unwrap();
+            PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0)).unwrap();
+            thread.join().unwrap();
         } }
+        // Asked in the middle of being maximized, it is still maximized afterwards
+        for (from, to) in [(all[0], all[1]), (all[1], all[0])] {
+            let mut mi = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+            assert!(GetMonitorInfoW(from, &mut mi).as_bool());
+            let (h, thread) = open(mi.rcWork.left + 200, mi.rcWork.top + 150, true, false);
+            PostMessageW(Some(h), WM_APP, WPARAM((mi.rcWork.left + 260) as usize), LPARAM((mi.rcWork.top + 190) as isize)).unwrap();
+            let mut r = RECT::default();
+            while r.left != mi.rcWork.left + 260 { GetWindowRect(h, &mut r).unwrap(); assert!(!IsZoomed(h).as_bool(), "the test was too slow"); }
+            assert!(moveUnseen(h, to));
+            std::thread::sleep(std::time::Duration::from_millis(120));
+            GetWindowRect(h, &mut r).unwrap();
+            assert!(GetMonitorInfoW(to, &mut mi).as_bool());
+            assert!(IsZoomed(h).as_bool() && monitorOf(h) == to && r.right - r.left >= mi.rcWork.right - mi.rcWork.left, "it is no longer maximized");
+            PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0)).unwrap();
+            thread.join().unwrap();
+        }
     }
 }

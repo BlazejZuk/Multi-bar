@@ -699,14 +699,37 @@ fn putAcross(h: HWND, n: &RECT, work: &RECT, otherScaling: bool, more: SET_WINDO
 /// Moves a window that is not on screen yet. It must not become visible by that, and its program is still busy starting,
 /// so nothing here waits for it. False: it is there already, or this has to wait until it is shown.
 pub fn moveUnseen(h: HWND, to: HMONITOR) -> bool {
-    let from = monitorOf(h);
     unsafe {
-        if from == to || IsZoomed(h).as_bool() || IsIconic(h).as_bool() || IsHungAppWindow(h).as_bool() { return false; }
+        if IsHungAppWindow(h).as_bool() { return false; }
+        // A store app gets its place first and is maximized right after. Moved between the two, it would be neither. Its answer comes when it is done with both.
+        let cloaked = IsWindowVisible(h).as_bool();
+        if cloaked && SendMessageTimeoutW(h, WM_NULL, WPARAM(0), LPARAM(0), SMTO_ABORTIFHUNG | SMTO_BLOCK, 40, None).0 == 0 { return false; }
+        let from = monitorOf(h);
+        if from == to || IsIconic(h).as_bool() { return false; }
         let (Some(a), Some(b)) = (info(from), info(to)) else { return false };
+        if IsZoomed(h).as_bool() { return cloaked && moveMaximized(h, &a, &b, dpiOf(from), dpiOf(to)); } // the call for it would show a hidden one
         let mut r = RECT::default();
         if GetWindowRect(h, &mut r).is_err() || r.bottom - r.top < 80 * dpiOf(from) as i32 / 96 { return false; } // it has no size of its own yet
         let n = placeOn(&r, &a.rcWork, &b.rcWork, dpiOf(from), dpiOf(to), GetWindowLongPtrW(h, GWL_STYLE) as u32 & WS_THICKFRAME.0 != 0);
         putAcross(h, &n, &b.rcWork, dpiOf(from) != dpiOf(to), SWP_ASYNCWINDOWPOS)
+    }
+}
+/// It stays maximized all the way, and gets a place on that monitor for when it no longer is
+fn moveMaximized(h: HWND, a: &MONITORINFO, b: &MONITORINFO, dpiFrom: u32, dpiTo: u32) -> bool {
+    let mut wp = placement();
+    let inset = |m: &MONITORINFO| (m.rcWork.left - m.rcMonitor.left, m.rcWork.top - m.rcMonitor.top); // that place is counted from the work area
+    unsafe {
+        if GetWindowPlacement(h, &mut wp).is_err() { return false; }
+        let (r, (x, y)) = (wp.rcNormalPosition, inset(a));
+        let sizable = GetWindowLongPtrW(h, GWL_STYLE) as u32 & WS_THICKFRAME.0 != 0;
+        let n = placeOn(&rc(r.left + x, r.top + y, r.right + x, r.bottom + y), &a.rcWork, &b.rcWork, dpiFrom, dpiTo, sizable);
+        let (x, y) = inset(b);
+        wp.rcNormalPosition = rc(n.left - x, n.top - y, n.right - x, n.bottom - y);
+        wp.showCmd = SW_SHOWMAXIMIZED.0 as u32;
+        wp.flags = WPF_ASYNCWINDOWPLACEMENT;
+        let w = b.rcWork;
+        // First over there: a place on a monitor with other scaling than the one it is on would be scaled once more.
+        SetWindowPos(h, None, w.left, w.top, w.right - w.left, w.bottom - w.top, SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS).is_ok() && SetWindowPlacement(h, &wp).is_ok()
     }
 }
 pub fn moveToMonitor(h: HWND, to: HMONITOR) -> bool {
