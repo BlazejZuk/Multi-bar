@@ -14,6 +14,7 @@ use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
 use windows::Win32::System::Registry::*;
 use windows::Win32::System::SystemInformation::GetTickCount;
 use windows::Win32::System::Threading::{CreateEventW, GetCurrentProcessId, WaitForSingleObject};
+use windows::Win32::UI::Accessibility::ROLE_SYSTEM_PUSHBUTTON;
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetDoubleClickTime, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
 use windows::Win32::UI::Shell::{NIF_GUID, NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_STATE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NIM_SETVERSION, NIN_POPUPCLOSE, NIN_POPUPOPEN, NIN_SELECT, NIS_HIDDEN};
@@ -345,15 +346,16 @@ pub fn trayTick() -> bool {
 }
 
 // ---- passing the mouse on to the program that owns the icon ---------------
-fn tell(t: &TrayIcon, what: u32) {
+fn tell(t: &TrayIcon, what: u32, p: POINT) {
     unsafe {
-        let mut p = POINT::default();
-        let _ = GetCursorPos(&mut p);
         if t.version >= 4 { let _ = SendNotifyMessageW(t.hwnd, t.callback, WPARAM(MAKELONG(p.x as u32, p.y as u32) as u32 as usize), LPARAM(MAKELONG(what, t.id) as u32 as isize)); }
         else { let _ = SendNotifyMessageW(t.hwnd, t.callback, WPARAM(t.id as usize), LPARAM(what as isize)); }
     }
 }
-pub fn trayMouse(h: HWND, id: u32, msg: u32) {
+fn cursor() -> POINT { let mut p = POINT::default(); unsafe { let _ = GetCursorPos(&mut p); } p }
+pub fn trayMouse(h: HWND, id: u32, msg: u32) { trayMouseAt(h, id, msg, cursor()); }
+/// Every program understands a click, so the keyboard clicks as well: at is where the icon is
+pub fn trayMouseAt(h: HWND, id: u32, msg: u32, at: POINT) {
     let t = match findTray(h, id) { Some(t) if t.callback != 0 => t.clone(), _ => return };
     static lastWnd: G<HWND> = G::new(HWND(null_mut()));
     static lastId: G<u32> = G::new(0);
@@ -369,19 +371,22 @@ pub fn trayMouse(h: HWND, id: u32, msg: u32) {
             lastWnd.set(h); lastId.set(id); lastMsg.set(if twice { 0 } else { msg }); lastAt.set(now);
             twice
         };
-        tell(&t, if twice { msg + 2 } else { msg }); // xBUTTONDBLCLK = xBUTTONDOWN + 2
+        tell(&t, if twice { msg + 2 } else { msg }, at); // xBUTTONDBLCLK = xBUTTONDOWN + 2
         return;
     }
-    tell(&t, msg);
-    if t.version >= 3 && msg == WM_LBUTTONUP { tell(&t, NIN_SELECT); }
-    if t.version >= 3 && msg == WM_RBUTTONUP { tell(&t, WM_CONTEXTMENU); }
+    tell(&t, msg, at);
+    if t.version >= 3 && msg == WM_LBUTTONUP { tell(&t, NIN_SELECT, at); }
+    if t.version >= 3 && msg == WM_RBUTTONUP { tell(&t, WM_CONTEXTMENU, at); }
 }
 pub fn trayHover(h: HWND, id: u32, in_: bool) {
     // A program without a text can draw its own when told the mouse is there.
     let t = match findTray(h, id) { Some(t) if t.version >= 4 && t.tip.empty() => t.clone(), _ => return };
-    tell(&t, if in_ { NIN_POPUPOPEN } else { NIN_POPUPCLOSE });
+    tell(&t, if in_ { NIN_POPUPOPEN } else { NIN_POPUPCLOSE }, cursor());
 }
 pub fn trayTip(h: HWND, id: u32) -> WString { findTray(h, id).map_or(WString::new(), |t| t.tip.clone()) }
+
+/// The same, or the name of its program where it has no text
+pub fn trayName(h: HWND, id: u32) -> WString { let t = trayTip(h, id); if t.empty() { let a = appOf(h); if a.name.empty() { tr("Tray icon") } else { a.name } } else { t } }
 
 // ---- pop-up with the icons that are not on the bar ------------------------
 /// Places in g_trayIcons, where C++ has pointers
@@ -408,7 +413,7 @@ fn popPaint(dc: HDC, c: &RECT) {
         g.SetPixelOffsetMode(PixelOffsetModeHalf);
         let bg = SolidBrush::new(g_theme.v().bg);
         g.FillRectangle(&bg, 0, 0, c.right, c.bottom);
-        let edge = Pen::new(Color::argb(90, 128, 128, 128), 1.0f32);
+        let edge = Pen::new(g_theme.v().line, 1.0f32);
         g.DrawRectangle(&edge, 0, 0, c.right - 1, c.bottom - 1);
         for (i, &at) in icons.iter().enumerate() {
             let r = cell(i as i32);
@@ -416,6 +421,7 @@ fn popPaint(dc: HDC, c: &RECT) {
             let s = px(16);
             drawTrayIcon(&g, &g_trayIcons.get()[at], r.left + (px(40) - s) / 2, r.top + (px(40) - s) / 2, s);
         }
+        smallRing(&g, g_pop.v(), g_popDpi.v());
     }
     if icons.is_empty() {
         unsafe {
@@ -456,6 +462,7 @@ unsafe extern "system" fn popProc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         WM_PAINT => { softPaint(h, popPaint); return LRESULT(0); }
         WM_CLICKED => { clickedAt(pt(wp.0 as i32, lp.0 as i32)); return LRESULT(0); }
         WM_ERASEBKGND => return LRESULT(1),
+        WM_GETOBJECT => if let Some(a) = accessAnswer(h, wp, lp, &kSmallTeller) { return a; },
         WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
         WM_MOUSELEAVE => { g_popTracking.set(false); hoverTo(-1); return LRESULT(0); }
         WM_MOUSEMOVE | WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_LBUTTONUP | WM_RBUTTONUP | WM_MBUTTONUP => {
@@ -489,9 +496,27 @@ pub fn trayPopupUpdate() {
         let c = cell(i as i32);
         g_trayIcons.get()[at].screen = rc(c.left + x, c.top + y, c.right + x, c.bottom + y);
     }
+    if smallIn(g_pop.v()) { smallLook(); }
 }
+fn parts() -> Vec<Told> {
+    let icons = inPopup();
+    if icons.is_empty() { return vec![toldWords(&softSize(g_pop.v()), tr("No hidden tray icons"))]; }
+    icons.iter().enumerate().map(|(i, &at)| {
+        let (h, id) = { let t = &g_trayIcons.get()[at]; (t.hwnd, t.id) };
+        Told { rc: cell(i as i32), role: ROLE_SYSTEM_PUSHBUTTON, state: ABLE, name: trayName(h, id), does: "Press", ..Told::default() }
+    }).collect()
+}
+fn pressIcon(i: i32, menu: bool) {
+    let Some((h, id)) = popIcon(i) else { return };
+    let r = cell(i);
+    let mut at = pt((r.left + r.right) / 2, (r.top + r.bottom) / 2);
+    unsafe { let _ = ClientToScreen(g_pop.v(), &mut at); }
+    for msg in if menu { [WM_RBUTTONDOWN, WM_RBUTTONUP] } else { [WM_LBUTTONDOWN, WM_LBUTTONUP] } { trayMouseAt(h, id, msg, at); }
+}
+pub static kSmallTray: Small = Small { wnd: || g_pop.v(), name: || tr("Hidden tray icons"), parts, go: hoverTo, key: |_, _| false, press: pressIcon };
 pub fn trayPopupClose() {
     if g_pop.v().0.is_null() { return; }
+    smallLeave();
     clicksForget(g_pop.v());
     hoverTo(-1);
     softClose(g_pop.v(), &[]);

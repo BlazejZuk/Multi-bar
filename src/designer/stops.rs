@@ -69,6 +69,8 @@ pub fn stop(r: &RECT, role: Role, name: impl Ws, value: impl Ws, on: bool) {
     let (name, about) = if name.empty() { (row, about) } else if name == row || row.empty() { (name, about) } else { let about = if about.empty() { row } else { row + ". " + about }; (name, about) };
     g_stops.get().push(Stop { rc: *r, clip: g_clip.v(), page: g_onPage.v(), role, name, value: value.ws(), about, on, rests: g_rests.v(), group: g_group.v() });
 }
+/// Its value has changed since it said that it is there
+pub fn stopSays(r: &RECT, value: &WString) { if let Some(s) = g_stops.get().iter_mut().rev().find(|s| sameRect(&s.rc, r)) { s.value = value.clone(); } }
 /// Text that belongs to no control, for screen readers
 pub fn words(r: &RECT, t: impl Ws, more: impl Ws) {
     if g_quiet.v() || g_mute.v() { return; }

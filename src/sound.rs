@@ -2,6 +2,8 @@
 //! The panel for sound and network. mixer.rs does what it asks for.
 use crate::common::*;
 use windows::Win32::System::Com::CoTaskMemFree;
+use windows::Win32::UI::Accessibility::{ROLE_SYSTEM_CHECKBUTTON, ROLE_SYSTEM_PUSHBUTTON, ROLE_SYSTEM_RADIOBUTTON, ROLE_SYSTEM_SLIDER};
+use windows::Win32::UI::Input::KeyboardAndMouse::{VIRTUAL_KEY, VK_END, VK_HOME, VK_LEFT, VK_NEXT, VK_PRIOR, VK_RIGHT};
 use windows::Win32::UI::Shell::{IShellItem2, SHCreateItemFromParsingName};
 
 #[derive(Clone, Copy, PartialEq, Eq)] enum What { Head, Speaker, App_, Out, Link, Windows }
@@ -106,7 +108,7 @@ fn paint(g: &Graphics, c: &RECT) {
     let t = g_theme.v();
     let font = popupFont();
     let accent = SolidBrush::new(t.accent);
-    let edge = Pen::new(Color::argb(90, 128, 128, 128), 1);
+    let edge = Pen::new(g_theme.v().line, 1);
     let mouse = panelMouse();
     let over = if g_drag.v() >= 0 { g_drag.v() } else { rowAt(mouse) };
     let mut line = false;
@@ -132,7 +134,7 @@ fn paint(g: &Graphics, c: &RECT) {
                 drawText(g, &r.text, &rc(k.left, r.rc.top + px(4), r.rc.right - px(8), r.rc.top + px(24)), &font, px(12) as f32, false, if r.muted { t.dim } else { t.text }, 0, false);
             }
             let (x, d) = (k.left + (k.right - k.left) * r.volume / 100, px(if hot { 8 } else { 7 }));
-            fillRound(g, &k, px(2) as f32, Color::argb(110, 128, 128, 128));
+            fillRound(g, &k, px(2) as f32, t.line);
             if x > k.left { fillRound(g, &rc(k.left, k.top, x, k.bottom), px(2) as f32, if r.muted { t.dim } else { t.accent }); }
             let knob = SolidBrush::new(if r.muted { t.dim } else { t.accent });
             g.FillEllipse(&knob, x - d, (k.top + k.bottom) / 2 - d, 2 * d, 2 * d);
@@ -198,4 +200,27 @@ fn wheel(p: POINT, steps: i32) {
 }
 fn open(h: HWND) { soundWatch(h); } // the first answer shows the panel
 fn close() { soundWatch(HWND::default()); g_drag.set(-1); }
-pub static kSoundPanel: PanelKind = PanelKind { open: Some(open), close: Some(close), build: Some(build), paint: Some(paint), down: Some(down), move_: Some(move_), up: Some(up), wheel: Some(wheel) };
+/// The rows as the keyboard goes through them. With a slider there are two: its button for silence, and itself (true)
+fn spots() -> Vec<(usize, bool)> { g_rows.get().iter().enumerate().flat_map(|(i, r)| if slides(r) { vec![(i, false), (i, true)] } else { vec![(i, false)] }).collect() }
+fn parts() -> Vec<Told> {
+    spots().into_iter().map(|(i, slider)| {
+        let r = &g_rows.get()[i];
+        let name = if r.what == What::Speaker { tr("Volume") } else { r.text.clone() };
+        if slider {
+            let k = track(r);
+            return Told { rc: rc(k.left - px(10), k.top - px(8), r.rc.right - px(4), k.bottom + px(8)), role: ROLE_SYSTEM_SLIDER, state: ABLE, name, value: ws!("{}%", r.volume), ..Told::default() };
+        }
+        if r.what == What::Head { return toldWords(&r.rc, name); }
+        let mut t = Told { rc: r.rc, role: ROLE_SYSTEM_PUSHBUTTON, state: ABLE, name, does: "Press", ..Told::default() };
+        if slides(r) { t.rc = iconRect(r); t.role = ROLE_SYSTEM_CHECKBUTTON; t.name = tr1("Mute: %1", &t.name); if r.muted { t.state |= STATE_SYSTEM_CHECKED; } }
+        if r.what == What::Out { t.role = ROLE_SYSTEM_RADIOBUTTON; t.does = "Choose"; if r.on { t.state |= STATE_SYSTEM_CHECKED; } }
+        t
+    }).collect()
+}
+fn key(i: i32, key: VIRTUAL_KEY) -> bool {
+    let Some(&(row, true)) = spots().get(i as usize) else { return false };
+    let now = g_rows.get()[row].volume;
+    slide(row as i32, match key { VK_LEFT => now - 2, VK_RIGHT => now + 2, VK_NEXT => now - 10, VK_PRIOR => now + 10, VK_HOME => 0, VK_END => 100, _ => return false });
+    true
+}
+pub static kSoundPanel: PanelKind = PanelKind { name: "Sound", parts, key, open: Some(open), close: Some(close), build: Some(build), paint: Some(paint), down: Some(down), move_: Some(move_), up: Some(up), wheel: Some(wheel) };

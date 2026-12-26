@@ -1,8 +1,10 @@
 //! bar.cpp in two files: a.rs has lines 1 to 847, b.rs the rest. Here is what both use: the Bar and the state of the file.
 pub(crate) mod a;
 pub(crate) mod b;
+pub(crate) mod keys;
 pub use a::*;
 pub use b::*;
+pub use keys::*;
 use crate::common::*;
 use std::ops::{Deref, DerefMut};
 

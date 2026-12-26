@@ -403,7 +403,7 @@ pub struct BarView {
     pub dpi: u32,
     pub size: SIZE,
     pub items: Vec<Item>,
-    pub hot: i32, pub down: i32, pub over: i32, // over: under something dragged in from another program
+    pub hot: i32, pub key: i32, pub down: i32, pub over: i32, // key: where the keyboard is; over: under something dragged in from another program
     pub dropTarget: bool,
     // --- movement: see motion.cpp
     pub space: i32, pub from: i32, // the length it may use, and where in there it starts
@@ -424,7 +424,7 @@ pub struct BarView {
     pub fxAt: f64, pub fxWait: f64,    // when they were last moved; the seconds from there to their next picture
     pub realLength: i32,           // in the preview: the length of the bar on the monitor, if that is longer; 0 otherwise
 }
-impl Default for BarView { fn default() -> Self { BarView { d: Design::default(), theme: Theme::new(), dpi: 96, size: SIZE::default(), items: vec![], hot: -1, down: -1, over: -1, dropTarget: false, space: 0, from: 0, bodyAt: 0.0, bodyLen: 0.0, vAt: 0.0, vLen: 0.0, at: 0.0, len: 0.0, acts: vec![], markAt: 0.0, markLen: 0.0, markIn: 0.0, mouse: 0.0, mouseAcross: -1.0, near_: 0.0, gentle: false, stirredAt: 0.0, left: vec![], carried: 0.0, carriedOver: -1, now: 0.0, follow: Follow::default(), clicks: Clicks::default(), fxLive: false, fxDue: false, fxAt: 0.0, fxWait: 0.0, realLength: 0 } } }
+impl Default for BarView { fn default() -> Self { BarView { d: Design::default(), theme: Theme::new(), dpi: 96, size: SIZE::default(), items: vec![], hot: -1, key: -1, down: -1, over: -1, dropTarget: false, space: 0, from: 0, bodyAt: 0.0, bodyLen: 0.0, vAt: 0.0, vLen: 0.0, at: 0.0, len: 0.0, acts: vec![], markAt: 0.0, markLen: 0.0, markIn: 0.0, mouse: 0.0, mouseAcross: -1.0, near_: 0.0, gentle: false, stirredAt: 0.0, left: vec![], carried: 0.0, carriedOver: -1, now: 0.0, follow: Follow::default(), clicks: Clicks::default(), fxLive: false, fxDue: false, fxAt: 0.0, fxWait: 0.0, realLength: 0 } } }
 impl BarView {
     pub fn px(&self, v: i32) -> i32 { mulDiv(v, self.dpi as i32, 96) }
     pub fn side(&self) -> bool { self.d.edge >= 2 }

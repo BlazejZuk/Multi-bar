@@ -2,6 +2,8 @@
 //! The calendar that opens at the clock, on the monitor of its bar.
 use crate::common::*;
 use windows::Win32::Globalization::*;
+use windows::Win32::UI::Accessibility::{ROLE_SYSTEM_LISTITEM, ROLE_SYSTEM_PUSHBUTTON};
+use windows::Win32::UI::Input::KeyboardAndMouse::{VIRTUAL_KEY, VK_NEXT, VK_PRIOR};
 use windows::Win32::System::SystemInformation::GetLocalTime;
 
 static g_month: G<i32> = G::new(0); // the month that is shown
@@ -108,7 +110,7 @@ fn paint(g: &Graphics, c: &RECT) {
         let bright = (t.accent.GetR() * 299 + t.accent.GetG() * 587 + t.accent.GetB() * 114) / 1000;
         drawText(g, ws!("{}", d.wDay), &r, &font, px(12) as f32, is, if is { if bright > 140 { Color::rgb(20, 20, 20) } else { Color::rgb(255, 255, 255) } } else if other { t.dim } else { t.text }, 1, false);
     }
-    let edge = Pen::new(Color::argb(90, 128, 128, 128), 1.0);
+    let edge = Pen::new(g_theme.v().line, 1.0);
     g.DrawLine(&edge, px(12), link.top - px(6), c.right - px(12), link.top - px(6));
     if in_(&link) { fillRound(g, &link, px(5) as f32, t.hover); }
     drawText(g, tr("Notifications"), &rc(link.left + px(8), link.top, link.right, link.bottom), &font, px(12) as f32, false, t.text, 0, false);
@@ -123,4 +125,24 @@ fn up(p: POINT) {
     else if ptIn(&g_link.v(), p) { panelNotes(); }
 }
 fn wheel(_: POINT, steps: i32) { turn(-steps); }
-pub static kCalendarPanel: PanelKind = PanelKind { open: Some(open), close: Some(close), build: Some(build), paint: Some(paint), down: Some(down), move_: Some(move_), up: Some(up), wheel: Some(wheel) };
+fn parts() -> Vec<Told> {
+    let button = |r: RECT, name: WString| Told { rc: r, role: ROLE_SYSTEM_PUSHBUTTON, state: ABLE, name, does: "Press", ..Told::default() };
+    let (first, now) = (g_first.v(), today());
+    let mut all = vec![
+        Told { about: tr("Back to this month"), ..button(g_title.v(), date(&dayOf(g_year.v(), g_month.v(), 1), Some("MMMM yyyy"))) },
+        button(g_back.v(), tr("Previous month")),
+        button(g_next.v(), tr("Next month")),
+    ];
+    for i in 0..42 {
+        let d = addDays(&first, i);
+        let is = daysBetween(&now, &d);
+        all.push(Told { rc: g_days.get()[i as usize], role: ROLE_SYSTEM_LISTITEM, state: ABLE | if is == 0 { STATE_SYSTEM_SELECTED } else { 0 }, name: date(&d, None), about: distance(is), ..Told::default() });
+    }
+    all.push(button(g_link.v(), tr("Notifications")));
+    all
+}
+fn key(_: i32, key: VIRTUAL_KEY) -> bool {
+    match key { VK_PRIOR => turn(-1), VK_NEXT => turn(1), _ => return false }
+    true
+}
+pub static kCalendarPanel: PanelKind = PanelKind { name: "Calendar", parts, key, open: Some(open), close: Some(close), build: Some(build), paint: Some(paint), down: Some(down), move_: Some(move_), up: Some(up), wheel: Some(wheel) };

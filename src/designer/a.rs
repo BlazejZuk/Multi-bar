@@ -340,6 +340,7 @@ pub fn textBox(id: impl Ws, r: &RECT, value: &mut WString, live: bool, hint: imp
             if key == VK_RETURN { *value = typed.clone(); g_focus.get().clear(); done = true; }
         }
         if live && was != *typed { *value = typed.clone(); done = true; }
+        if was != *typed { stopSays(r, typed); }
     }
     let l = g_look.v();
     box_(r, 5.0, l.field);

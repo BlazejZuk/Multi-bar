@@ -46,6 +46,7 @@ pub mod rules;
 pub mod settings;
 pub mod shell;
 pub mod show;
+pub mod small;
 pub mod sound;
 pub mod status;
 pub mod tray;

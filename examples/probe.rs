@@ -3,6 +3,7 @@
 // probe click X Y [r|m] real mouse input;  probe drag X1 Y1 X2 Y2;  probe mons
 // probe post CLASS MESSAGE WPARAM LPARAM: a message from a stranger to the first window of that class, and to message-only ones
 // probe crash CLASS     lets the program of that window run into memory that is not there, as a real fault does
+// probe keys CODE ...    presses keys one after the other, by their number; s, c, w, a before it for Shift, Ctrl, Windows, Alt
 // probe pid CLASS       the number of the program that window belongs to
 // probe access CLASS [N]  what a screen reader gets to know about the first window of that class, or the Nth from 0: number|role|state|name|value|about|rect
 // probe press CLASS N NAME  presses the button with that name there, as a screen reader does;  probe reach ... brings the keyboard to it
@@ -119,6 +120,18 @@ fn main() {
                     let _ = CreateRemoteThread(p, None, 0, Some(nowhere), None, 0, None);
                     let _ = CloseHandle(p);
                 }
+            }
+        }
+        if *m == "keys" { // keys CODE ...: to the window in front, also where the display gives them to another. s, c, w or a before the number: with Shift, Ctrl, Windows, Alt
+            for t in &v[2..] {
+                let held: Vec<u8> = t.iter().take_while(|&&c| c >= b'a' as u16).map(|&c| match c as u8 { b's' => VK_SHIFT.0, b'c' => VK_CONTROL.0, b'w' => VK_LWIN.0, _ => VK_MENU.0 } as u8).collect();
+                let k = t.substr(held.len()).toi() as u8;
+                for &h in &held { keybd_event(h, 0, KEYBD_EVENT_FLAGS(0), 0); }
+                keybd_event(k, 0, KEYBD_EVENT_FLAGS(0), 0);
+                Sleep(30);
+                keybd_event(k, 0, KEYEVENTF_KEYUP, 0);
+                for &h in held.iter().rev() { keybd_event(h, 0, KEYEVENTF_KEYUP, 0); }
+                Sleep(250);
             }
         }
         if *m == "wheel" { to(n(2), n(3)); mouse_event(MOUSEEVENTF_WHEEL, 0, 0, n(4), 0); Sleep(100); } // wheel X Y <120 is one step up>

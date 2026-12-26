@@ -874,7 +874,7 @@ fn readableOn(mut c: Color, back: Color) -> Color { // a colour that hardly show
 pub fn themeOf(d: &Design) -> Theme {
     if let Some(k) = contrastNow() { // high contrast: only colours that somebody has chosen in Windows
         let ref_ = |c: Color| COLORREF(c.GetR() as u32 | (c.GetG() as u32) << 8 | (c.GetB() as u32) << 16);
-        return Theme { bg: k.back, bg2: k.back, hover: k.tint(), active: k.tint(), text: k.text, dim: k.text, accent: k.mark, flash: k.tint(), border: k.text, badge: k.mark, textRef: ref_(k.text), light: contrastOf(k.back, Color::rgb(0, 0, 0)) > 4.5 };
+        return Theme { bg: k.back, bg2: k.back, hover: k.tint(), active: k.tint(), text: k.text, dim: k.text, accent: k.mark, flash: k.tint(), border: k.text, line: k.text, badge: k.mark, textRef: ref_(k.text), light: contrastOf(k.back, Color::rgb(0, 0, 0)) > 4.5 };
     }
     let light = d.mode == 2 || (d.mode == 0 && regDword("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize", "SystemUsesLightTheme", 0) != 0);
     let ac = regDword("Software\\Microsoft\\Windows\\DWM", "AccentColor", 0xFFD47800); // ABGR
@@ -883,10 +883,10 @@ pub fn themeOf(d: &Design) -> Theme {
     let rgb = Color::rgb;
     let mut t = if light {
         Theme { bg: rgb(238, 238, 238), bg2: rgb(210, 214, 222), hover: argb(150, 255, 255, 255), active: argb(230, 255, 255, 255), text: rgb(27, 27, 27),
-                dim: argb(120, 90, 90, 90), accent, flash: argb(255, 244, 178, 102), border: argb(90, 128, 128, 128), badge: accent, textRef: COLORREF(0), light: true }
+                dim: argb(120, 90, 90, 90), accent, flash: argb(255, 244, 178, 102), border: argb(90, 128, 128, 128), line: argb(90, 128, 128, 128), badge: accent, textRef: COLORREF(0), light: true }
     } else {
         Theme { bg: rgb(32, 32, 32), bg2: rgb(52, 56, 70), hover: argb(22, 255, 255, 255), active: argb(38, 255, 255, 255), text: rgb(255, 255, 255),
-                dim: argb(140, 200, 200, 200), accent, flash: argb(255, 150, 84, 20), border: argb(90, 160, 160, 160), badge: accent, textRef: COLORREF(0), light: false }
+                dim: argb(140, 200, 200, 200), accent, flash: argb(255, 150, 84, 20), border: argb(90, 160, 160, 160), line: argb(90, 128, 128, 128), badge: accent, textRef: COLORREF(0), light: false }
     };
     if d.accent != 0 { t.badge = colourOf(d.accent); t.accent = t.badge; }
     if d.back != 0 { t.bg = colourOf(d.back | c(0xFF000000)); }

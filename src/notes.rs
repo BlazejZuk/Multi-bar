@@ -3,6 +3,8 @@
 use crate::common::*;
 use crate::shell::monitorInfo;
 use windows::Win32::Foundation::FILETIME;
+use windows::Win32::UI::Accessibility::ROLE_SYSTEM_PUSHBUTTON;
+use windows::Win32::UI::Input::KeyboardAndMouse::{VIRTUAL_KEY, VK_DOWN, VK_UP};
 use windows::Win32::Globalization::{GetDateFormatEx, GetTimeFormatEx, ENUM_DATE_FORMATS_FLAGS, TIME_NOSECONDS};
 use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
@@ -86,7 +88,7 @@ fn paint(g: &Graphics, c: &RECT) {
         draw(&r.note.text, rc(left, y, right, y + r.body), 12, false, px(17));
     }
     let link = g_link.v();
-    let edge = Pen::new(Color::argb(90, 128, 128, 128), 1.0);
+    let edge = Pen::new(g_theme.v().line, 1.0);
     g.DrawLine(&edge, px(12), link.top - px(5), c.right - px(12), link.top - px(5));
     if ptIn(&link, mouse) { fillRound(g, &link, px(5) as f32, t.hover); }
     drawText(g, tr("Open on the main monitor"), &rc(link.left + px(10), link.top, link.right, link.bottom), &font, px(12) as f32, false, t.text, 0, false);
@@ -108,7 +110,24 @@ fn wheel(_: POINT, steps: i32) {
     let to = max(0, min(g_from.v() - steps, g_rows.get().len() as i32 - 1));
     if to != g_from.v() { g_from.set(to); panelPlace(); }
 }
-static kNotesPanel: PanelKind = PanelKind { open: Some(open), close: Some(close), build: Some(build), paint: Some(paint), down: Some(down), move_: Some(move_), up: Some(up), wheel: Some(wheel) };
+fn parts() -> Vec<Told> {
+    let button = |r: RECT, name: WString| Told { rc: r, role: ROLE_SYSTEM_PUSHBUTTON, state: ABLE, name, does: "Open", ..Told::default() };
+    let mut all: Vec<Told> = g_rows.get().iter().skip(g_from.v() as usize).take(g_shown.v() as usize).map(|r| {
+        let mut name = r.name.clone();
+        for t in [&r.note.title, &r.note.text, &r.when] { if !t.empty() { name = name + ", " + t; } }
+        button(r.rc, name)
+    }).collect();
+    if all.is_empty() { all.push(toldWords(&rc(px(18), px(42), px(kWide) - px(18), px(82)), tr("No notifications"))); }
+    all.push(button(g_link.v(), tr("Open on the main monitor")));
+    all
+}
+fn key(i: i32, key: VIRTUAL_KEY) -> bool { // at the ends of the list the next one comes in
+    let (from, shown, n) = (g_from.v(), g_shown.v(), g_rows.get().len() as i32);
+    if key == VK_DOWN && i == shown - 1 && from + shown < n { wheel(POINT::default(), -1); return true; }
+    if key == VK_UP && i == 0 && from > 0 { wheel(POINT::default(), 1); return true; }
+    false
+}
+static kNotesPanel: PanelKind = PanelKind { name: "Notifications", parts, key, open: Some(open), close: Some(close), build: Some(build), paint: Some(paint), down: Some(down), move_: Some(move_), up: Some(up), wheel: Some(wheel) };
 
 /// A click on the bell, or on the link of our calendar. Windows' own list where it opens on this monitor anyway, when
 /// the settings say so (windows), or when ours cannot be read.
