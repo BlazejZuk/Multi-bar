@@ -64,11 +64,12 @@ fn windowProps(h: HWND) -> Option<IPropertyStore> { unsafe { SHGetPropertyStoreF
 /// GetApplicationUserModelId, looked up because Wine, where the tests run, does not have it
 unsafe fn packagedId(p: HANDLE, len: &mut u32, buf: *mut u16) -> bool {
     type Call = unsafe extern "system" fn(HANDLE, *mut u32, *mut u16) -> u32;
-    static call: L<Option<Call>> = L::new(|| unsafe {
+    static call: std::sync::OnceLock<Option<Call>> = std::sync::OnceLock::new(); // the thread that waits for Start asks as well
+    let found = call.get_or_init(|| unsafe {
         let k = windows::Win32::System::LibraryLoader::GetModuleHandleW(windows::core::w!("kernel32.dll")).ok()?;
         windows::Win32::System::LibraryLoader::GetProcAddress(k, windows::core::s!("GetApplicationUserModelId")).map(|f| std::mem::transmute::<_, Call>(f))
     });
-    (*call.get()).is_some_and(|f| f(p, len, buf) == 0)
+    found.is_some_and(|f| f(p, len, buf) == 0)
 }
 pub fn appOf(h: HWND) -> App {
     let mut a = App::default();
