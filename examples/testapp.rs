@@ -1,4 +1,4 @@
-// A stand-in app for tests. testapp <title> <x> <y> [delay=ms] [jump=ms] [single] [max] [cls=Name] [w=..] [h=..]
+// A stand-in app for tests. testapp <title> <x> <y> [delay=ms] [jump=ms] [single] [max] [cls=Name] [w=..] [h=..] [blankicon] [goneicon]
 //   jump: moves itself back to x,y after that long, like apps that restore their old position
 //   single: a second copy only brings the first one's window forward
 #![windows_subsystem = "windows"]
@@ -88,6 +88,13 @@ unsafe fn wWinMain() -> i32 {
     let bar = cls.isAt(0, 6, "Shell_");
     let h = CreateWindowExW(if bar { WS_EX_TOOLWINDOW } else { WINDOW_EX_STYLE(0) }, &cls.h(), &title.h(), if bar || wide >= 1000 { WS_POPUP } else { WS_OVERLAPPEDWINDOW }, X.v(), Y.v(), wide, ht, None, None, Some(inst), None).unwrap_or_default();
     let one = Some(HANDLE(1 as _));
+    for i in 4..argc { if argv[i] == "blankicon" || argv[i] == "goneicon" {   // an icon with nothing in it, as some web apps of browsers have; one that is destroyed again
+        let (hide, show) = ([0xFFu8; 128], [0u8; 128]);
+        if let Ok(ic) = CreateIcon(Some(inst), 32, 32, 1, 1, hide.as_ptr(), show.as_ptr()) {
+            SendMessageW(h, WM_SETICON, Some(WPARAM(ICON_BIG as usize)), Some(LPARAM(ic.0 as isize)));
+            if argv[i] == "goneicon" { DestroyIcon(ic); }
+        }
+    } }
     for i in 4..argc { if argv[i] == "tray" { SetPropW(h, &w("tray").h(), one); addTray(h); } }
     if cls == "Windows.UI.Core.CoreWindow" { SetPropW(h, &w("start").h(), one); }
     ShowWindow(h, if mx { SW_MAXIMIZE } else { SW_SHOW });
