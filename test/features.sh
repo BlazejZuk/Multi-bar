@@ -117,7 +117,7 @@ app 'C:\t\left.exe' Free 100 100; check "and it can be switched off" "$(on Free)
 closeall; endbar; rm -f "$CFG/monitors.txt"
 # windows return with their monitor; with RUSTYBAR_HOME a file off.txt pretends that the last one is off
 settings; rm -f "$CFG/design.txt"; MBHOME='C:\users\root\AppData\Roaming\RustyBar'; bar; MBHOME=; where() { p list | grep -a "TestApp|$1|" | cut -d'|' -f3; }
-app 'C:\t\left.exe' Back 1500 200; app 'C:\t\jumpy.exe' Stay 100 300; a=$(where Back); sleep 1; echo x > "$CFG/off.txt"; sleep 1
+app 'C:\t\left.exe' Back 1500 200; app 'C:\t\jumpy.exe' Stay 100 300; a=$(where Back); sleep 3; echo x > "$CFG/off.txt"; sleep 1
 p put Back 200 150 1; sleep 1; rm "$CFG/off.txt"; sleep 2; check "nothing moves at once" "$(on Back)" 0
 sleep 4; check "windows return with their monitor" "$(where Back) $(on Stay)" "$a 0"
 closeall; endbar
