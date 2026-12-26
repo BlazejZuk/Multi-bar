@@ -140,3 +140,51 @@ fn aQuestionAboutATrayIconStaysAsLongAsItsMessage() { // Explorer says no to a s
     assert_eq!(asked[20..24], 0xA7u32.to_ne_bytes());
     assert_eq!((&asked[..4], &asked[8..20], &asked[24..]), (&sent[..4], &sent[8..20], &sent[24..]));
 }
+
+/// Needs two monitors and says nothing with one. The window is never seen: it stays hidden, or cloaked as those of store apps are before they show.
+#[test]
+fn aWindowThatIsNotShownYetMovesUnseen() {
+    use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_CLOAK};
+    use windows::Win32::UI::HiDpi::{SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
+    unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+        if m == WM_DPICHANGED { // as apps do: the size that Windows suggests
+            let r = *(lp.0 as *const RECT);
+            let _ = SetWindowPos(h, None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+        DefWindowProcW(h, m, wp, lp)
+    }
+    unsafe extern "system" fn one(m: HMONITOR, _: HDC, _: *mut RECT, l: LPARAM) -> windows::core::BOOL { (*(l.0 as *mut Vec<HMONITOR>)).push(m); true.into() }
+    unsafe {
+        SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        let mut all: Vec<HMONITOR> = Vec::new();
+        let _ = EnumDisplayMonitors(None, None, Some(one), LPARAM(&mut all as *mut _ as isize));
+        if all.len() < 2 { return; }
+        let class = windows::core::w!("RustyBar.Test.Unseen");
+        RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(proc), lpszClassName: class, ..Default::default() });
+        for cloaked in [false, true] { for (from, to) in [(all[0], all[1]), (all[1], all[0])] {
+            let mut mi = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+            assert!(GetMonitorInfoW(from, &mut mi).as_bool());
+            let (x, y) = (mi.rcWork.left + 200, mi.rcWork.top + 150);
+            let h = CreateWindowExW(Default::default(), class, windows::core::w!("unseen"), WS_OVERLAPPEDWINDOW, x, y, 800, 600, None, None, None, None).unwrap();
+            if cloaked {
+                let on = windows::core::BOOL(1);
+                DwmSetWindowAttribute(h, DWMWA_CLOAK, &on as *const _ as *const _, 4).unwrap();
+                let _ = ShowWindow(h, SW_SHOWNOACTIVATE);
+                assert!(isCloaked(h));
+            }
+            assert_eq!(monitorOf(h), from);
+            assert!(!isAppWindow(h, false));
+            assert!(moveUnseen(h, to));
+            let mut m = MSG::default();
+            while PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool() { DispatchMessageW(&m); }
+            let mut r = RECT::default();
+            GetWindowRect(h, &mut r).unwrap();
+            assert_eq!(monitorOf(h), to);
+            let wide = 800 * dpiOf(to) as i32 / dpiOf(from) as i32;
+            assert!((r.right - r.left - wide).abs() <= 2, "{} wide instead of {wide}", r.right - r.left);
+            assert!(!moveUnseen(h, to), "it is there already");
+            assert_eq!((IsWindowVisible(h).as_bool(), isCloaked(h)), (cloaked, cloaked));
+            DestroyWindow(h).unwrap();
+        } }
+    }
+}
