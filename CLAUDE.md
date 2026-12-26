@@ -40,6 +40,8 @@ Windows is the only target. Linux is just where Claude compiles and tests it.
   that all pages show the same state, `test/random.sh` the random design per session (remembered in a volatile registry key, so it ends with the session).
 - `test/small.sh` has checks for single bugs that were found by using the program: a monitor that was off, clicks that slip, texts with words of our files.
   A window that is minimized tells other programs nothing about its old place in Wine, so what is minimized while its monitor is off needs a real PC.
+- Another design can give the bars new windows, and a click that is on its way to the old ones is lost. `clickWaits` in `src/bar/b.rs` holds that back,
+  also for a button message that is still in the queue; whatever replaces a bar's window asks it first.
 - With one monitor, what needs two is drawn by `resting` (`src/designer/b.rs`): greyed, no input, its value kept. A setting that needs two belongs in `needsTwo`; `test/alone.sh` tries it.
 - What is chosen for all monitors goes to every one that is connected, also to those with a design of their own (`toEvery`, `commit` in `src/designer/a.rs`);
   one that is away keeps its own. `test/every.sh` tries it.

@@ -16,6 +16,10 @@ bar desktopOne=1 'appDesigns=left.exe=Neon grid'; app 'C:\t\solo.exe' One 1500 2
 x mousemove 2554 776 mousedown 1; sleep .05; x mousemove 2549 776; sleep .05; x mouseup 1; sleep 1; check "a click that slips a little still counts" "$(s One)" min
 p click 2559 776; sleep 1; x mousemove 2556 776 mousedown 1; (w 'C:\t\left.exe' Two 1500 400 >/dev/null &); sleep 2.5; x mouseup 1; sleep 1
 check "so does one while the design changes" "$(s One) $(s Two)" "min min"; closeall
+# quick clicks at every moment of such a change; about one of twenty used to be lost
+app 'C:\t\solo.exe' One 1500 200; app 'C:\t\left.exe' Two 1500 400; clicks() { grep -ac 'show desktop on' "$CFG/log.txt"; }; n=$(clicks)
+for i in $(seq 1 14); do [ $((i%2)) = 0 ] && t="One Two" || t="Two One"; p put One 1500 200 1; p put Two 1500 400 1; p during 640 300 ${t% *} 30 30; sleep .5; p during 2557 776 ${t#* } $((20+i*23)) 40; sleep .3; done
+check "and quick ones around that moment" "$(($(clicks)-n))" 14; closeall
 app 'C:\t\solo.exe' One 1500 200; app 'C:\t\jumpy.exe' Stays 1600 300 stays; p click 2559 776; sleep 1; check "a window that cannot be minimized stays" "$(s One) $(s Stays)" "min normal"
 p click 2559 776; sleep 1; check "and does not keep the others from coming back" "$(s One)" normal; closeall
 # all windows to the next monitor

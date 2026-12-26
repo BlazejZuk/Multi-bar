@@ -3,6 +3,7 @@
 // probe click X Y [r|m] real mouse input;  probe drag X1 Y1 X2 Y2;  probe mons
 // probe post CLASS MESSAGE WPARAM LPARAM: a message from a stranger to the first window of that class, and to message-only ones
 // probe crash CLASS     lets the program of that window run into memory that is not there, as a real fault does
+// probe during X Y TITLE A B: a click while that window comes to the front (below)
 // probe pid CLASS       the number of the program that window belongs to
 #![allow(non_snake_case)]
 use rb::common::*;
@@ -75,6 +76,14 @@ fn main() {
             let is = |k: u8| c > 4 && v[4].first() == Some(&(k as u16));
             let d = if is(b'r') { MOUSEEVENTF_RIGHTDOWN } else if is(b'm') { MOUSEEVENTF_MIDDLEDOWN } else { MOUSEEVENTF_LEFTDOWN };
             mouse(d); Sleep(50); mouse(MOUSE_EVENT_FLAGS(d.0 * 2)); Sleep(100);
+        }
+        if *m == "during" { // during <x> <y> <title> <ms> <ms>: brings that window to the front, clicks the first time later and holds the button for the second time; before 0 the button goes down first
+            to(n(2), n(3));
+            let front = || { let _ = SetForegroundWindow(FindWindowW(wz!("TestApp"), &v[4].h()).unwrap_or_default()); };
+            if n(5) > 0 { front(); Sleep(n(5) as u32); }
+            mouse(MOUSEEVENTF_LEFTDOWN);
+            if n(5) <= 0 { front(); }
+            Sleep(n(6) as u32); mouse(MOUSEEVENTF_LEFTUP); Sleep(100);
         }
         if *m == "drag" {
             let (a, b, x, y) = (n(2), n(3), n(4), n(5));
