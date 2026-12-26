@@ -11,7 +11,7 @@ use rb::design_h::*;
 use rb::motion::*;
 use rb::pictures::*;
 use rb::render::*;
-use rb::{gdip, util::*, ws};
+use rb::{files::narrow, gdip, util::*, ws};
 use std::cell::Cell;
 use std::rc::Rc;
 use windows::core::GUID;
@@ -299,11 +299,10 @@ fn main() {
         d.drawing = good.clone();
         let pack = &args[1] + "\\pack.rustybar";
         let t = designText(&d);
-        let mut other = WString::new();
-        let saved = savePackage(&pack, &t, &[good.clone()]);
+        let saved = savePackage(&pack, &narrow(&t), &[good.clone()]);
         unsafe { let _ = DeleteFileW(&file.h()); }
         let mut n = Design::default();
-        let opened = openPackage(&pack, &mut other) && readDesign(&other, &mut n);
+        let opened = openPackage(&pack).is_some_and(|p| readDesign(&p.design(), &mut n));
         println!("design with pictures: {}", if saved && opened && n.image == good && n.drawing == good && unsafe { GetFileAttributesW(&file.h()) } != INVALID_FILE_ATTRIBUTES { "comes back whole" } else { "WRONG" });
         let all = readFile(&pack);
         for i in 0..200usize {
@@ -311,7 +310,7 @@ fn main() {
             for _ in 0..3 { let v = rand() as u8; let n = if i % 2 != 0 { 260 } else { bad.len() }; bad[rand() % n] = v; }
             if i % 3 == 0 { let n = rand() % bad.len(); bad.truncate(n); }
             writeFile(&pack, &bad);
-            openPackage(&pack, &mut other);
+            openPackage(&pack);
         }
         let mut fd = WIN32_FIND_DATAW::default();
         let mut temp = 0;

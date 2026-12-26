@@ -46,8 +46,10 @@ pub(super) static g_paint: G<RECT> = G::new(rc(0, 0, 0, 0)); // the part that is
 pub(super) static g_spots: G<Vec<RECT>> = G::new(Vec::new()); // everything that looked where the mouse is
 pub(super) static g_quiet: G<bool> = G::new(false); // but not now
 pub(super) static g_scrollAt: G<f32> = G::new(0.0);
-pub(super) static g_undo: G<Vec<Designs>> = G::new(Vec::new());
-pub(super) static g_redo: G<Vec<Designs>> = G::new(Vec::new());
+pub(super) struct Step { pub d: Designs, pub files: Option<Files> } // files: other settings that go back with it
+pub(super) static g_undo: G<Vec<Step>> = G::new(Vec::new());
+pub(super) static g_redo: G<Vec<Step>> = G::new(Vec::new());
+pub(super) static g_unread: G<bool> = G::new(false); // the designs could not be read yet: what is shown are the defaults, and nothing of them may be saved
 pub static g_live: G<bool> = G::new(false); // the preview is on: the bars show g_edit, though g_saved is what is saved
 pub(super) static g_before: G<bool> = G::new(false); // the picture shows what the bars have now, to compare
 pub static g_own: G<Vec<NamedDesign>> = G::new(Vec::new()); // saved ones

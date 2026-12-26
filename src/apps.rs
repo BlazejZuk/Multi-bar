@@ -265,28 +265,38 @@ pub fn iconToBitmap(ic: HICON) -> BitmapPtr {
 }
 
 // ---- what people chose per app: one line each in a file that the bars and the designer share ----
-struct ChoiceRow { app: App, value: WString }
+#[derive(Clone, Default)] pub struct ChoiceRow { pub app: App, pub value: WString }
+pub fn choicesOf(t: &WString) -> Vec<ChoiceRow> {
+    let mut rows = vec![];
+    let mut a = 0;
+    while a < t.size() {
+        let b = min(t.findc('\n', a), t.size());
+        let mut f = vec![WString::new()];
+        for i in a..b { if t[i] == b'\t' as u16 { f.push(WString::new()); } else if t[i] != b'\r' as u16 { f.last_mut().unwrap().push(t[i]); } }
+        if f.len() == 6 {
+            let mut f = f.into_iter();
+            let mut next = || f.next().unwrap();
+            let app = App { name: next(), target: next(), args: next(), aumid: next(), dir: next() };
+            rows.push(ChoiceRow { app, value: next() });
+        }
+        a = b + 1;
+    }
+    rows
+}
+pub fn choicesText(rows: &[ChoiceRow]) -> WString {
+    let mut t = WString::new();
+    for r in rows {
+        for (x, end) in [(&r.app.name, "\t"), (&r.app.target, "\t"), (&r.app.args, "\t"), (&r.app.aumid, "\t"), (&r.app.dir, "\t"), (&r.value, "\r\n")] { t += oneLine(x); t += end; }
+    }
+    t
+}
 struct AppChoices { file: &'static str, rows: Vec<ChoiceRow>, read: bool }
 impl AppChoices {
     const fn new(file: &'static str) -> Self { AppChoices { file, rows: Vec::new(), read: false } }
-    fn load(&mut self) {
-        self.rows.clear();
+    fn load(&mut self) -> bool { // false: the file is there but cannot be read, and what is here stays
         self.read = true;
-        let t = readText(dataDir() + self.file);
-        let mut a = 0;
-        loop {
-            let b = t.findc('\n', a);
-            if b == NPOS { break; }
-            let mut f = vec![WString::new()];
-            for i in a..b { if t[i] == b'\t' as u16 { f.push(WString::new()); } else if t[i] != b'\r' as u16 { f.last_mut().unwrap().push(t[i]); } }
-            if f.len() == 6 {
-                let mut f = f.into_iter();
-                let mut next = || f.next().unwrap();
-                let app = App { name: next(), target: next(), args: next(), aumid: next(), dir: next() };
-                self.rows.push(ChoiceRow { app, value: next() });
-            }
-            a = b + 1;
-        }
+        match keptRead(self.file) { Kept::Busy => return false, Kept::Text(t) => self.rows = choicesOf(&t), _ => self.rows.clear() }
+        true
     }
     fn of(&mut self, a: &App) -> WString { // empty: nothing chosen
         if !self.read { self.load(); }
@@ -294,19 +304,19 @@ impl AppChoices {
         WString::new()
     }
     fn set(&mut self, a: &App, value: &WString) -> bool {
-        self.load();
+        if !self.load() { return false; }
         self.rows.retain(|r| !(sameApp(&r.app, a) || sameApp(a, &r.app)));
         if !value.empty() { self.rows.push(ChoiceRow { app: a.clone(), value: value.clone() }); }
-        let mut t = WString::new();
-        for r in &self.rows {
-            for (x, end) in [(&r.app.name, "\t"), (&r.app.target, "\t"), (&r.app.args, "\t"), (&r.app.aumid, "\t"), (&r.app.dir, "\t"), (&r.value, "\r\n")] { t += x; t += end; }
-        }
-        writeText(dataDir() + self.file, t)
+        let t = choicesText(&self.rows);
+        if self.file == "last.txt" { return writeText(keptPath(self.file), t); } // written often, and nobody chose it
+        let ok = keptWrite(self.file, &t);
+        if !ok { self.load(); } // what counts is what will be there the next time
+        ok
     }
 }
-static g_ownIcons: G<AppChoices> = G::new(AppChoices::new("\\icons.txt")); // copies of the pictures are in the folder icons
-static g_homes: G<AppChoices> = G::new(AppChoices::new("\\monitors.txt"));
-static g_last: G<AppChoices> = G::new(AppChoices::new("\\last.txt"));
+static g_ownIcons: G<AppChoices> = G::new(AppChoices::new("icons.txt")); // copies of the pictures are in the folder icons
+static g_homes: G<AppChoices> = G::new(AppChoices::new("monitors.txt"));
+static g_last: G<AppChoices> = G::new(AppChoices::new("last.txt"));
 static g_ownPictures: G<BTreeMap<WString, BitmapPtr>> = G::new(BTreeMap::new());
 
 pub fn appChoicesLoad() {
@@ -324,7 +334,7 @@ pub fn appsWithChoices() -> Vec<App> {
     v
 }
 pub fn homeOf(a: &App) -> WString { g_homes.get().of(a) }
-pub fn setHome(a: &App, monitor: &WString) { g_homes.get().set(a, monitor); }
+pub fn setHome(a: &App, monitor: &WString) -> bool { g_homes.get().set(a, monitor) }
 pub fn lastMonitorOf(a: &App) -> WString { g_last.get().of(a) }
 pub fn setLastMonitor(mut a: App, id: &WString) {
     if !isWebApp(&a) { a.args.clear(); } // what was opened is nobody's business

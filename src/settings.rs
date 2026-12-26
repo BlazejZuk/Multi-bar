@@ -309,7 +309,7 @@ fn ruleRowNow(f: &RuleField, q: &RECT) {
     let num = f.num;
     chooser(&c, &split(f.choices), g_rules.get().num(num), Box::new(move |i| {
         *g_rules.get().numMut(num) = i;
-        if rulesSave() { tellBars(); } else { note("The rules could not be saved."); }
+        if rulesSave() { tellBars(); } else { rulesLoad(); notSaved("The rules could not be saved."); }
     }));
 }
 pub fn rulesFound(r: &RECT, y: i32) -> i32 {
@@ -379,7 +379,7 @@ fn appLookRows(r: &RECT, y: i32) -> i32 {
     y - top
 }
 
-fn setAppRule(a: &App, n: &AppRule) { setRule(a, n); iconsChanged(); }
+fn setAppRule(a: &App, n: &AppRule) { if !setRule(a, n) { notSaved("The rules could not be saved."); } iconsChanged(); }
 pub fn appsPage(r: &RECT, y: i32) -> i32 {
     let mut y = y;
     let (top, gap, h) = (y, px(8), px(54));
@@ -491,30 +491,18 @@ pub fn behaviourPage(r: &RECT, y: i32) -> i32 {
 }
 
 // ---- general -----------------------------------------------------------------------------------------
-const kAllHead: &str = "rustybar settings 1";
-const kPart: &str = "==== ";
-const kKept: [&str; 2] = ["design.txt", "rules.txt"];
-fn everything() -> WString {
-    let mut t = w(kAllHead) + "\r\n";
-    for f in kKept { t += w(kPart) + f + "\r\n" + readText(dataDir() + "\\" + f) + "\r\n"; }
-    t
-}
-fn restore(t: &WString) -> bool { // only the files we know, and only through the code that checks every value
-    if !t.starts(kAllHead) && !t.starts(kOldAllHead) { return false; }
-    for f in kKept {
-        let head = w(kPart) + f + "\r\n";
-        let mut a = lineOf(t, &head.text(), 0);
-        if a == NPOS { continue; }
-        a += head.size();
-        let b = lineOf(t, kPart, a);
-        writeText(dataDir() + "\\" + f, t.substrn(a, if b == NPOS { b } else { b - a }));
-    }
-    rulesLoad();
-    rulesSave();
-    let mut d = Designs::default();
-    d.load();
-    loadDesigns(&d);
-    true
+fn restore(p: &Package) {
+    catchUp();
+    let Some(plan) = copyPlan(p) else { note("That file is not a copy of RustyBar settings."); return };
+    if plan.opens && !ask("This copy has buttons that open programs or addresses. Use it only if it is your own.") { return; }
+    let was = filesNow(plan.files.iter().map(|f| f.0.clone()));
+    let new: Files = plan.files.into_iter().map(|(n, b)| (n, Some(b))).collect();
+    let design = plan.design.unwrap_or_else(|| g_saved.get().clone());
+    let done = !keptAnyBusy() && was.is_some() && filesPut(&new) && loadDesigns(&design, was.clone());
+    if !done { if let Some(was) = &was { filesPut(was); } } // all of it or nothing
+    settingsReplaced();
+    if !done { notSaved("The copy could not be used. Your settings are as they were."); }
+    else { note(if plan.whole { "Your bars use these settings now." } else { "Your bars use these settings now. Some pictures or apps in the copy could not be used." }); }
 }
 const kKinds: &str = "RustyBar settings\0*.rustybarset;*.multibarset\0All files\0*.*\0";
 fn ask(t: &str) -> bool { unsafe { MessageBoxW(Some(g_wnd.v()), &tr(t).h(), &w(APP_TITLE).h(), MB_OKCANCEL | MB_ICONQUESTION) == IDOK } }
@@ -524,10 +512,13 @@ fn defaultsRow(q: &RECT) {
     c.left = c.right - widthOf(t, 13.0, false) - px(32);
     if !button(t, &c, false, true) { return; }
     g_later.set(Some(Box::new(|| {
-        if !ask("Load the default settings for every bar? This changes the design, the behaviour and where apps open.\n\nCtrl + Z brings the design and behaviour back until you close this window.") { return; }
+        if !ask("Load the default settings for every bar? This changes the design, the behaviour and where apps open.\n\nCtrl + Z brings them back until you close this window.") { return; }
+        catchUp();
+        let was = filesNow(std::iter::once("rules.txt".to_string()));
         g_rules.set(Rules::default());
-        rulesSave();
-        loadDesigns(&Designs::default());
+        let done = was.is_some() && rulesSave() && loadDesigns(&Designs::default(), was.clone());
+        if !done { if let Some(was) = &was { filesPut(was); } rulesLoad(); notSaved("The settings could not be saved."); return; }
+        tellBars();
         note("Your bars use the default settings now.");
     })));
 }
@@ -550,28 +541,21 @@ pub fn generalPage(r: &RECT, y: i32) -> i32 {
     chooser(&row(&mut y, "Language (Język)", "Of the bars, their menus and this window."), &split("As Windows|English|Polski"), languageChosen(), Box::new(|i| changeLanguage(i)));
 
     y += heading(r, y, "Your settings", "");
-    c = row(&mut y, "Keep a copy", "Designs of all monitors, your pictures, behaviour and the rules for apps, in one file.");
+    c = row(&mut y, "Keep a copy", "Everything you have set up, in one file: designs, pictures, behaviour, rules, pins and chosen icons.");
     if button("Save a copy\u{2026}", &end(c, "Save a copy\u{2026}"), false, true) {
         g_later.set(Some(Box::new(|| {
             let mut p = tr("My settings.rustybarset");
             if !pickFile(g_wnd.v(), true, kKinds, "rustybarset", &mut p) { return; }
-            let mut pictures = picturesOf(&g_saved.get().all); // of the design in the file, not of one that is only tried out
-            for m in g_saved.get().own.values() {
-                for n in picturesOf(m) { if !pictures.contains(&n) { pictures.push(n); } }
-            }
-            note(if savePackage(&p, &everything(), &pictures) { "Saved." } else { "The file could not be saved." });
+            let Some(all) = copyMake() else { note("Another program is using your settings. Try again in a moment."); return };
+            note(if !savePackage(&p, &all.text, &all.pictures) { "The file could not be saved." } else if all.whole { "Saved." } else { "Saved, but without some of the icons or designs of your own." });
         })));
     }
-    c = row(&mut y, "Use a copy", "Replaces what is set now. Ctrl + Z takes the designs back.");
+    c = row(&mut y, "Use a copy", "Replaces what is set now. Ctrl + Z takes all of it back until you close this window.");
     if button("Open a copy\u{2026}", &end(c, "Open a copy\u{2026}"), false, true) {
         g_later.set(Some(Box::new(|| {
             let mut p = WString::new();
             if !pickFile(g_wnd.v(), false, kKinds, "rustybarset", &mut p) { return; }
-            bringPackage(&p, Box::new(|good, t| {
-                if !good { note("That file is not a copy of RustyBar settings."); return; }
-                if t.find("\nownOpen", 0) != NPOS && !ask("This copy has buttons that open programs or addresses. Use it only if it is your own.") { return; }
-                note(if restore(t) { "Your bars use these settings now." } else { "That file is not a copy of RustyBar settings." });
-            }));
+            bringPackage(&p, Box::new(|p| match p { Some(p) => restore(&p), None => note("That file is not a copy of RustyBar settings.") }));
         })));
     }
     defaultsRow(&rect(r.left, y, r.right - r.left, h));

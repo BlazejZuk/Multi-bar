@@ -11,7 +11,7 @@ pub use windows::Win32::Foundation::*;
 pub use windows::Win32::Graphics::Gdi::*;
 pub use windows::Win32::UI::WindowsAndMessaging::*;
 
-pub use crate::{apps::*, bar::*, boxes::*, calendar::*, canvas::*, clicks::*, config::*, custom::*, design::*, designer::*, drop::*, effects::*, follow::*, frames::*,
+pub use crate::{apps::*, bar::*, boxes::*, calendar::*, canvas::*, clicks::*, config::*, copies::*, custom::*, design::*, designer::*, drop::*, effects::*, files::*, follow::*, frames::*,
     jumplist::*, lang::*, launch::*, app::*, media::*, mixer::*, motion::*, notes::*, notify::*, oldname::*, own::*, paint::*, panel::*, pictures::*, places::*, popup::*, preview::*, render::*, rules::*,
     shell::*, show::*, sound::*, status::*, tray::*, util::*};
 pub use crate::design_h::*;
@@ -149,10 +149,10 @@ pub struct Config {
     pub labels: bool, pub group: bool, pub centre: bool, pub autoHide: bool,
     pub search: bool, pub taskView: bool, pub widgets: bool, pub bell: bool,
     pub seen: u64, // when the notification centre was last open
-    pub firstRun: bool, pub unread: bool, // unread: the file is there, but could not be read
+    pub firstRun: bool,
     pub pins: Vec<Pins>,
 }
-impl Config { pub const fn new() -> Self { Config { labels: true, group: false, centre: false, autoHide: false, search: false, taskView: false, widgets: false, bell: true, seen: 0, firstRun: false, unread: false, pins: Vec::new() } } }
+impl Config { pub const fn new() -> Self { Config { labels: true, group: false, centre: false, autoHide: false, search: false, taskView: false, widgets: false, bell: true, seen: 0, firstRun: false, pins: Vec::new() } } }
 impl Default for Config { fn default() -> Self { Self::new() } }
 
 // ---- bar.cpp

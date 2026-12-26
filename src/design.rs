@@ -255,7 +255,7 @@ pub fn designText(d: &Design) -> WString {
     let standard = standard();
     let mut t = w(kHead) + "\r\n";
     for f in designFields() {
-        if let Some(s) = f.str { if d.txt(s) != standard.txt(s) { t += f.key; t += "="; t += d.txt(s); t += "\r\n"; } continue; }
+        if let Some(s) = f.str { if d.txt(s) != standard.txt(s) { t += f.key; t += "="; t += oneLine(d.txt(s)); t += "\r\n"; } continue; }
         let Some(n) = f.num else { continue };
         if d.num(n) == standard.num(n) { continue; }
         let v = if f.type_ == FieldType::Colour { format!("#{:08X}", d.num(n)) } else { format!("{}", d.num(n)) };
@@ -264,12 +264,27 @@ pub fn designText(d: &Design) -> WString {
     t
 }
 
+// How long a text may be. Nobody types that much, but the lists of apps can grow, and those end with a whole entry.
+const kMostText: usize = 1000;
+const kMostList: usize = 20000;
+fn isList(f: &Field) -> bool { f.str == Some(txt!(hidden)) || f.str == Some(txt!(appDesigns)) }
+fn shortened(f: &Field, v: WString) -> WString {
+    let most = if isList(f) { kMostList } else { kMostText };
+    if v.size() <= most { return v; }
+    logf!("the text of {} has {} characters, {} were kept", f.key, v.size(), most);
+    let t = v.substrn(0, most);
+    let end = if isList(f) { t.rfindc(';') } else { NPOS };
+    if end == NPOS { t } else { t.substrn(0, end) }
+}
+// A blank at the end of a text on the bar is there on purpose
+fn keepsBlanks(f: &Field) -> bool { f.type_ == FieldType::Text && (f.page == "Own parts" || f.str == Some(txt!(startText)) || f.str == Some(txt!(dateFormat))) }
 // Accepts anything a person may paste, so every value is brought into its range.
 fn setField(d: &mut Design, key: &WString, mut v: WString) {
     for f in designFields() {
         if *key != f.key { continue; }
+        if !keepsBlanks(f) { while !v.empty() && v.back() <= b' ' as u16 { v.pop_back(); } }
         if f.type_ == FieldType::Parts { v = zoneText(&partsOf(&v)); }
-        if let Some(s) = f.str { *d.txtMut(s) = v.substrn(0, 1000); }
+        if let Some(s) = f.str { *d.txtMut(s) = shortened(f, v.clone()); }
         else if let Some(n) = f.num {
             let z = v.z();
             if f.type_ == FieldType::Colour { *d.numMut(n) = unsafe { wcstoul(z.as_ptr().add((z[0] == b'#' as u16) as usize), std::ptr::null_mut(), 16) } as i32; }
@@ -277,17 +292,23 @@ fn setField(d: &mut Design, key: &WString, mut v: WString) {
         }
     }
 }
+// Where the design begins, and whether MultiBar wrote it. At the start of a line if there is one: the same words can be in a text of its own
+fn headOf(text: &WString) -> (usize, bool) {
+    for a in [(lineOf(text, kHead, 0), lineOf(text, kOldHead, 0)), (text.find(kHead, 0), text.find(kOldHead, 0))] {
+        if a.0 != NPOS || a.1 != NPOS { return if a.0 <= a.1 { (a.0, false) } else { (a.1, true) }; } // NPOS is the largest number
+    }
+    (NPOS, false)
+}
+pub fn isDesign(text: &WString) -> bool { headOf(text).0 != NPOS }
 pub fn readDesign(text: &WString, d: &mut Design) -> bool {
-    let mut a = text.find(kHead, 0);
-    let old = a == NPOS;
-    if old { a = text.find(kOldHead, 0); }
+    let (mut a, old) = headOf(text);
     if a == NPOS { return false; }
     *d = Design::default();
     while a < text.size() {
         let mut b = text.findc('\n', a);
         if b == NPOS { b = text.size(); }
         let mut line = text.substrn(a, b - a);
-        while !line.empty() && line.back() <= b' ' as u16 { line.pop_back(); }
+        while !line.empty() && line.back() == b'\r' as u16 { line.pop_back(); }
         let e = line.findc('=', 0);
         if e != NPOS { setField(d, &line.substrn(0, e), line.substr(e + 1)); }
         a = b + 1;
@@ -570,35 +591,36 @@ fn designsDir() -> WString {
     unsafe { let _ = CreateDirectoryW(&d.h(), None); }
     d + "\\"
 }
-fn fileName(n: &WString) -> WString {
+/// The name of its file for a design of that name
+pub fn designFile(n: &WString) -> WString {
     let mut n = n.clone();
     let not = w("\\/:*?\"<>|");
     for c in n.iter_mut() { if *c < 32 || not.contains(c) { *c = b'_' as u16; } }
     while !n.empty() && (n.back() == b' ' as u16 || n.back() == b'.' as u16) { n.pop_back(); }
     n.substrn(0, 60)
 }
-pub fn savedDesigns() -> Vec<NamedDesign> {
-    let mut v = vec![];
+pub fn savedDesigns() -> Vec<NamedDesign> { savedDesignsAll().0 }
+pub fn savedDesignsAll() -> (Vec<NamedDesign>, bool) { // false: one of them cannot be read now
+    let (mut v, mut all) = (vec![], true);
     let mut fd = WIN32_FIND_DATAW::default();
     let dir = designsDir();
     unsafe {
-        let Ok(f) = FindFirstFileW(&(&dir + "*" + kDesigns).h(), &mut fd) else { return v };
+        let Ok(f) = FindFirstFileW(&(&dir + "*" + kDesigns).h(), &mut fd) else { return (v, all) };
         loop {
             let mut n = NamedDesign::default();
             let file = WString::upTo0(&fd.cFileName);
             n.name = file.substrn(0, file.size().wrapping_sub(9));
-            if readDesign(&readText(&dir + &file), &mut n.d) { v.push(n); }
+            match readBytes(&(&dir + &file), true) { Ok(b) => if readDesign(&wide(&b), &mut n.d) { v.push(n); }, Err(_) => all = false }
             if FindNextFileW(f, &mut fd).is_err() { break; }
         }
         let _ = FindClose(f);
     }
-    v
+    (v, all)
 }
-pub fn saveDesign(name: &WString, d: &Design) -> bool {
-    let n = fileName(name);
-    !n.empty() && writeText(designsDir() + n + kDesigns, designText(d))
-}
-pub fn deleteDesign(name: &WString) { unsafe { let _ = DeleteFileW(&(designsDir() + fileName(name) + kDesigns).h()); } }
+pub fn goodDesignName(name: &WString) -> bool { !designFile(name).empty() }
+pub fn designSaved(name: &WString) -> bool { goodDesignName(name) && fileIsThere(&(designsDir() + designFile(name) + kDesigns)) } // there is one with that name
+pub fn saveDesign(name: &WString, d: &Design) -> bool { goodDesignName(name) && writeBytes(&(designsDir() + designFile(name) + kDesigns), &narrow(&designText(d)), true) }
+pub fn deleteDesign(name: &WString) { unsafe { let _ = DeleteFileW(&(designsDir() + designFile(name) + kDesigns).h()); } }
 
 pub fn appLooks(t: &WString) -> Vec<(WString, WString)> {
     let mut v = vec![];
@@ -721,9 +743,11 @@ impl Designs {
     // What the bars show: the design that is being tried out, but only while the window of the designer is there.
     // Without it the saved one counts, so nothing stays if that window ends in a way nobody planned.
     pub fn loadShown(&mut self) {
-        let t = if designerWindow().0.is_null() { WString::new() } else { readText(previewFile()) };
+        let t = if designerWindow().0.is_null() { Err(No::Missing) } else { readBytes(&previewFile(), true) };
+        if t == Err(No::Busy) { return; } // what they show stays
+        let t = t.map_or_else(|_| WString::new(), |b| wide(&b));
         g_previewing.set(!t.empty());
-        if t.empty() { self.load(); } else { self.read(&t); }
+        if t.empty() { self.load(); } else { *self = Designs::parse(&t); }
     }
     pub fn savePreview(&self) -> bool {
         let mut d = self.clone();
@@ -732,30 +756,33 @@ impl Designs {
         d.all.appDesigns = WString::new();
         writeText(previewFile(), d.text())
     }
-    pub fn load(&mut self) { self.read(&readText(dataDir() + "\\design.txt")); }
-    fn read(&mut self, t: &WString) {
-        *self = Designs::default();
-        if t.empty() { // before 0.8 the few choices were in settings.txt
-            let all = &mut self.all;
-            let cfg = g_cfg.get();
-            all.labels = cfg.labels as i32;
-            all.group = cfg.group as i32;
-            all.autoHide = cfg.autoHide as i32;
-            setPart(all, Kind::Search, cfg.search);
-            setPart(all, Kind::TaskView, cfg.taskView);
-            setPart(all, Kind::Widgets, cfg.widgets);
-            setPart(all, Kind::Bell, cfg.bell);
-            if cfg.centre { std::mem::swap(&mut all.left, &mut all.centre); }
-            return;
-        }
+    pub fn load(&mut self) -> bool { // false: the file is there but cannot be read, and what is here stays
+        *self = match keptRead("design.txt") { Kept::Busy => return false, Kept::Text(t) => Designs::parse(&t), _ => Designs::before() };
+        true
+    }
+    fn before() -> Designs { // up to 0.7 the few choices were in settings.txt
+        let mut d = Designs::default();
+        let (all, cfg) = (&mut d.all, g_cfg.get());
+        all.labels = cfg.labels as i32;
+        all.group = cfg.group as i32;
+        all.autoHide = cfg.autoHide as i32;
+        setPart(all, Kind::Search, cfg.search);
+        setPart(all, Kind::TaskView, cfg.taskView);
+        setPart(all, Kind::Widgets, cfg.widgets);
+        setPart(all, Kind::Bell, cfg.bell);
+        if cfg.centre { std::mem::swap(&mut all.left, &mut all.centre); }
+        d
+    }
+    pub fn parse(t: &WString) -> Designs {
+        let mut all = Designs::default();
         let mut a = 0;
         let mut monitor = WString::new();
         while a != NPOS {
             let b = lineOf(t, kMonitor, a);
             let mut d = Design::default();
             if readDesign(&t.substrn(a, if b == NPOS { b } else { b - a }), &mut d) {
-                if monitor.empty() { self.all = d; }
-                else { self.own.insert(monitor.clone(), d); }
+                if monitor.empty() { all.all = d; }
+                else { all.own.insert(monitor.clone(), d); }
             }
             if b == NPOS { break; }
             let from = b + kMonitor.len();
@@ -763,13 +790,14 @@ impl Designs {
             monitor = t.substrn(from, if a == NPOS { a } else { a - from });
             while !monitor.empty() && monitor.back() <= b' ' as u16 { monitor.pop_back(); }
         }
+        all
     }
-    fn text(&self) -> WString {
+    pub fn text(&self) -> WString {
         let mut t = designText(&self.all);
-        for (id, d) in &self.own { t += w(kMonitor) + id + "\r\n" + designText(d); }
+        for (id, d) in &self.own { t += w(kMonitor) + oneLine(id) + "\r\n" + designText(d); }
         t
     }
-    pub fn save(&self) -> bool { writeText(dataDir() + "\\design.txt", self.text()) }
+    pub fn save(&self) -> bool { keptWrite("design.txt", &self.text()) }
 }
 fn previewFile() -> WString { dataDir() + "\\preview.txt" }
 pub fn endPreview() { unsafe { let _ = DeleteFileW(&previewFile().h()); } }

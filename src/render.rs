@@ -490,7 +490,7 @@ fn movingPicture(name: &WString, size: i32, t: f64) -> BitmapPtr {
 }
 fn picture(name: &WString, size: i32, t: f64) -> BitmapPtr { // size: how large it is needed; what is much larger would only cost memory and time
     static CACHE: G<BTreeMap<WString, BitmapPtr>> = G::new(BTreeMap::new());
-    if name.empty() { return None; }
+    if !isKept(name) { return None; } // never a file from outside: Windows would read whatever it is, also over the network
     if pictureMoves(name) { return movingPicture(name, size, t); }
     let mut most = 128;
     while most < size.wrapping_mul(2) && most < 2560 { most *= 2; }
@@ -498,24 +498,7 @@ fn picture(name: &WString, size: i32, t: f64) -> BitmapPtr { // size: how large 
     let file = ws!("{}|", most) + name;
     let cache = CACHE.get();
     if let Some(p) = cache.get(&file) { return p.clone(); }
-    let mut out: BitmapPtr = None;
-    if name[0] == b':' as u16 {
-        out = firstFrame(name, min(most, 512), 0);
-        if cache.len() > 20 { cache.clear(); }
-        cache.insert(file, out.clone());
-        return out;
-    }
-    let raw = Bitmap::fromFile(name); // copied, because this one keeps the file open
-    let (w, h) = (raw.GetWidth(), raw.GetHeight());
-    if raw.GetLastStatus() == Ok_ && w > 0 && h > 0 {
-        let f = min(1.0f64, most as f64 / max(w, h) as f64);
-        let made = Arc::new(Bitmap::new(max(1, (w as f64 * f) as i32), max(1, (h as f64 * f) as i32), PixelFormat32bppPARGB));
-        let g = Graphics::fromImage(&made);
-        g.SetInterpolationMode(InterpolationModeHighQualityBicubic);
-        g.DrawImage(&raw, 0, 0, made.GetWidth(), made.GetHeight());
-        drop(g);
-        out = Some(made);
-    }
+    let out = firstFrame(name, min(most, 512), 0);
     if cache.len() > 20 { cache.clear(); }
     cache.insert(file, out.clone());
     out
@@ -803,25 +786,7 @@ pub fn drawBack(g: &Graphics, b: &BarView, z: SIZE, pictures: bool) {
         let br = SolidBrush::new(fade(t.bg, alpha));
         g.FillPath(&br, &p);
     }
-    if isKept(&d.image) {
-        if pictures { fillPicture(g, &p, &d.image, &layOf(b), d.imageOpacity, b, z); }
-    } else if let Some(img) = picture(&d.image, 2560, 0.0) { // a setting from before 0.13
-        let mut m = ColorMatrix { m: [[0.0; 5]; 5] };
-        for i in 0..5 { m.m[i][i] = 1.0; }
-        m.m[3][3] = d.imageOpacity as f32 / 100.0;
-        let a = ImageAttributes::new();
-        a.SetColorMatrix(&m);
-        a.SetWrapMode(WrapModeTile);
-        let (w, h) = (img.GetWidth() as f32, img.GetHeight() as f32);
-        let br = TextureBrush::withAttributes(&img, RectF::new(0, 0, w, h), Some(&a));
-        unsafe { GdipSetTextureWrapMode(br.raw(), WrapModeTile); }
-        if d.imageFit != 1 {
-            let f = max(W / w, H / h);
-            br.TranslateTransform((W - w * f) / 2.0, (H - h * f) / 2.0);
-            br.ScaleTransform(f, f);
-        }
-        g.FillPath(&br, &p);
-    }
+    if pictures && isKept(&d.image) { fillPicture(g, &p, &d.image, &layOf(b), d.imageOpacity, b, z); }
     if pictures && isKept(&d.drawing) { fillPicture(g, &p, &d.drawing, &layOfDrawing(b), d.drawingOpacity, b, z); }
     if d.border != 0 {
         let pen = Pen::new(t.border, line);

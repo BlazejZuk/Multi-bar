@@ -70,9 +70,14 @@ fn designsPage(r: &RECT, mut y: i32) -> i32 {
         q
     };
     if button("Save as my own", &place("Save as my own"), false, !name.get().empty()) {
-        if saveDesign(name.get(), g_d.get()) { note(tr1("Saved as \u{201C}%1\u{201D}.", &*name.get())); name.get().clear(); g_focus.get().clear(); }
-        else { note("That name does not work for a file."); }
-        g_own.set(savedDesigns());
+        g_later.set(Some(Box::new(|| {
+            let n = name.get().clone();
+            if !goodDesignName(&n) { note("That name does not work for a file."); return; }
+            if designSaved(&n) && unsafe { MessageBoxW(Some(g_wnd.v()), &tr1("You already have a design called \u{201C}%1\u{201D}. Replace it?", &n).h(), &APP_TITLE.ws().h(), MB_OKCANCEL | MB_ICONQUESTION | MB_DEFBUTTON2) } != IDOK { return; }
+            if saveDesign(&n, g_d.get()) { note(tr1("Saved as \u{201C}%1\u{201D}.", &n)); name.get().clear(); g_focus.get().clear(); }
+            else { note("The design could not be saved."); }
+            g_own.set(savedDesigns());
+        })));
     }
     if button("Surprise me", &place("Surprise me"), false, true) { useDesign(&surprise()); }
     if button("Colours from my wallpaper", &place("Colours from my wallpaper"), false, true) {
@@ -110,9 +115,9 @@ fn designsPage(r: &RECT, mut y: i32) -> i32 {
         g_later.set(Some(Box::new(|| {
             let mut p = WString::new();
             if !pickFile(g_wnd.v(), false, kinds, "rustybar", &mut p) { return; }
-            bringPackage(&p, Box::new(|good, t| {
+            bringPackage(&p, Box::new(|p| {
                 let mut n = Design::default();
-                if good && readDesign(t, &mut n) { useDesign(&safe(n)); commit(); }
+                if p.is_some_and(|p| readDesign(&p.design(), &mut n)) { useDesign(&safe(n)); commit(); }
                 else { note("That file is not a RustyBar design."); }
             }));
         })));
@@ -120,7 +125,7 @@ fn designsPage(r: &RECT, mut y: i32) -> i32 {
     if button("Save file\u{2026}", &place("Save file\u{2026}"), false, true) {
         g_later.set(Some(Box::new(|| {
             let mut p = tr("My design.rustybar");
-            if pickFile(g_wnd.v(), true, kinds, "rustybar", &mut p) { note(if savePackage(&p, &designText(g_d.get()), &picturesOf(g_d.get())) { "Saved." } else { "The file could not be saved." }); }
+            if pickFile(g_wnd.v(), true, kinds, "rustybar", &mut p) { note(if savePackage(&p, &narrow(&designText(g_d.get())), &picturesOf(g_d.get())) { "Saved." } else { "The file could not be saved." }); }
         })));
     }
     y += px(46);
@@ -1007,11 +1012,24 @@ fn moveMouse(p: POINT) {
 
 pub fn changeLanguage(n: i32) {
     if !languageChoose(n) { note("The language could not be saved."); return; }
+    showLanguage();
+    tellBars();
+}
+/// More than the designs has changed, by a copy of the settings or by undo
+pub fn settingsReplaced() {
+    g_cfg.get().load();
+    appChoicesLoad();
+    rulesLoad();
+    g_own.set(savedDesigns());
+    languageLoad();
+    showLanguage();
+    tellBars();
+}
+fn showLanguage() {
     unsafe { let _ = SetWindowTextW(g_wnd.v(), &tr("RustyBar settings").h()); }
     findMonitors();   // their names
     loadApps();
     fillDesktop();
-    tellBars();
     redraw();
 }
 
@@ -1076,7 +1094,7 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
             if wp.0 == 2 { let _ = KillTimer(Some(h), 2); draw(None, false); return ZERO; }
             static turn: G<i32> = G::new(0);   // the clock of the preview; now and then also whether the bars are running
             turn.set(turn.v().wrapping_add(1));
-            if turn.v() % 4 == 0 { draw(None, false); } else { tick(true); }
+            if turn.v() % 4 == 0 { catchUp(); draw(None, false); } else { tick(true); }
             return ZERO;
         }
         WM_MOUSEMOVE => {
@@ -1189,7 +1207,7 @@ pub fn runDesigner(inst: HINSTANCE, monitor: &WString, settings: bool) -> i32 {
         gdip::startup();
         g_cfg.get().load();
         endPreview();   // of a window that ended without cleaning up
-        g_designs.get().load();
+        g_unread.set(!g_designs.get().load());
         rulesLoad();
         g_pretendSound.set(true);
         g_theme.set(themeOf(&g_designs.get().all));
@@ -1200,8 +1218,10 @@ pub fn runDesigner(inst: HINSTANCE, monitor: &WString, settings: bool) -> i32 {
         if g_edit.get().own.contains_key(monitor) { g_target.set(monitor.clone()); }
         take();
         g_own.set(savedDesigns());
+        appChoicesLoad();
         loadApps();
         fillDesktop();
+        if barsWindow().0.is_null() { oldPicturesBring(); } // otherwise the bars have done it
 
         let class = wide!("RustyBar.Designer");
         let mut wc = WNDCLASSEXW { cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32, ..Default::default() };
@@ -1228,6 +1248,8 @@ pub fn runDesigner(inst: HINSTANCE, monitor: &WString, settings: bool) -> i32 {
         loadLook();
         framesTell(g_wnd.v());
         SetTimer(Some(g_wnd.v()), 1, 500, None);
+        if keptAnyBusy() { notSaved(""); }
+        else if keptAnyBroken() { note("A file with your settings was damaged. The version before your last change is in use."); }
         let _ = ShowWindow(g_wnd.v(), SW_SHOWNORMAL);
         let _ = SetForegroundWindow(g_wnd.v());
         let mut msg = MSG::default();

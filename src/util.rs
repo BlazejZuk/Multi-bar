@@ -2,11 +2,10 @@
 use crate::common::*;
 use std::sync::atomic::{AtomicIsize, Ordering::Relaxed};
 use std::sync::OnceLock;
-use windows::Win32::Globalization::{MultiByteToWideChar, WideCharToMultiByte, CP_UTF8, MULTI_BYTE_TO_WIDE_CHAR_FLAGS};
+use windows::Win32::Globalization::{WideCharToMultiByte, CP_UTF8};
 use windows::Win32::Storage::FileSystem::*;
 use windows::Win32::System::Environment::GetEnvironmentVariableW;
 use windows::Win32::System::SystemInformation::GetLocalTime;
-use windows::Win32::System::Threading::Sleep;
 use windows::Win32::UI::Shell::{SHGetFolderPathW, CSIDL_APPDATA};
 
 pub fn dataDir() -> WString {
@@ -21,46 +20,6 @@ pub fn dataDir() -> WString {
         let _ = CreateDirectoryW(&d.h(), None);
         d
     }).clone()
-}
-
-// ---- files -----------------------------------------------------------------------
-/// A file of ours to read. A virus scanner or a backup can have it for a moment; what is there must not be taken for missing then.
-pub fn openToRead(file: &WString) -> Option<HANDLE> {
-    for n in 0..20 {
-        unsafe {
-            if let Ok(f) = CreateFileW(&file.h(), GENERIC_READ.0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, None, OPEN_EXISTING, FILE_FLAGS_AND_ATTRIBUTES(0), None) { return Some(f); }
-            if GetLastError() != ERROR_SHARING_VIOLATION { break; }
-            if n < 19 { Sleep(25); }
-        }
-    }
-    None
-}
-pub fn fileIsThere(file: &WString) -> bool { unsafe { GetFileAttributesW(&file.h()) != INVALID_FILE_ATTRIBUTES } }
-pub fn readText(file: impl Ws) -> WString {
-    unsafe {
-        let Some(f) = openToRead(&file.ws()) else { return WString::new(); };
-        let (size, mut got) = (GetFileSize(f, None), 0u32);
-        let mut raw = vec![0u8; if size < 1024 * 1024 { size as usize } else { 0 }];
-        if !raw.is_empty() { let _ = ReadFile(f, Some(&mut raw), Some(&mut got), None); }
-        let _ = CloseHandle(f);
-        let mut t = WString(vec![0; got as usize + 1]);
-        let n = MultiByteToWideChar(CP_UTF8, MULTI_BYTE_TO_WIDE_CHAR_FLAGS(0), &raw[..got as usize], Some(&mut t.0));
-        t.resize(n as usize);
-        t
-    }
-}
-pub fn writeText(file: impl Ws, text: impl Ws) -> bool { // to the side first, so a crash cannot leave half a file
-    let (file, t) = (file.ws(), text.ws());
-    unsafe {
-        let mut u8_ = vec![0u8; t.size() * 3 + 1];
-        let n = WideCharToMultiByte(CP_UTF8, 0, &t, Some(&mut u8_), None, None);
-        let tmp = &file + ".new";
-        let Ok(f) = CreateFileW(&tmp.h(), GENERIC_WRITE.0, FILE_SHARE_NONE, None, CREATE_ALWAYS, FILE_FLAGS_AND_ATTRIBUTES(0), None) else { return false; };
-        let mut w = 0u32;
-        let ok = WriteFile(f, Some(&u8_[..n as usize]), Some(&mut w), None).is_ok();
-        let _ = CloseHandle(f);
-        ok && w as i32 == n && MoveFileExW(&tmp.h(), &file.h(), MOVEFILE_REPLACE_EXISTING).is_ok()
-    }
 }
 
 // The log holds program names and positions only, never window titles.

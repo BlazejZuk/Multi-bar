@@ -20,9 +20,10 @@ pub fn ruleFields() -> &'static [RuleField] {
     &v
 }
 fn countOf(choices: &str) -> i32 { 1 + choices.bytes().filter(|&c| c == b'|').count() as i32 }
-pub fn rulesLoad() {
+pub fn rulesLoad() { match keptRead("rules.txt") { Kept::Busy => {} Kept::Text(t) => g_rules.set(rulesOf(&t)), _ => g_rules.set(Rules::default()) } }
+pub fn rulesSave() -> bool { keptWrite("rules.txt", &rulesText(&g_rules.v())) }
+pub fn rulesOf(t: &WString) -> Rules {
     let mut r = Rules::default();
-    let t = readText(dataDir() + "\\rules.txt");
     let z = t.z();
     let mut a = 0;
     while a < t.size() {
@@ -34,13 +35,12 @@ pub fn rulesLoad() {
         }
         a = b + 1;
     }
-    g_rules.set(r);
+    r
 }
-pub fn rulesSave() -> bool {
+pub fn rulesText(r: &Rules) -> WString {
     let mut t = WString::new();
-    let r = g_rules.v();
     for f in ruleFields() { if r.num(f.num) != 0 { t += ws!("{}={}\r\n", f.key, r.num(f.num)); } }
-    writeText(dataDir() + "\\rules.txt", t)
+    t
 }
 
 pub fn appPlaces() -> &'static str { "As the app likes|In the middle|Fills the monitor|Left half|Right half|Upper half|Lower half" }
@@ -57,11 +57,11 @@ pub fn ruleOf(a: &App) -> AppRule {
     }
     r
 }
-pub fn setRule(a: &App, r: &AppRule) {
+pub fn setRule(a: &App, r: &AppRule) -> bool {
     let mut v = r.monitor.clone();
     if r.place != 0 { v += ws!("|place={}", r.place); }
     if r.strict && !r.monitor.empty() { v += "|strict=1"; }
-    setHome(a, &v);
+    setHome(a, &v)
 }
 
 /// The stableId of a monitor, or None when it is gone
