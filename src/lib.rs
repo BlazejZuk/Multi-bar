@@ -22,6 +22,7 @@ pub mod design;
 pub mod designer;
 pub mod drop;
 pub mod effects;
+pub mod explain;
 pub mod files;
 pub mod follow;
 pub mod frames;

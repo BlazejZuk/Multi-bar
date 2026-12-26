@@ -5,7 +5,7 @@ use crate::common::*;
 use windows::core::BOOL;
 use windows::Win32::System::SystemInformation::GetTickCount64;
 
-fn windowsAnimates() -> bool {
+pub fn windowsAnimates() -> bool {
     static looked: G<u64> = G::new(0);
     static on: G<BOOL> = G::new(BOOL(1));
     unsafe {

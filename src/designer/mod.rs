@@ -1,12 +1,16 @@
-//! designer.cpp in three files: a.rs has lines 1 to 1136, b.rs 1137 to 1912, c.rs the rest. stops.rs is for the keyboard and screen readers. Here is the state of the file that more than one uses.
+//! designer.cpp in three files: a.rs has lines 1 to 1136, b.rs 1137 to 1912, c.rs the rest. stops.rs is for the keyboard and screen readers, help.rs for the "?" beside every
+//! setting, demo.rs has the pictures it shows. Here is the state of the file that more than one uses.
 //! The rest of the state is private to the file whose lines have it.
 pub(crate) mod a;
 pub(crate) mod b;
 pub(crate) mod c;
+pub mod demo;
+pub(crate) mod help;
 pub(crate) mod stops;
 pub use a::*;
 pub use b::*;
 pub use c::*;
+pub use help::*;
 pub use stops::*;
 use crate::ui_h::*;
 
@@ -100,10 +104,11 @@ pub(super) static g_scroll: G<i32> = G::new(0);
 pub(super) static g_pageHigh: G<i32> = G::new(0);
 pub(super) static g_find: G<WString> = G::new(WString::new()); // what to look for among all settings; empty shows the chosen page
 // ---- pop-ups, pages and moving pictures (b.rs)
-#[derive(Clone, Copy, PartialEq, Eq)] pub(super) enum Pop { None, List, Colour }
+#[derive(Clone, Copy, PartialEq, Eq)] pub(super) enum Pop { None, List, Colour, Help }
 pub(super) static g_pop: G<Pop> = G::new(Pop::None);
 pub(super) static g_popRc: G<RECT> = G::new(rc(0, 0, 0, 0));
 pub(super) static g_popNew: G<bool> = G::new(false);
+pub(super) static g_inPop: G<bool> = G::new(false); // what is drawn now belongs to it
 pub(super) const kPages: [&str; 15] = ["Designs", "Layout", "Size and place", "Background", "App buttons", "App boxes", "Effects", "Animation", "Clock", "Start button", "Tray and extras", "Own pictures", "Own parts", "Text and colours", "Mouse and clicks"];
 pub(super) const kAppsPage: i32 = 4;
 pub(super) const kBoxPage: i32 = 5;
@@ -117,6 +122,7 @@ pub(super) struct Alive {
     pub r: RECT, pub clip: RECT,
     pub draw: Rc<dyn Fn(bool) -> bool>, // due: it is time for another picture of what always moves; true when it changed
     pub keen: Option<Rc<dyn Fn() -> bool>>, // it follows the mouse now, so it gets every picture
+    pub pop: bool, // it is in the open pop-up
 }
 pub(super) static g_alive: G<Vec<Alive>> = G::new(Vec::new());
 pub(super) static g_aliveAt: G<f64> = G::new(0.0); // when they were last drawn

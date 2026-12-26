@@ -705,6 +705,7 @@ fn overlays(real: &Input, area: &RECT) {
         g_clip.set(rc(0, 0, g_clientW.v(), g_clientH.v()));
     }
     g_popNew.set(false);
+    tipFrame();
     stopsEnd();
 }
 
@@ -764,6 +765,7 @@ pub(super) fn frame() {
     g_again.set(false);
     g_spots.get().clear();
     stopsStart();
+    marksStart();
     g_alive.get().retain(|a| !drawn(&a.r));   // what is still there comes back below
     let paint = g_paint.v();
     if let Some(g) = gg() { g.SetClipRect(Rect::new(paint.left, paint.top, paint.right - paint.left, paint.bottom - paint.top), CombineModeReplace); }
@@ -1018,7 +1020,7 @@ fn plan() {
     let (mut pause, now) = (1e9f64, seconds());
     let d = shownDesign();
     if g_section.v() == Section::Designer && movesBehind(&d) { pause = g_showed.v() + showPause(&d, g_bar.get().stirred()) - 0.002 - now; }
-    if !g_alive.get().is_empty() && g_pop.v() == Pop::None && g_held.get().kind == Kind::None { pause = min(pause, g_aliveAt.v() + kAlivePause - now); }
+    if g_alive.get().iter().any(|a| a.pop == (g_pop.v() != Pop::None)) && g_held.get().kind == Kind::None { pause = min(pause, g_aliveAt.v() + kAlivePause - now); }
     if pause < 1e8 { frameNext(max(0.0, pause)); }
 }
 fn tick(preview_: bool) {   // time for another picture
@@ -1035,7 +1037,7 @@ fn tick(preview_: bool) {   // time for another picture
     if g_section.v() != Section::Designer { g_barMoves.set(false); plan(); return; }
     let d = shownDesign();
     if !preview_ && !g_barMoves.v() && !(movesBehind(&d) && seen && seconds() >= g_showed.v() + showPause(&d, g_bar.get().stirred()) - 0.003) { plan(); return; }
-    let over = unsafe { GetTickCount64() } < g_noteUntil.v() || g_pop.v() != Pop::None || g_held.get().kind != Kind::None;   // something lies on the preview
+    let over = unsafe { GetTickCount64() } < g_noteUntil.v() || g_pop.v() != Pop::None || g_held.get().kind != Kind::None || tipOver(&g_area.v());   // something lies on the preview
     if over { let area = g_area.v(); draw(Some(&area), false); }
     else { draw(None, true); }
 }

@@ -36,6 +36,8 @@ the first one: if it crashes, the Windows taskbar comes back at once and your ba
 - Drag a file onto a button: open it with that app, on this monitor. Rest on the button of an open window
   first to bring it forward and drop the file inside. Drag a program or shortcut to a bar: pin it there.
 - Previews of apps that play music or video have previous, play and next buttons.
+- The thin strip at the very end of a bar shows the desktop: a click minimizes the windows on the monitor of that bar, and a second click
+  brings them back. "Show desktop clears only its own monitor" on the Home page, switched off, makes it clear all monitors at once, as Windows does.
 - The bell counts notifications that arrived since you last opened them. Windows shows its notification centre on the
   main monitor only, so the bell of the other bars opens a list of its own there: scroll for older ones, click one to
   go to its app. Removing them, or answering, works in Windows' own; there is a link to it.
@@ -58,6 +60,9 @@ the first one: if it crashes, the Windows taskbar comes back at once and your ba
 Right-click an empty spot > RustyBar settings: one window for everything, with a Home page, each monitor, where apps
 open, clicks and previews, the designer, and copies of your settings. Changes there count at once; only the designer
 waits for "Use on my bars".
+- Every setting has a "?" behind its name. Point at it to read in a sentence or two what the setting does. Click it, or press F1 on the
+  setting under the mouse or the keyboard, for the whole explanation: most of the less obvious settings show there in a small moving picture what
+  happens with each of their choices. The picture is only an example; looking at the choices changes nothing. Escape or F1 closes it.
 - Everything there works without a mouse: Tab and Shift + Tab, arrow keys inside a group, a list or a slider, Enter or Space to press, Escape to
   close, Ctrl + Tab for the next section. Under Layout, Ctrl with an arrow key moves a part of the bar and Delete takes it off. Only drawing needs a mouse.
 - A bar can hide only while a window is in its way, turn opaque beside a maximized window, or stay faint until the

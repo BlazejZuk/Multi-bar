@@ -779,10 +779,16 @@ impl Designs {
         let mut all = Designs::default();
         let mut a = 0;
         let mut monitor = WString::new();
+        // Up to 0.18 this was off unless somebody switched it on. A file from then that has it on for all bars but not for one means that one:
+        // since then only "off" is written, so such a line is never one of ours.
+        const kOne: &str = "desktopOne=";
+        let onThen = lineOf(&t.substrn(0, lineOf(t, kMonitor, 0)), "desktopOne=1", 0) != NPOS;
         while a != NPOS {
             let b = lineOf(t, kMonitor, a);
             let mut d = Design::default();
-            if readDesign(&t.substrn(a, if b == NPOS { b } else { b - a }), &mut d) {
+            let one = t.substrn(a, if b == NPOS { b } else { b - a });
+            if readDesign(&one, &mut d) {
+                if onThen && !monitor.empty() && lineOf(&one, kOne, 0) == NPOS { d.desktopOne = 0; }
                 if monitor.empty() { all.all = d; }
                 else { all.own.insert(monitor.clone(), d); }
             }

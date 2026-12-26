@@ -34,7 +34,7 @@ static g_sat: G<f64> = G::new(0.0);
 static g_val: G<f64> = G::new(0.0);
 static g_alpha: G<i32> = G::new(0);
 
-fn openPop(p: Pop, by: &RECT, w: i32, h: i32) {
+pub(super) fn openPop(p: Pop, by: &RECT, w: i32, h: i32) {
     g_pop.set(p);
     let x = min(by.left, g_clientW.v() - w - px(8));
     let mut y = by.bottom + px(4);
@@ -271,14 +271,17 @@ fn listPop(r: &RECT) {
 }
 pub(super) fn popFrame() {
     let r = g_popRc.v();
-    let mut shade = r;
-    inflate(&mut shade, px(4), px(4));
-    box_(&shade, 10.0, Color::argb(60, 0, 0, 0));
+    for (out, dark) in [(5, 14), (3, 20), (1, 30)] { // a soft shadow
+        let mut shade = r;
+        inflate(&mut shade, px(out), px(out));
+        box_(&shade, 8.0 + out as f64, Color::argb(dark, 0, 0, 0));
+    }
     box_(&r, 8.0, g_look.get().card);
     outline(&r, 8.0, g_look.get().line, 1.0);
     g_clip.set(r);
-    if g_pop.v() == Pop::Colour { colourPop(&r); }
-    else { listPop(&r); }
+    g_inPop.set(true);
+    match g_pop.v() { Pop::Colour => colourPop(&r), Pop::Help => helpPop(&r), _ => listPop(&r) }
+    g_inPop.set(false);
 }
 
 // ---- pages ----------------------------------------------------------------------------------
@@ -314,7 +317,7 @@ pub fn finds(text: impl Ws) -> bool { // every word somebody looks for is somewh
     }
     true
 }
-fn found(f: &Field, byPage: bool) -> bool { // every word has to be somewhere in its texts
+fn found(f: &Field, byPage: bool, byHelp: bool) -> bool { // every word has to be somewhere in its texts
     let more: [(Num, &str); 33] = [
         (num!(opacity), "transparent transparency see-through glass"), (num!(height), "height size"), (num!(length), "width"),
         (num!(away), "floating gap margin"), (num!(gradient), "gradient"), (num!(appBox), "border frame tile card button style"), (num!(hoverStyle), "hover animation zoom"),
@@ -331,6 +334,7 @@ fn found(f: &Field, byPage: bool) -> bool { // every word has to be somewhere in
     all += tr(f.label);
     if byPage { all += " "; all += tr(f.page); }
     if f.type_ == FieldType::Choice { all += " "; all += tr(f.choices); } // English words work as well
+    if byHelp { if let Some(e) = crate::explain::explained(f.key) { for t in [e.short, e.long] { all += " "; all += t; all += " "; all += tr(t); } } }
     finds(all)
 }
 pub(super) fn openPage(n: i32) { g_section.set(Section::Designer); g_page.set(n); g_scroll.set(0); g_scrollAt.set(0.0); g_focus.get().clear(); g_find.get().clear(); g_again.set(true); }
@@ -429,8 +433,9 @@ pub fn heading(r: &RECT, y: i32, t: impl Ws, about: impl Ws) -> i32 {
     px(54)
 }
 pub fn card(r: &RECT, t: impl Ws, about: impl Ws, icon: BitmapPtr) -> RECT { // a row with a title; returns the space at its right end
-    let (t, about) = (t.ws(), about.ws());
-    label(&t, &about);
+    let (t, about, key) = (t.ws(), about.ws(), cardKey());
+    if key.is_empty() { label(&t, &about); } else { label(&t, if about.empty() { aboutOf(key) } else { tr(&about) + " " + aboutOf(key) }); }
+    explains(key);
     box_(r, 8.0, if inside(r) { g_look.get().cardHot } else { g_look.get().card });
     if g_plain.v() { outline(r, 8.0, g_look.get().line, 1.0); }
     let mut x = r.left + px(14);
@@ -440,7 +445,8 @@ pub fn card(r: &RECT, t: impl Ws, about: impl Ws, icon: BitmapPtr) -> RECT { // 
         x += px(40);
     }
     let right = rc(max(x, r.right - px(14) - max(px(220), (r.right - r.left) * 2 / 5)), mid - px(15), r.right - px(14), mid + px(15));
-    let words = rc(x, r.top, right.left - px(10), r.bottom);
+    let words = rc(x, r.top, right.left - px(10) - if key.is_empty() { 0 } else { px(kMark) }, r.bottom);
+    if !key.is_empty() { helpMark(key, &t, min(words.right, words.left + widthOf(&t, 13.0, false) + px(4)), if about.empty() { mid } else { mid - px(9) }, r); }
     if about.empty() { say(&t, &words, g_look.get().text, 0, 13.0, false, false); }
     else {
         say(&t, &rc(words.left, mid - px(20), words.right, mid + px(1)), g_look.get().text, 0, 13.0, false, false);
@@ -453,13 +459,21 @@ fn worksNow(f: &Field) -> bool { f.when.map_or(true, |when| when(&g_d.get())) } 
 // With one monitor some settings have nothing to do. They stay visible in grey and keep what was chosen, for when another one is connected.
 pub fn alone() -> bool { g_monitors.get().len() < 2 }
 fn needsTwo(f: &Field) -> bool { [num!(allMonitors), num!(desktopOne), num!(startOn), num!(bring), num!(comeback), num!(none)].iter().any(|n| is(f, *n)) }
+static g_resting: G<Option<(POINT, bool)>> = G::new(None); // the mouse, while it is kept away from what rests
+/// Only the "?" is not at rest: it gets the mouse for a moment. False when nothing rests, and then there is nothing to give back.
+pub(super) fn realMouse(on: bool) -> bool {
+    let Some(kept) = g_resting.v() else { return false };
+    let mut i = g_in.get();
+    if on { (i.p, i.pressed) = kept; }
+    else { g_resting.set(Some((i.p, i.pressed))); i.p = pt(-1000, -1000); i.pressed = false; }
+    true
+}
 pub fn resting(r: &RECT, draw: impl FnOnce()) { // drawn as always, but out of reach
-    let real = g_in.copy();
-    { let mut i = g_in.get(); i.p = pt(-1000, -1000); i.pressed = false; i.right = false; }
+    let right = { let mut i = g_in.get(); g_resting.set(Some((i.p, i.pressed))); i.p = pt(-1000, -1000); i.pressed = false; std::mem::take(&mut i.right) };
     let was = restingStops(true);
     draw();
     restingStops(was);
-    { let mut i = g_in.get(); i.p = real.p; i.pressed = real.pressed; i.right = real.right; }
+    if let Some((p, pressed)) = g_resting.take() { let mut i = g_in.get(); i.p = p; i.pressed = pressed; i.right = right; }
     let bg = g_look.v().bg;
     box_(r, 8.0, Color::argb(125, bg.GetR(), bg.GetG(), bg.GetB()));
     if hit(r) { note("This needs a second monitor. What you chose stays as it is."); }
@@ -470,17 +484,22 @@ fn fieldRowNow(f: &'static Field, r: &RECT) {
     let id = w(f.key);
     box_(r, 8.0, if inside(r) { g_look.get().cardHot } else { g_look.get().card });
     if g_plain.v() { outline(r, 8.0, g_look.get().line, 1.0); }
-    label(f.label, if worksNow(f) { "" } else { "Needs another setting first" });
+    label(f.label, if worksNow(f) { aboutOf(f.key) } else { tr("Needs another setting first") + ". " + aboutOf(f.key) });
+    explains(f.key);
     let pad = px(14);
     let mid = (r.top + r.bottom) / 2;
     let wide = r.right - r.left;
     let changed = if let Some(n) = f.num { g_d.get().num(n) != standard.get().num(n) } else { f.str.map_or(false, |s| g_d.get().txt(s) != standard.get().txt(s)) };
     let mut control = min(px(220), wide / 2);
     let named = widthOf(f.label, 13.0, false) + px(4);
-    if f.type_ != FieldType::Toggle { control = min(control, max(px(176), wide - 2 * pad - px(8) - named)); } // a long name gets a little of its room
+    if f.type_ != FieldType::Toggle { control = min(control, max(px(176), wide - 2 * pad - px(8) - px(kMark) - named)); } // a long name gets a little of its room
     let mut label = rc(r.left + pad, r.top, r.right - pad - control - px(8), r.bottom);
     let c = rc(r.right - pad - control, mid - px(14), r.right - pad, mid + px(14));
     if f.type_ == FieldType::Toggle { label.right = r.right - pad - px(46); }
+    let under = !g_find.get().empty() || (is(f, num!(blur)) && g_d.get().blur != 0 && !blurs(&g_d.get())) || (alone() && needsTwo(f)); // there is a second line
+    label.right -= px(kMark);
+    let two = !under && widthOf(f.label, 12.0, false) > label.right - label.left; // it does not fit into one line
+    helpMark(f.key, f.label, if two { label.right } else { min(label.right, label.left + named) }, if under { (label.top + mid) / 2 + px(4) } else { mid }, r);
     if changed {
         let reset = rc(r.left + px(3), mid - px(8), r.left + px(13), mid + px(8));
         let mut dot = rc(r.left + px(5), mid - px(3), r.left + px(11), mid + px(3));
@@ -501,7 +520,8 @@ fn fieldRowNow(f: &'static Field, r: &RECT) {
     } else if g_find.get().empty() && alone() && needsTwo(f) {
         say(f.label, &rc(label.left, label.top + px(4), label.right, mid + px(4)), g_look.get().text, 0, 13.0, false, false);
         say("With two or more monitors", &rc(label.left, mid, label.right, r.bottom - px(3)), g_look.get().dim, 0, 11.0, false, false);
-    } else if g_find.get().empty() { say(f.label, &label, g_look.get().text, 0, if named > label.right - label.left { 12.0 } else { 13.0 }, false, false); }
+    } else if two { say(f.label, &rc(label.left, mid - px(16), label.right, mid + px(17)), g_look.get().text, 0, 11.5, false, true); }
+    else if !under { say(f.label, &label, g_look.get().text, 0, if named > label.right - label.left { 12.0 } else { 13.0 }, false, false); }
     else { // among the results it says where it belongs, and a setting that has no effect now leads to its page
         let now = worksNow(f);
         if !now { label.right = r.right - pad; }
@@ -640,10 +660,10 @@ pub fn fieldList(r: &RECT, y: i32, v: &[&'static Field], left: i32) -> i32 {
 pub fn fieldsPage(r: &RECT, y: i32, left: i32) -> i32 { // the page of the designer that is open; left: how many go in the left column
     if g_find.get().empty() { return fieldList(r, y, &fieldsOf(kPages[g_page.v() as usize]), left); }
     let mut v: Vec<&'static Field> = Vec::new();
-    for byPage in [false, true] { // the names of pages count only when nothing else fits
+    for (byPage, byHelp) in [(false, false), (true, false), (true, true)] { // the names of pages and then the explanations count only when nothing else fits
         if !v.is_empty() { break; }
         for f in designFields() {
-            if f.type_ != FieldType::Parts && (!is(f, num!(none)) || !g_target.get().empty()) && (!forAll(f) || g_target.get().empty()) && found(f, byPage) { v.push(f); }
+            if f.type_ != FieldType::Parts && (!is(f, num!(none)) || !g_target.get().empty()) && (!forAll(f) || g_target.get().empty()) && found(f, byPage, byHelp) { v.push(f); }
         }
     }
     // best first: named so, then the others, then those without effect now
@@ -733,12 +753,13 @@ fn cardScene(d: &Design) -> Scene {
     s
 }
 pub fn lives(r: &RECT, draw: Rc<dyn Fn(bool) -> bool>, keen: Option<Rc<dyn Fn() -> bool>>) {
-    let one = Alive { r: *r, clip: g_clip.v(), draw, keen };
+    let one = Alive { r: *r, clip: g_clip.v(), draw, keen, pop: g_inPop.v() };
     for a in g_alive.get().iter_mut() { if sameRect(&a.r, r) { *a = one; return; } }
     g_alive.get().push(one);
 }
 pub(super) fn playAlive() -> bool { // true while one of them follows the mouse
-    if g_alive.get().is_empty() || g_pop.v() != Pop::None || g_held.get().kind != Kind::None { return false; }
+    if g_alive.get().is_empty() || g_held.get().kind != Kind::None { return false; }
+    let pop = g_pop.v() != Pop::None; // what is under a pop-up stands still
     g_now.set(seconds());
     let due = g_now.v() - g_aliveAt.v() >= kAlivePause - 0.002;
     let mut keen = false;
@@ -748,6 +769,7 @@ pub(super) fn playAlive() -> bool { // true while one of them follows the mouse
     while i < g_alive.get().len() {
         let a = g_alive.get()[i].clone(); // a copy, so that nothing holds on to the list meanwhile
         i += 1;
+        if a.pop != pop || tipOver(&a.r) { continue; }
         let follows = a.keen.as_ref().map_or(false, |k| k());
         if !follows && !due { continue; }
         g_clip.set(a.clip);
@@ -777,69 +799,73 @@ fn stepCard(c: &mut Card, r: &RECT, due: bool) -> bool {
     if c.v.fxLive || answers(&c.v.d) { c.busy |= stepEffects(&mut c.v, true) < 1e8; }
     !isEmpty(&c.canvas.paint(&mut c.v, &c.s, moves))
 }
+fn newCard(d: &Design, w: i32, h: i32, dpi: u32, most: usize) -> Card { // most: how many apps
+    let mut card = Card::default();
+    let c = &mut card;
+    let v = &mut c.v;
+    v.d = d.clone();
+    v.theme = themeOf(d);
+    v.dpi = dpi;
+    c.s = cardScene(d);
+    c.s.apps.truncate(most);
+    let side = d.edge >= 2;
+    let (thick, gap) = (v.px(d.height), v.px(d.away));
+    v.space = if side { h } else { w };
+    v.size = sz(if side { thick } else { w }, if side { h } else { thick });
+    let space = v.space;
+    layoutBar(v, &c.s, space);
+    if d.labels != 0 && !side { // a name that would be cut looks worse than the icon alone
+        let mut again = false;
+        for i in &v.items {
+            if i.kind != Kind::Window || !i.wide { continue; }
+            let title = c.s.look.as_ref().map(|look| look(i, 0).title).unwrap_or_default();
+            if measure(title, &d.font, (d.fontSize as u32).wrapping_mul(v.dpi) as f32 / 96.0, d.bold != 0).Width <= (i.rc.right - i.rc.left - v.px(d.icon) - v.px(24)) as f32 { continue; }
+            for a in c.s.apps.iter_mut() { if a.hwnd == i.hwnd { a.wide = false; } }
+            again = true;
+        }
+        if again { layoutBar(v, &c.s, space); }
+    }
+    v.from = (v.space - if side { v.size.cy } else { v.size.cx }) / 2;
+    settleBar(v, &c.s);
+    restBar(v);
+    c.moves = movesBehind(d);
+    v.now = g_now.v();
+    c.canvas.paint(v, &c.s, true);
+    let bar = c.canvas.bar();
+    c.x = if side { (if d.edge == 2 { gap } else { w - gap - thick }) - bar.left } else { 0 };
+    c.y = if side { 0 } else { (if d.edge == 1 { gap } else { h - gap - thick }) - bar.top };
+    card
+}
+static g_walls: G<BTreeMap<WString, Rc<Vec<u32>>>> = G::new(BTreeMap::new()); // the desktop behind the cards, one for each size
+fn wallOf(size: &WString, w: i32, h: i32) -> Rc<Vec<u32>> {
+    let kept = g_walls.get().get(size).cloned();
+    kept.unwrap_or_else(|| {
+        let mut px = vec![0u32; w as usize * h as usize];
+        {
+            let canvas = Bitmap::over(w, h, w * 4, PixelFormat32bppPARGB, px.as_mut_ptr());
+            let g = Graphics::fromImage(&canvas);
+            g.SetSmoothingMode(SmoothingModeAntiAlias);
+            g.SetInterpolationMode(InterpolationModeHighQualityBicubic);
+            drawWallNow(&g, &rc(0, 0, w, h));
+        }
+        let k = Rc::new(px);
+        g_walls.get().insert(size.clone(), k.clone());
+        k
+    })
+}
 pub fn drawCard(d: &Design, r: &RECT) {
     if !drawn(r) { return; }
     let r = *r;
     let (w, h) = (r.right - r.left, r.bottom - r.top);
     static cache: G<BTreeMap<WString, Rc<G<Card>>>> = G::new(BTreeMap::new());
-    static walls: G<BTreeMap<WString, Rc<Vec<u32>>>> = G::new(BTreeMap::new()); // one for each size of card
     let size = ws!("{}x{} {} {}", w, h, g_wall.v(), g_iconRound.v());
     let key = designText(d) + &size;
-    if walls.get().len() > 8 && !walls.get().contains_key(&size) { walls.get().clear(); cache.get().clear(); g_alive.get().clear(); }
-    let kept = walls.get().get(&size).cloned();
-    let wall = match kept {
-        Some(k) => k,
-        None => {
-            let mut px = vec![0u32; w as usize * h as usize];
-            {
-                let canvas = Bitmap::over(w, h, w * 4, PixelFormat32bppPARGB, px.as_mut_ptr());
-                let g = Graphics::fromImage(&canvas);
-                g.SetSmoothingMode(SmoothingModeAntiAlias);
-                g.SetInterpolationMode(InterpolationModeHighQualityBicubic);
-                drawWallNow(&g, &rc(0, 0, w, h));
-            }
-            let k = Rc::new(px);
-            walls.get().insert(size, k.clone());
-            k
-        }
-    };
+    if g_walls.get().len() > 8 && !g_walls.get().contains_key(&size) { g_walls.get().clear(); cache.get().clear(); g_alive.get().clear(); }
+    let wall = wallOf(&size, w, h);
     if cache.get().len() > 120 { cache.get().clear(); }
     let kept = cache.get().get(&key).cloned();
     let c = kept.unwrap_or_else(|| {
-        let mut card = Card::default();
-        let c = &mut card;
-        let v = &mut c.v;
-        v.d = d.clone();
-        v.theme = themeOf(d);
-        v.dpi = max(20, g_dpi.v() * 60 / 100 * min(100, max(40, w * 100 / px(230))) as u32 / 100); // smaller bars on smaller cards
-        c.s = cardScene(d);
-        let side = d.edge >= 2;
-        let (thick, gap) = (v.px(d.height), v.px(d.away));
-        v.space = if side { h } else { w };
-        v.size = sz(if side { thick } else { w }, if side { h } else { thick });
-        let space = v.space;
-        layoutBar(v, &c.s, space);
-        if d.labels != 0 && !side { // a name that would be cut looks worse than the icon alone
-            let mut again = false;
-            for i in &v.items {
-                if i.kind != Kind::Window || !i.wide { continue; }
-                let title = c.s.look.as_ref().map(|look| look(i, 0).title).unwrap_or_default();
-                if measure(title, &d.font, (d.fontSize as u32).wrapping_mul(v.dpi) as f32 / 96.0, d.bold != 0).Width <= (i.rc.right - i.rc.left - v.px(d.icon) - v.px(24)) as f32 { continue; }
-                for a in c.s.apps.iter_mut() { if a.hwnd == i.hwnd { a.wide = false; } }
-                again = true;
-            }
-            if again { layoutBar(v, &c.s, space); }
-        }
-        v.from = (v.space - if side { v.size.cy } else { v.size.cx }) / 2;
-        settleBar(v, &c.s);
-        restBar(v);
-        c.moves = movesBehind(d);
-        v.now = g_now.v();
-        c.canvas.paint(v, &c.s, true);
-        let bar = c.canvas.bar();
-        c.x = if side { (if d.edge == 2 { gap } else { w - gap - thick }) - bar.left } else { 0 };
-        c.y = if side { 0 } else { (if d.edge == 1 { gap } else { h - gap - thick }) - bar.top };
-        let card = Rc::new(G::new(card));
+        let card = Rc::new(G::new(newCard(d, w, h, max(20, g_dpi.v() * 60 / 100 * min(100, max(40, w * 100 / px(230))) as u32 / 100), 5))); // smaller bars on smaller cards
         cache.get().insert(key, card.clone());
         card
     });
@@ -859,6 +885,119 @@ pub fn drawCard(d: &Design, r: &RECT) {
     let (card, clip) = (c.clone(), g_clip.v());
     lives(&r, Rc::new(move |due| { if !stepCard(&mut card.get(), &r, due) { return false; } lay(); true }),
           Some(Rc::new(move || c.get().busy || (ptIn(&r, g_in.get().p) && ptIn(&clip, g_in.get().p)))));
+}
+// ---- the examples behind the "?": the same bars, but they show by themselves what a setting does
+/// The arrow of a mouse, with its corner at the top left
+fn arrowPicture() -> &'static (Vec<u32>, i32, i32) {
+    static made: L<BTreeMap<u32, &'static (Vec<u32>, i32, i32)>> = L::new(BTreeMap::new);
+    let dpi = g_dpi.v();
+    made.get().entry(dpi).or_insert_with(|| {
+        let (w, h) = (px(12), px(18));
+        let mut p = vec![0u32; w as usize * h as usize];
+        {
+            let canvas = Bitmap::over(w, h, w * 4, PixelFormat32bppPARGB, p.as_mut_ptr());
+            let g = Graphics::fromImage(&canvas);
+            g.SetSmoothingMode(SmoothingModeAntiAlias);
+            demo::drawArrow(&g, 1.0, 1.0, dpi as f32 / 96.0);
+        }
+        Box::leak(Box::new((p, w, h))) // once for every scaling
+    })
+}
+struct Example { c: Card, state: Rc<std::cell::Cell<bool>>, all: Vec<Item>, act: crate::explain::Acting, wall: Rc<Vec<u32>>, point: Option<POINT>, from: f64 }
+fn stepExample(e: &mut Example, r: &RECT, due: bool) -> bool {
+    use crate::explain::Acting;
+    let t = (g_now.v() - e.from).max(0.0);
+    let c = &mut e.c;
+    let was = e.state.get();
+    let now = match e.act { // on for the first part of every round
+        Acting::Flash => t % 5.0 > 0.6 && t % 5.0 < 4.4,
+        Acting::Start => t % 4.0 > 0.6 && t % 4.0 < 3.4,
+        Acting::Arrive => t % 3.0 < 1.6,
+        _ => was,
+    };
+    if now != was {
+        e.state.set(now);
+        if e.act == Acting::Arrive {
+            c.s.apps = e.all.clone();
+            if !now { let n = c.s.apps.len(); c.s.apps.remove(n / 2); }
+            let space = c.v.space;
+            layoutBar(&mut c.v, &c.s, space);
+            c.v.from = (space - c.v.size.cx) / 2;
+        }
+        settleBar(&mut c.v, &c.s);
+        c.busy = true;
+    }
+    let bar = c.canvas.bar();
+    let here = overCard(r);
+    let m = g_in.get().p;
+    let mut p = pt(m.x - r.left - c.x - bar.left, m.y - r.top - c.y - bar.top);
+    let mut over = here && p.x >= 0 && p.y >= 0 && p.x < c.v.size.cx && p.y < c.v.size.cy;
+    let point = e.point;
+    e.point = None;
+    if e.act == Acting::Point && !here { // a pretend mouse goes over the buttons, until the real one comes
+        let (lo, hi) = c.v.items.iter().fold((i32::MAX, 0), |a, i| (min(a.0, i.rc.left), max(a.1, i.rc.right)));
+        let k = 0.5 - 0.5 * (t * 1.1).cos();
+        if lo < hi {
+            let away = c.v.px(8);
+            p = pt(lo + away + ((hi - lo - 2 * away) as f64 * k) as i32, c.v.size.cy * 6 / 10);
+            over = true;
+            e.point = Some(pt(p.x + c.x + bar.left, p.y + c.y + bar.top));
+        }
+    }
+    c.v.hot = mouseOn(&mut c.v, p, over);
+    if over || c.busy || (c.moves && due) || point.is_some() || now != was || matches!(e.act, Acting::Flash | Acting::Start) {
+        c.busy = stepBar(&mut c.v, if c.busy { min(0.05, g_now.v() - c.at) } else { 1.0 / 120.0 });
+        c.v.now = g_now.v();
+        c.at = c.v.now;
+        return !isEmpty(&c.canvas.paint(&mut c.v, &c.s, c.moves && due)) || point != e.point;
+    }
+    false
+}
+pub(super) fn drawExample(d: &Design, r: &RECT, act: crate::explain::Acting, large: bool) { // large: fewer apps, to see small things
+    use crate::explain::Acting;
+    static kept: G<BTreeMap<WString, Rc<G<Example>>>> = G::new(BTreeMap::new());
+    if !drawn(r) { return; }
+    let (w, h) = (r.right - r.left, r.bottom - r.top);
+    let size = ws!("{}x{} {} {}", w, h, g_wall.v(), g_iconRound.v());
+    let key = designText(d) + &size + ws!("{:?}{}{}", act, g_dpi.v(), large);
+    if kept.get().len() > 40 { kept.get().clear(); }
+    let had = kept.get().get(&key).cloned();
+    let one = had.unwrap_or_else(|| {
+        let high = d.height + 2 * d.away;
+        let dpi = max(20, min(g_dpi.v() as i32 * if large { 100 } else { min(72, w * 100 / px(290)) } / 100, (h - px(4)) * 96 / max(1, high))) as u32;
+        let mut c = newCard(d, w, h, dpi, if large { 3 } else { 5 });
+        let (state, all) = (Rc::new(std::cell::Cell::new(act == Acting::Arrive)), c.s.apps.clone());
+        if act == Acting::Flash || act == Acting::Start { // one of its apps does it
+            let who = all.iter().position(|i| i.kind == if act == Acting::Start { Kind::Pin } else { Kind::Window } && (act == Acting::Start || i.hwnd != g_front.v())).unwrap_or(all.len() / 2);
+            if let (Some(look), Some(it)) = (c.s.look.take(), all.get(who).map(keyOf)) {
+                let on = state.clone();
+                c.s.look = Some(Rc::new(move |i: &Item, px: i32| {
+                    let mut k = look(i, px);
+                    if keyOf(i) == it { if act == Acting::Flash { k.flash = on.get(); } else { k.starting = on.get(); } }
+                    k
+                }));
+            }
+        }
+        let e = Rc::new(G::new(Example { c, state, all, act, wall: wallOf(&size, w, h), point: None, from: g_now.v() }));
+        kept.get().insert(key, e.clone());
+        e
+    });
+    let (r, card) = (*r, one.clone());
+    let lay = move || {
+        let e = card.get();
+        let clip = g_clip.v();
+        let Some(inner) = intersect(&clip, &r) else { return };
+        putPixels(&r, e.wall.as_ptr(), w, false);
+        g_clip.set(inner);
+        let z = e.c.canvas.size();
+        putPixels(&rect(r.left + e.c.x, r.top + e.c.y, z.cx, z.cy), e.c.canvas.pixels(), z.cx, true);
+        if let Some(p) = e.point { let (a, w, h) = arrowPicture(); putPixels(&rect(r.left + p.x, r.top + p.y, *w, *h), a.as_ptr(), *w, true); }
+        g_clip.set(clip);
+    };
+    if act == Acting::Point { stepExample(&mut one.get(), &r, false); } // so that the first picture has the mouse already
+    lay();
+    if act != Acting::Rest && !windowsAnimates() { return; }
+    lives(&r, Rc::new(move |due| { if !due || !stepExample(&mut one.get(), &r, due) { return false; } lay(); true }), None);
 }
 /// std::mt19937
 struct Mt { s: [u32; 624], at: usize }

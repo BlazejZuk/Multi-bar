@@ -563,7 +563,7 @@ pub(super) fn clickItem(bar: &BarRef, it: &Item) {
             notifySeen();
             pressWinKey(b'N' as u16);
         }
-        Kind::Desktop => if set(|d| d.desktopOne) != 0 { let id = bar.get().id.clone(); clearMonitor(mon, &id); } else { showDesktop(); },
+        Kind::Desktop => if set(|d| d.desktopOne) != 0 && unsafe { GetSystemMetrics(SM_CMONITORS) } > 1 { let id = bar.get().id.clone(); clearMonitor(mon, &id); } else { showDesktop(); },
         Kind::Music => { let m = mediaNow(); if !m.id.empty() { mediaPress(&m.id, it.id as i32 - 1); } }
         Kind::Load => launchTaskManager(mon),
         Kind::Own1 | Kind::Own2 | Kind::Own3 => { let what = bar.get().d.txt(ownPart(ownIndex(it.kind)).open).clone(); ownOpen(&what, mon) }

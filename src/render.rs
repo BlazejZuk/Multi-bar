@@ -64,6 +64,16 @@ fn measureOf(t: &WString, font: &WString, px: f32, bold: bool) -> SizeF {
     kept.insert(key, z);
     z
 }
+/// How high it is when it is wrapped to that width, as drawText does it
+pub fn measureHigh(t: &WString, font: &str, px: f32, bold: bool, wide: i32) -> f32 {
+    let g = Graphics::fromImage(&Bitmap::new(1, 1, PixelFormat32bppPARGB));
+    g.SetTextRenderingHint(kText);
+    let f = StringFormat::GenericTypographic();
+    f.SetFormatFlags(0);
+    let mut out = RectF::default();
+    unsafe { GdipMeasureString(g.p, t.as_ptr(), t.len() as i32, fontOf(&w(font), px, bold).p, &RectF::new(0, 0, wide, 100000), f.p, &mut out, std::ptr::null_mut(), std::ptr::null_mut()); }
+    out.Height
+}
 pub fn drawText(g: &Graphics, t: impl Ws, r: &RECT, font: impl Ws, px: f32, bold: bool, c: Color, align: i32, wrap: bool) { textAt(g, &t.ws(), r, &font.ws(), px, bold, c, align, wrap) } // align: 0 left, 1 centre, 2 right
 /// As many whole lines as fit. With drawText the upper part of one more can show.
 pub fn drawLines(g: &Graphics, t: &WString, r: &RECT, font: &WString, px: f32, bold: bool, c: Color) { textWith(g, t, r, font, px, bold, c, 0, true, StringFormatFlagsLineLimit) }
@@ -435,7 +445,7 @@ fn roundShape(g: &Graphics, r: &RectF, rad: f32, edge: f32, at: &mut POINT) -> O
         else { let b = SolidBrush::new(Color::rgb(255, 255, 255)); o.FillPath(&b, &q); }
     })
 }
-fn fillShape(g: &Graphics, r: &RectF, rad: f32, c: Color) {
+pub fn fillShape(g: &Graphics, r: &RectF, rad: f32, c: Color) {
     if r.Width <= 0.0 || r.Height <= 0.0 || c.GetA() == 0 { return; }
     let mut at = POINT::default();
     if let Some(k) = roundShape(g, r, rad, 0.0, &mut at) {

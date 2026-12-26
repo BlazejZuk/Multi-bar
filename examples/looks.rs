@@ -1,6 +1,7 @@
 //! Port of test/looks.cpp
 // Draws everything that can move behind the buttons into one picture, and says how long that takes.
 // looks.exe shows <folder> [number of only one] [first colour, as ffRRGGBB] [second colour]
+// looks.exe stories <folder>: the moving pictures behind the "?" of the settings, a sheet for each, with their variants below each other.
 // looks.exe designs <folder> writes every ready-made design as a file, for a design.txt.
 #![allow(non_snake_case, non_upper_case_globals)]
 use rb::common::*;
@@ -24,6 +25,34 @@ fn window(i: i32) -> Item {
     it.hwnd = HWND((i + 1) as isize as *mut _);
     it.all = vec![it.hwnd];
     it
+}
+fn stories(dir: &WString) {
+    use rb::designer::demo::*;
+    use rb::explain::*;
+    let (cols, w, h) = (6, kStage.0, kStage.1);
+    for e in allExplained() {
+        let Demo::Play(s) = e.demo else { continue };
+        let rows = variantsOf(e).split('|').count() as i32;
+        for light in [false, true] {
+            let sheet = Bitmap::new(cols * (w + 6), rows * (h + 6), PixelFormat32bppPARGB);
+            let from = seconds();
+            {
+                let g = Graphics::fromImage(&sheet);
+                g.SetSmoothingMode(SmoothingModeAntiAlias);
+                let c = Color::rgb;
+                let look = if light { rb::ui_h::Look { field: c(240, 241, 245), text: c(28, 29, 33), dim: c(108, 110, 120), light, ..rb::ui_h::Look::new() } } else { rb::ui_h::Look { field: c(29, 30, 35), text: c(240, 241, 245), dim: c(154, 157, 168), ..rb::ui_h::Look::new() } };
+                for v in 0..rows { for i in 0..cols {
+                    let was = g.Save();
+                    g.TranslateTransform(i * (w + 6), v * (h + 6));
+                    g.FillRectangle(&SolidBrush::new(look.field), 0, 0, w, h);
+                    paintStory(&Theatre { g: &g, look }, s, v, lasts(s) * (i as f32 + 0.7) / cols as f32);
+                    g.Restore(was);
+                } }
+            }
+            println!("{:<12} {:.1} ms each", e.key, (seconds() - from) * 1000.0 / (cols * rows) as f64);
+            save(&sheet, &(dir + "\\story_" + &e.key.replace(':', "_") + if light { "_light.png" } else { ".png" }));
+        }
+    }
 }
 // looks.exe cost x: what one second of a 4K bar with 20 buttons takes on a 240 Hz monitor, in several situations.
 fn cost(dir: &WString) {
@@ -207,6 +236,7 @@ fn main() {
     let (what, dir) = (&argv[1], &argv[2]);
     rb::show::g_pretendSound.set(true);
     if *what == "rim" { rim(dir); return; }
+    if *what == "stories" { stories(dir); return; }
     if *what == "shows" {
         let f = designFields().iter().filter(|o| o.num == Some(num!(show))).next_back().unwrap();
         let (n, W, H, each, only) = (f.hi, 1700i32, 72i32, 2i32, if argc > 3 { argv[3].toi() } else { 0 });

@@ -140,3 +140,28 @@ fn aQuestionAboutATrayIconStaysAsLongAsItsMessage() { // Explorer says no to a s
     assert_eq!(asked[20..24], 0xA7u32.to_ne_bytes());
     assert_eq!((&asked[..4], &asked[8..20], &asked[24..]), (&sent[..4], &sent[8..20], &sent[24..]));
 }
+
+#[test]
+fn everySettingIsExplained() {
+    use rb::designer::demo::says;
+    use rb::explain::*;
+    let known: Vec<String> = designFields().iter().map(|f| f.key.to_string()).chain(ruleFields().iter().map(|f| format!("rule:{}", f.key))).collect();
+    for k in &known { assert!(explained(k).is_some(), "{k} has no entry in explain.rs"); }
+    for f in ruleFields() { assert_eq!(ruleKey(f), format!("rule:{}", f.key)); }
+    ownFolder();
+    languageChoose(2);
+    let polish = |t: &str| t.is_empty() || tr(t) != t;
+    for (i, e) in allExplained().iter().enumerate() {
+        assert!(e.key.starts_with("row:") || known.iter().any(|k| k == e.key), "{} is no setting", e.key);
+        assert!(!allExplained()[..i].iter().any(|o| o.key == e.key), "{} is there twice", e.key);
+        assert!(!e.short.is_empty() && e.short.chars().count() <= 200, "{}: the short text has to fit under the mouse", e.key);
+        assert!(polish(e.short) && polish(e.long), "{} has no Polish text", e.key);
+        let variants = variantsOf(e).split('|').count() as i32;
+        match e.demo {
+            Demo::None => {}
+            Demo::Play(s) => for v in 0..variants { assert!(!says(s, v).is_empty() && polish(says(s, v)), "{}: nothing is said about picture {v}", e.key); },
+            Demo::Bars(values, _) => assert!(!values.is_empty(), "{}", e.key),
+        }
+    }
+    languageChoose(1);
+}

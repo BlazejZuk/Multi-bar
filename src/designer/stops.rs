@@ -4,12 +4,12 @@
 use super::*;
 use crate::ui_h::*;
 use windows::Win32::UI::Accessibility::{ROLE_SYSTEM_ALERT, ROLE_SYSTEM_CHECKBUTTON, ROLE_SYSTEM_COMBOBOX, ROLE_SYSTEM_LISTITEM, ROLE_SYSTEM_PAGETAB, ROLE_SYSTEM_PUSHBUTTON, ROLE_SYSTEM_RADIOBUTTON, ROLE_SYSTEM_SLIDER, ROLE_SYSTEM_STATICTEXT, ROLE_SYSTEM_TEXT};
-use windows::Win32::UI::Input::KeyboardAndMouse::{VIRTUAL_KEY, VK_DOWN, VK_END, VK_HOME, VK_LEFT, VK_NEXT, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_SPACE, VK_TAB, VK_UP};
+use windows::Win32::UI::Input::KeyboardAndMouse::{VIRTUAL_KEY, VK_DOWN, VK_END, VK_F1, VK_HOME, VK_LEFT, VK_NEXT, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_SPACE, VK_TAB, VK_UP};
 
 /// Switch: on or off. Choice: one of several, taken as soon as the arrow keys reach it. Tile: the same, but taken with Enter.
-/// Area: a field with a place in it, such as the colours. Words and Alert are only there to be read out.
+/// Help: a button that Tab leaves out, because F1 does the same. Area: a field with a place in it, such as the colours. Words and Alert are only there to be read out.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Role { Button, Switch, Choice, Tile, Tab, Slider, Area, Edit, List, Item, Words, Alert }
+pub enum Role { Button, Help, Switch, Choice, Tile, Tab, Slider, Area, Edit, List, Item, Words, Alert }
 #[derive(Clone)]
 pub struct Stop {
     pub rc: RECT, pub clip: RECT,
@@ -18,6 +18,7 @@ pub struct Stop {
     pub name: WString, pub value: WString, pub about: WString,
     pub on: bool, pub rests: bool,
     pub group: i32, // 0: none
+    pub help: &'static str, // what F1 explains there, see src/explain.rs
 }
 /// A stop is known by its place, on the page or in the pop-up however far that is scrolled
 #[derive(Clone, Copy)]
@@ -36,6 +37,7 @@ static g_rests: G<bool> = G::new(false);
 static g_mute: G<bool> = G::new(false); // under an open pop-up nothing can be reached
 static g_label: G<(WString, WString)> = G::new((WString::new(), WString::new()));
 static g_called: G<Option<WString>> = G::new(None);
+static g_explains: G<&'static str> = G::new("");
 pub(super) static g_onPage: G<bool> = G::new(false);
 pub(super) static g_leave: G<bool> = G::new(false); // the keyboard goes away from the text box
 pub(super) static g_enter: G<bool> = G::new(false); // and has come to one
@@ -56,7 +58,9 @@ fn reach(s: &Stop) -> bool { !s.rests && s.role != Role::Words && s.role != Role
 
 // ---- for the controls ------------------------------------------------------------------
 /// What the controls after it are about: the words in front of them
-pub fn label(name: impl Ws, about: impl Ws) { g_label.set((tr(name), tr(about))); }
+pub fn label(name: impl Ws, about: impl Ws) { g_label.set((tr(name), tr(about))); g_explains.set(""); }
+/// What F1 explains at the controls after it, until the next `label`
+pub(super) fn explains(key: &'static str) { g_explains.set(key); }
 /// The name of the next control, where what it shows is no name, such as a cross
 pub fn called(name: impl Ws) { g_called.set(Some(tr(name))); }
 /// There is a control. Without a name of its own it has the one of its row.
@@ -67,14 +71,14 @@ pub fn stop(r: &RECT, role: Role, name: impl Ws, value: impl Ws, on: bool) {
     let (row, about) = g_label.copy();
     let name = own.unwrap_or_else(|| tr(name));
     let (name, about) = if name.empty() { (row, about) } else if name == row || row.empty() { (name, about) } else { let about = if about.empty() { row } else { row + ". " + about }; (name, about) };
-    g_stops.get().push(Stop { rc: *r, clip: g_clip.v(), page: g_onPage.v(), role, name, value: value.ws(), about, on, rests: g_rests.v(), group: g_group.v() });
+    g_stops.get().push(Stop { rc: *r, clip: g_clip.v(), page: g_onPage.v(), role, name, value: value.ws(), about, on, rests: g_rests.v(), group: g_group.v(), help: g_explains.v() });
 }
 /// Its value has changed since it said that it is there
 pub fn stopSays(r: &RECT, value: &WString) { if let Some(s) = g_stops.get().iter_mut().rev().find(|s| sameRect(&s.rc, r)) { s.value = value.clone(); } }
 /// Text that belongs to no control, for screen readers
 pub fn words(r: &RECT, t: impl Ws, more: impl Ws) {
     if g_quiet.v() || g_mute.v() { return; }
-    g_stops.get().push(Stop { rc: *r, clip: g_clip.v(), page: g_onPage.v(), role: Role::Words, name: tr(t), value: WString::new(), about: tr(more), on: false, rests: false, group: 0 });
+    g_stops.get().push(Stop { rc: *r, clip: g_clip.v(), page: g_onPage.v(), role: Role::Words, name: tr(t), value: WString::new(), about: tr(more), on: false, rests: false, group: 0, help: "" });
 }
 /// Controls that belong together: Tab stops at one of them, the arrow keys reach the others. It ends with the value.
 pub struct Together(i32);
@@ -121,7 +125,7 @@ pub(super) fn stopsEnd() { // looks where the keyboard is now, and marks it
     if now().is_none() { // it has moved or gone: the nearest one
         let Some(at) = g_at.v() else { return };
         let far_ = |s: &Stop| { let p = placeAt(s).rc; (p.left - at.rc.left).abs() + 3 * (p.top - at.rc.top).abs() };
-        let near_ = g_stops.get().iter().filter(|s| reach(s) && s.page == at.page).min_by_key(|s| far_(s)).map(placeAt);
+        let near_ = g_stops.get().iter().filter(|s| reach(s) && s.role != Role::Help && s.page == at.page).min_by_key(|s| far_(s)).map(placeAt);
         if near_.is_none() { return; }
         g_at.set(near_);
     }
@@ -160,7 +164,7 @@ fn order() -> Vec<usize> { // where Tab stops: of a group only at what is chosen
     let all = g_stops.get();
     let mut v: Vec<usize> = Vec::new();
     for (i, s) in all.iter().enumerate() {
-        if !reach(s) { continue; }
+        if !reach(s) || s.role == Role::Help { continue; }
         match if s.group == 0 { None } else { v.iter().position(|&j| all[j].group == s.group) } {
             None => v.push(i),
             Some(k) => if s.on && !all[v[k]].on { v[k] = i; }
@@ -174,7 +178,7 @@ fn reveal(i: usize) { // scrolls until it can be seen
     let (room, at) = (px(12), placeAt(&s).rc);
     let fit = |from: i32, top: i32, bottom: i32, high: i32| if top - room < from { top - room } else if bottom + room > from + high { min(bottom + room - high, top - room) } else { from };
     if popOpen() {
-        if g_pop.v() == Pop::List { let r = g_popRc.v(); g_popScroll.set(max(0, fit(g_popScroll.v(), at.top - r.top, at.bottom - r.top, r.bottom - r.top - px(8)))); }
+        if g_pop.v() != Pop::Colour { let r = g_popRc.v(); g_popScroll.set(max(0, fit(g_popScroll.v(), at.top - r.top, at.bottom - r.top, r.bottom - r.top - px(8)))); }
     } else if s.page { g_scroll.set(max(0, fit(g_scroll.v(), at.top - s.clip.top, at.bottom - s.clip.top, s.clip.bottom - s.clip.top))); }
 }
 fn go(to: Option<usize>) {
@@ -188,7 +192,8 @@ fn tab(by: i32) {
     let v = order();
     if v.is_empty() { return; }
     let group = |i: usize| g_stops.get()[i].group;
-    let here = now().and_then(|i| v.iter().position(|&j| j == i || (group(i) != 0 && group(j) == group(i))));
+    let help = |i: usize| g_stops.get()[i].role == Role::Help; // from there it goes on to the control of the same row, or back to it
+    let here = now().and_then(|i| if help(i) { v.iter().rposition(|&j| if by > 0 { j < i } else { j <= i + 1 }) } else { v.iter().position(|&j| j == i || (group(i) != 0 && group(j) == group(i))) });
     let n = v.len() as i32;
     go(Some(match here { None => first(by).unwrap_or(0), Some(k) => v[((k as i32 + by + n) % n) as usize] }));
 }
@@ -219,6 +224,7 @@ pub(super) fn stopKey(key: VIRTUAL_KEY, shift: bool) -> bool {
         g_byKey.set(true);
         draw(None, false);
     };
+    if key == VK_F1 { let on = if g_byKey.v() { now().map_or("", |i| g_stops.get()[i].help) } else { "" }; helpKey(on); return true; }
     if key == VK_TAB {
         ready(typing);
         tab(if shift { -1 } else { 1 });
@@ -283,7 +289,7 @@ fn told(h: HWND, i: i32) -> Option<Told> {
     let mut at = POINT::default();
     unsafe { let _ = ClientToScreen(h, &mut at); }
     let (role, does) = match s.role {
-        Role::Button => (ROLE_SYSTEM_PUSHBUTTON, "Press"),
+        Role::Button | Role::Help => (ROLE_SYSTEM_PUSHBUTTON, "Press"),
         Role::Switch => (ROLE_SYSTEM_CHECKBUTTON, if s.on { "Switch off" } else { "Switch on" }),
         Role::Choice | Role::Tile => (ROLE_SYSTEM_RADIOBUTTON, "Choose"),
         Role::Tab => (ROLE_SYSTEM_PAGETAB, "Open"),
@@ -300,11 +306,18 @@ fn told(h: HWND, i: i32) -> Option<Told> {
     let r = rc(s.rc.left + at.x, s.rc.top + at.y, s.rc.right + at.x, s.rc.bottom + at.y);
     Some(Told { rc: r, role, state, name: s.name.clone(), value: s.value.clone(), about: s.about.clone(), does: if reach(s) { does } else { "" } })
 }
-fn take(_: HWND, i: i32) { g_byKey.set(true); if (i as usize) < g_stops.get().len() { go(Some(i as usize)); } draw(None, false); }
-fn press(_: HWND, i: i32) {
-    if i as usize >= g_stops.get().len() { return; }
+/// A screen reader goes there. A text field that is being typed in has to let go of the keyboard first.
+fn reachPart(i: i32) -> bool {
+    let Some(at) = g_stops.get().get(i as usize).map(placeAt) else { return false };
     g_byKey.set(true);
-    go(Some(i as usize));
+    if !g_focus.get().empty() { g_leave.set(true); draw(None, false); }
+    let to = g_stops.get().iter().position(|s| placeAt(s) == at);
+    go(to);
+    to.is_some()
+}
+fn take(_: HWND, i: i32) { reachPart(i); draw(None, false); }
+fn press(_: HWND, i: i32) {
+    if !reachPart(i) { return; }
     g_push.set(true);
     draw(None, false);
 }

@@ -125,6 +125,25 @@ fn filesOfOldVersionsAreRead() {
 }
 
 #[test]
+fn showDesktopIsForItsOwnMonitorUnlessSomebodySaidNo() {
+    let _f = empty();
+    let of = |t: &str| { let d = Designs::parse(&w(t)); (d.all.desktopOne, d.own.get(&w("one")).map(|o| o.desktopOne)) };
+    let (head, own) = ("rustybar design 1\n", "monitor: one\nrustybar design 1\nheight=70\n");
+    assert_eq!(Designs::default().all.desktopOne, 1);
+    assert_eq!(of(&format!("{}{}", head, own)), (1, Some(1)), "never touched: the new standard");
+    assert_eq!(of(&format!("{}desktopOne=1\n{}", head, own)), (1, Some(0)), "before 0.19: on for all bars, and switched off for one");
+    assert_eq!(of(&format!("{}desktopOne=1\n{}desktopOne=1\n", head, own)), (1, Some(1)));
+    assert_eq!(of(&format!("{}{}desktopOne=1\n", head, own)), (1, Some(1)));
+    assert_eq!(of(&format!("{}desktopOne=0\n{}", head, own)), (0, Some(1)));
+    for (all, one) in [(0, 0), (0, 1), (1, 0), (1, 1)] { // what this version writes comes back
+        let mut d = Designs::default();
+        d.all.desktopOne = all;
+        d.own.insert(w("one"), Design { desktopOne: one, height: 70, ..Design::default() });
+        assert_eq!(of(&d.text().to_string()), (all, Some(one)));
+    }
+}
+
+#[test]
 fn nothingIsSavedOverAFileThatWasNotRead() {
     let f = empty();
     let mut c = Config::new();

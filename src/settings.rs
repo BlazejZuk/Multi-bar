@@ -177,14 +177,16 @@ pub fn homePage(r: &RECT, y: i32) -> i32 {
     let (half, rowH) = (if wide > px(760) { (wide - gap) / 2 } else { wide }, px(46));
     let a = rect(r.left, y, half, rowH);
     let b = if half == wide { rect(r.left, y + rowH + gap, half, rowH) } else { rect(r.left + half + gap, y, half, rowH) };
+    helps("row:centred");
     let mut c = card(&a, "Start and apps in the middle", "", None);
     c.left = a.left;
     if toggle(&c, appsCentred(&g_d.get())) { centreApps(&mut g_d.get()); }
+    helps("row:starts");
     c = card(&b, "Start with Windows", "", None);
     c.left = b.left;
     startsToggle(&c);
     y = b.bottom + gap;
-    y += fieldList(r, y, &fieldsOfNums(&[num!(labels), num!(group), num!(autoHide), num!(allMonitors), num!(preview), num!(motion)]), 0);
+    y += fieldList(r, y, &fieldsOfNums(&[num!(labels), num!(group), num!(autoHide), num!(desktopOne), num!(allMonitors), num!(preview), num!(motion)]), 0);
     y - top
 }
 
@@ -323,6 +325,7 @@ fn ruleRow(f: &RuleField, q: &RECT) {
     if alone() { resting(q, || ruleRowNow(f, q)); } else { ruleRowNow(f, q); }
 }
 fn ruleRowNow(f: &RuleField, q: &RECT) {
+    helps(crate::explain::ruleKey(f));
     let c = card(q, f.label, f.about, None);
     let num = f.num;
     chooser(&c, &split(f.choices), g_rules.get().num(num), Box::new(move |i| {
@@ -467,6 +470,7 @@ fn nightRows(r: &RECT, y: i32) -> i32 {
     // Two fields, asked the way people think of it: when, and then from which
     let d = g_d.copy();
     let gap = px(8);
+    helps("row:daily");
     let c = card(&rect(r.left, y, r.right - r.left, px(46)), "Another design", "", None);
     chooser(&c, &split("Never|Every day|A random one each time the PC starts"), if d.daily == 0 { 0 } else { 1 + d.dailyStart }, Box::new(|i| {
         let mut d = g_d.get();
@@ -476,6 +480,7 @@ fn nightRows(r: &RECT, y: i32) -> i32 {
     }));
     y += px(46) + gap;
     if d.daily != 0 {
+        helps("row:from");
         let c = card(&rect(r.left, y, r.right - r.left, px(46)), "Taken from", "", None);
         let now = "Another one now";
         if d.dailyStart != 0 {
@@ -488,6 +493,7 @@ fn nightRows(r: &RECT, y: i32) -> i32 {
         chooser(&c, &split("Ready-made ones|My own ones|All of them"), d.daily - 1, Box::new(|i| g_d.get().daily = i + 1));
         y += px(46) + gap;
     }
+    helps("nightDesign");
     let c = card(&rect(r.left, y, r.right - r.left, px(46)), "Design at night", "", None);
     let list = names.clone();
     chooser(&c, &list, at, Box::new(move |i| { g_d.get().nightDesign = if i != 0 { names[i as usize].clone() } else { WString::new() }; }));
@@ -555,6 +561,7 @@ pub fn generalPage(r: &RECT, y: i32) -> i32 {
     let end = |mut c: RECT, t: &str| -> RECT { c.left = c.right - widthOf(t, 13.0, false) - px(32); c };
     let on = barsRun();
     y += heading(r, y, "RustyBar", "");
+    helps("row:starts");
     startsToggle(&row(&mut y, "Start with Windows", "The bars are there as soon as you sign in."));
     let mut c = row(&mut y, if on { "The bars are running" } else { "The bars are not running" }, if on { "Stopping them brings the Windows taskbar back." } else { "The Windows taskbar is in use." });
     if if on { button("Stop the bars", &end(c, "Stop the bars"), false, true) } else { button("Start the bars", &end(c, "Start the bars"), true, true) } {
@@ -589,7 +596,7 @@ pub fn generalPage(r: &RECT, y: i32) -> i32 {
     y += heading(r, y, "Keys", "");
     let keys = [("Windows key", "Start, on the monitor of the window in use"), ("Windows key + 1 to 9", "The first nine apps on that bar; with Shift a new window"),
                 ("Windows key + T", "The apps on the bar: arrow keys, Enter, Shift + F10 for the menu, Esc to leave"), ("Windows key + B", "The same from the icons at the end of the bar"), ("F6", "From there to the bar of the next monitor"),
-                ("Ctrl + Alt + Shift + Q", "Ends RustyBar and brings the Windows taskbar back"), ("Ctrl + Alt + Shift + 1 to 3", "What you choose on the page Behaviour"), ("Tab, arrow keys, Enter", "Everything in this window; Ctrl + Tab for the next section"), ("Ctrl + F", "Finds a setting in this window"), ("Ctrl + Z, Ctrl + Y", "Undo and redo in this window")];
+                ("Ctrl + Alt + Shift + Q", "Ends RustyBar and brings the Windows taskbar back"), ("Ctrl + Alt + Shift + 1 to 3", "What you choose on the page Behaviour"), ("Tab, arrow keys, Enter", "Everything in this window; Ctrl + Tab for the next section"), ("Ctrl + F", "Finds a setting in this window"), ("F1", "Explains the setting that you point at or have reached with Tab"), ("Ctrl + Z, Ctrl + Y", "Undo and redo in this window")];
     for (key, about) in keys {
         let q = rect(r.left, y, r.right - r.left, px(36));
         box_(&q, 8.0, lk().card);
