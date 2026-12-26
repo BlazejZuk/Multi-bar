@@ -18,7 +18,7 @@ pub use crate::design_h::*;
 
 pub const APP_NAME: &str = "RustyBar";
 pub const APP_TITLE: &str = "RustyBar"; // shown to people; APP_NAME is for files and the registry
-pub const APP_VERSION: &str = "0.15";
+pub const APP_VERSION: &str = "0.16";
 
 /// std::shared_ptr<Gdiplus::Bitmap>
 pub type BitmapPtr = Option<Arc<Bitmap>>;
