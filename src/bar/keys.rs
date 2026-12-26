@@ -30,7 +30,7 @@ fn take(b: &mut Bar, n: i32) -> bool {
         barsAutoHide();
         let _ = SetForegroundWindow(h);
         let Some(b) = barOf(h) else { return false };
-        if GetForegroundWindow() != h { logf!("windows gives the keyboard to nobody else now"); keysEnd(); return false; }
+        if GetForegroundWindow() != h { logf!("windows did not let the bar come to the front"); keysEnd(); return false; }
         mark(b, n);
         true
     }

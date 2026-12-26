@@ -28,6 +28,11 @@ the first one: if it crashes, the Windows taskbar comes back at once and your ba
 - Windows key: Start opens on the monitor of the window you are using, with its bar, also over full-screen apps.
 - Windows key + 1 to 9: the first nine apps on the bar of the monitor you are using. Press again for the
   app's next window; add Shift for a new window.
+- Windows key + T brings the keyboard to the apps on the bar of the monitor you are using, and Windows key + B to the tray icons at its end.
+  The arrow keys go from button to button, Tab to the next part of the bar and F6 to the bar of the next monitor. Enter presses a
+  button, Shift + Enter opens a new window of the app, and Shift + F10 or the menu key opens its menu (on the clock and other buttons that are no app: the menu of the bar). The arrow that points away from the edge of the screen
+  opens the pictures of an app's windows, where Delete closes one. Hidden icons, sound, calendar and the list of notifications work with
+  the same keys; Page Up and Page Down turn the volume in larger steps and the calendar by a month. Escape goes back, in the end to the window you came from.
 - Drag a file onto a button: open it with that app, on this monitor. Rest on the button of an open window
   first to bring it forward and drop the file inside. Drag a program or shortcut to a bar: pin it there.
 - Previews of apps that play music or video have previous, play and next buttons.
@@ -53,6 +58,8 @@ the first one: if it crashes, the Windows taskbar comes back at once and your ba
 Right-click an empty spot > RustyBar settings: one window for everything, with a Home page, each monitor, where apps
 open, clicks and previews, the designer, and copies of your settings. Changes there count at once; only the designer
 waits for "Use on my bars".
+- Everything there works without a mouse: Tab and Shift + Tab, arrow keys inside a group, a list or a slider, Enter or Space to press, Escape to
+  close, Ctrl + Tab for the next section. Under Layout, Ctrl with an arrow key moves a part of the bar and Delete takes it off. Only drawing needs a mouse.
 - A bar can hide only while a window is in its way, turn opaque beside a maximized window, or stay faint until the
   mouse comes.
 - Each monitor can have a design of its own: click it on the Monitors page and pick one. What you choose for "All monitors"
@@ -116,6 +123,11 @@ It is the section Designer of that window. Right-click an empty spot > Design th
   they follow what you do in the designer, and "Stop preview" brings the previous design back. If you close the window during
   a preview, it asks whether to keep the design. Should the window crash, the bars go back by themselves.
 - "Before" and "New design" on the picture switch between what your bars have now and what you are making.
+
+## Screen readers and high contrast
+- Bars, panels and the settings window tell screen readers such as Narrator and NVDA what is there: names, values and what is chosen.
+- While high contrast is on in Windows (contrast themes), the bars, panels and the settings window use its colours, without pictures, transparency or
+  effects behind texts. Your design is kept and comes back with the normal colours; the designer's preview goes on showing it.
 
 ## Getting the Windows taskbar back
 Any one of: right-click an empty spot > Exit; Ctrl+Alt+Shift+Q; end both RustyBar entries in Task

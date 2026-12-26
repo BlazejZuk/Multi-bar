@@ -103,3 +103,28 @@ fn namesOfFiles() {
     assert_eq!(baseName("app.exe"), "app.exe");
     assert_eq!(lower("ŻÓŁW.EXE"), "żółw.exe");
 }
+
+#[test]
+fn contrastIsMeasuredAsForTheWeb() {
+    let (black, white) = (Color::rgb(0, 0, 0), Color::rgb(255, 255, 255));
+    assert!((contrastOf(black, white) - 21.0).abs() < 0.01);
+    assert!((contrastOf(white, white) - 1.0).abs() < 0.01);
+    // colours as in the contrast themes of Windows 11: text stays readable on a chosen button
+    for (back, text, mark) in [((0, 0, 0), (255, 255, 255), (138, 238, 251)), ((45, 50, 54), (255, 255, 255), (140, 226, 142)), ((255, 250, 239), (61, 61, 61), (144, 57, 9)), ((32, 32, 32), (255, 255, 255), (214, 180, 253))] {
+        let c = |t: (i32, i32, i32)| Color::rgb(t.0, t.1, t.2);
+        let k = Contrast { back: c(back), text: c(text), dim: c(text), mark: c(mark), onMark: c(back) };
+        assert!(contrastOf(k.tint(), k.text) >= 7.0);
+    }
+}
+
+#[test]
+fn highContrastKeepsThePlaceAndLeavesNothingBehindTheText() {
+    ownFolder();
+    for n in readyDesigns() {
+        let mut d = n.d.clone();
+        plainDesign(&mut d);
+        assert_eq!((d.edge, d.height, d.icon, d.autoHide, d.left.clone()), (n.d.edge, n.d.height, n.d.icon, n.d.autoHide, n.d.left.clone()));
+        assert_eq!((d.opacity, d.show, d.follow, d.back, d.text), (100, 0, 0, 0, 0));
+        assert!(d.image.empty() && d.border >= 1);
+    }
+}
